@@ -46,7 +46,7 @@ RUN yarn install --frozen-lockfile --network-timeout 600000 \
 # sharp is a transitive dependency (image handling); force the patched release.
 RUN node -e 'const fs=require("fs");const p=JSON.parse(fs.readFileSync("package.json"));p.resolutions=Object.assign(p.resolutions||{},{sharp:process.argv[1]});fs.writeFileSync("package.json",JSON.stringify(p,null,2))' "$SHARP_VERSION" \
  && yarn install --network-timeout 600000 \
- && node -e 'console.log("sharp", require("sharp/package.json").version)'
+ && node -e 'const v=JSON.parse(require("fs").readFileSync("node_modules/sharp/package.json")).version;console.log("sharp",v);if(v!==process.argv[1])process.exit(1)' "$SHARP_VERSION"
 RUN mkdir -p /home/perplexica/data && yarn build
 
 FROM ${UPSTREAM}
