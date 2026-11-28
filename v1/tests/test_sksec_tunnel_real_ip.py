@@ -55,16 +55,11 @@ def _tasks(pb):
     return out
 
 
-def _middleware_tasks(pb):
-    """The tasks that write the bouncer middleware: one per BOUNCER_MODE
-    (plugin before the stack, forwardauth after it), mutually exclusive."""
+def _middleware_task(pb):
     hits = [t for t in _tasks(pb)
             if "sksec-dynamic.yml.j2" in str(t.get("ansible.builtin.template", t.get("template", "")))]
-    assert 1 <= len(hits) <= 2, [t.get("name") for t in hits]
-    whens = [str(t.get("when", "")) for t in hits]
-    if len(hits) == 2:
-        assert any("'plugin'" in w for w in whens) and any("'forwardauth'" in w for w in whens), whens
-    return hits
+    assert len(hits) == 1, [t.get("name") for t in hits]
+    return hits[0]
 
 
 def _dirs(task, traefik):
@@ -117,29 +112,26 @@ def test_agent_host_check_runs_before_anything_is_written(pb):
 
 @pytest.mark.parametrize("pb", PLAYBOOKS, ids=lambda p: p.name)
 def test_skfenceha_gets_the_middleware_in_both_dynamic_dirs(pb):
-    for task in _middleware_tasks(pb):
-        assert _dirs(task, "skfenceha") == ["dynamic", "dynamic_acme"]
-        assert "{{ item }}/sksec.yml" in str(task.get("ansible.builtin.template", task.get("template"))["dest"])
+    task = _middleware_task(pb)
+    assert _dirs(task, "skfenceha") == ["dynamic", "dynamic_acme"]
+    assert "{{ item }}/sksec.yml" in str(task.get("ansible.builtin.template", task.get("template"))["dest"])
 
 
 @pytest.mark.parametrize("pb", PLAYBOOKS, ids=lambda p: p.name)
 def test_skfence_keeps_only_its_one_dynamic_dir(pb):
-    for task in _middleware_tasks(pb):
-        assert _dirs(task, "skfence") == ["dynamic"]
+    assert _dirs(_middleware_task(pb), "skfence") == ["dynamic"]
 
 
 @pytest.mark.parametrize("pb", PLAYBOOKS, ids=lambda p: p.name)
 def test_every_dir_written_is_created_first(pb):
     tasks = _tasks(pb)
-    first = _middleware_tasks(pb)[0]
-    mw = tasks.index(first)
+    mw = tasks.index(_middleware_task(pb))
     mkdirs = [t for t in tasks[:mw]
               if "state" in str(t.get("ansible.builtin.file", t.get("file", "")))
               and "traefik_service_name" in str(t.get("ansible.builtin.file", t.get("file", "")))
               and "{{ item }}" in str(t.get("ansible.builtin.file", t.get("file", "")))]
     assert mkdirs, "the dynamic dirs must be created before the middleware is written"
-    for task in _middleware_tasks(pb):
-        assert mkdirs[-1].get("loop") == task.get("loop")
+    assert mkdirs[-1].get("loop") == _middleware_task(pb).get("loop")
 
 
 def test_the_acme_traefik_mounts_the_dir_sksec_writes():
