@@ -6,6 +6,36 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.38)
 
+### skseek and skorch: our own patched images (upstream images are stale and carry fixable CVEs)
+
+- **skseek** ran `itzcrazykns1337/perplexica:latest` (Perplexica 1.12.1, image built 2026-01-03). Trivy 0.76.2
+  (`--severity CRITICAL,HIGH --ignore-unfixed`) found 32 CRITICAL and 910 HIGH fixable (654 of them the kernel
+  headers in `linux-libc-dev`, plus git, openssl, python, `next` 16.0.7, `sharp`, and the SearXNG venv). The role
+  now defaults to `smilintux/skseek-runtime:1.12.1-20261128@sha256:a3a875462f9115979a47ebcd48776642bb12ff44921439cee40b444fe66649dd`,
+  built from the new `skseek/image/`: the application is rebuilt from the pinned upstream commit with `next`
+  16.4.6 and `sharp` 0.35.5, on top of the previous upstream image digest with `apt-get upgrade`, the compilers
+  and kernel headers purged, the SearXNG venv packages upgraded, `node` 24 current and `npm` removed. Result:
+  0 CRITICAL, 0 HIGH fixable. Same port, paths and `config.toml` mount. The ONNX Runtime CUDA provider is no
+  longer bundled (its download is gone upstream and the nodes have no GPU libraries). New vault key
+  `skseek.IMAGE` overrides the default (the play variable `skseek_image` still works). New `skseek/README.md`
+  with an Image section.
+  **Instance action**: none to keep the default (the next skseek deploy pulls the new image; the data directory
+  is untouched). To keep the old image or use your own build, set `skseek.IMAGE`.
+- **skorch**'s dump sidecar ran `prodrigestivill/postgres-backup-local` (last built 2025-09-26, 20 CRITICAL and
+  292 HIGH fixable on the 16 image, 20 and 232 on the 18 image, including the brotli KEV CVE-2026-111497). The
+  default `skorch.POSTGRES_BACKUP_IMAGE` is now
+  `smilintux/postgres-backup-local:18-20261128@sha256:cefa1d9171dedbb08c03ab69d23ddd5793aa5b7405a213d90c80f9bcd16f1da9`,
+  built from the new `skorch/image/` (a pinned current `postgres:<major>-trixie`, `apt-get upgrade`, `go-cron`
+  and `gosu` built from source with a current Go; upstream's scripts vendored unchanged). 0 CRITICAL, 0 HIGH
+  fixable on both. A Postgres 16 tag is published too:
+  `smilintux/postgres-backup-local:16-20261128@sha256:3440139130c4c834df1f483fce24fce138ce0bc7e870268f0fb5f312fc29da99`.
+  Same env vars, `/backups` layout, schedule and healthcheck; the backup major must still match the server
+  major. Smoke tested with one dump against a throwaway Postgres 16 and 18. Renovate's `<19` Postgres rule also
+  covers the new repository.
+  **Instance action**: an instance that kept Postgres 16 and pinned `skorch.POSTGRES_BACKUP_IMAGE` to the
+  upstream 16 image should change that pin to the 16 tag above (the pin wins over the new default, so nothing
+  changes until you do). An instance on the default Postgres 18 needs nothing.
+
 ### skbom: the OSV step can log in to Dependency-Track
 
 - The OSV provisioner added in v2.26.36 asked the Dependency-Track login for `application/json`.

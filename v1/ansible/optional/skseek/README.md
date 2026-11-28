@@ -11,7 +11,7 @@ All keys live under `skseek:`. Nothing is required; every model provider is off 
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `IMAGE` | `smilintux/skseek-runtime:1.12.1-20261128@sha256:<digest>` | The runtime image, built from [`image/`](./image/) (see "Image"). Always wins. The older play-level variable `skseek_image` is still honoured when `IMAGE` is unset. |
+| `IMAGE` | `smilintux/skseek-runtime:1.12.1-20261128@sha256:a3a875462f91...` | The runtime image, built from [`image/`](./image/) (see "Image"). Always wins. The older play-level variable `skseek_image` is still honoured when `IMAGE` is unset. |
 | `TRAEFIK_MIDDLEWARES`, `API_MIDDLEWARES`, `SSO_MIDDLEWARE` | see the catalog | Router chains. |
 | `PORT`, `HOSTNAME` | `3000`, `0.0.0.0` | Listen port and address inside the container. |
 | `MEMORY_LIMIT`, `MEMORY_RESERVATION` | `2G`, `512M` | Swarm memory limit and reservation. |
@@ -24,7 +24,7 @@ All keys live under `skseek:`. Nothing is required; every model provider is off 
 
 ## Image
 
-The default is `smilintux/skseek-runtime:1.12.1-20261128@sha256:<digest>` (the exact digest is in
+The default is `smilintux/skseek-runtime:1.12.1-20261128@sha256:a3a875462f9115979a47ebcd48776642bb12ff44921439cee40b444fe66649dd` (amd64 manifest digest; also in
 `src/config/skseek/skseek.yml.j2`), built from [`image/`](./image/). It replaces the upstream
 `itzcrazykns1337/perplexica:latest` image the role pinned before, which upstream has not rebuilt since January
 and which carried fixable CRITICAL and HIGH findings (Trivy 0.76.2, `--severity CRITICAL,HIGH --ignore-unfixed`:

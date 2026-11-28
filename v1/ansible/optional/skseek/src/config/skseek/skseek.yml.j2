@@ -19,7 +19,7 @@ version: '3.8'
 {% set skseek_middlewares = _skseek_chain ~ ((',' ~ _skseek_sso) if (_skseek_sso and _skseek_sso not in (_skseek_chain.split(',') | map('trim') | list)) else '') %}
 services:
   skseek:
-    image: {{ skseek_image | default('itzcrazykns1337/perplexica:latest@sha256:343d2a02858cc3c15bb35bf94b3249923f4eb5de16eb80d266eddfef6d84951d') }}
+    image: {{ skseek.IMAGE | default(skseek_image | default('smilintux/skseek-runtime:1.12.1-20261128@sha256:a3a875462f9115979a47ebcd48776642bb12ff44921439cee40b444fe66649dd', true), true) }}
     env_file: /var/data/config/skseek-{{ env }}/skseek.env
     logging:
       driver: json-file
