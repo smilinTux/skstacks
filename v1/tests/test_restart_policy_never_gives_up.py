@@ -122,6 +122,9 @@ def test_long_running_services_restart_on_any_exit_where_the_budget_was():
     ]:
         template = ANSIBLE / rel
         ctx = build_cases(template)[0][1]
+        if service == "bouncer-traefik":
+            # The legacy bouncer service only exists in forwardauth mode.
+            ctx = {**ctx, "sksec": {**ctx.get("sksec", {}), "BOUNCER_MODE": "forwardauth"}}
         doc = yaml.safe_load(render(template, "prod", ctx))
         policy = doc["services"][service]["deploy"]["restart_policy"]
         assert policy.get("condition") == "any", (rel, service, policy)

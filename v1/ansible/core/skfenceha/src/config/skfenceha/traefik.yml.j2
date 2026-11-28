@@ -86,7 +86,7 @@ metrics:
     addRoutersLabels: true
     addServicesLabels: true
     entryPoint: metrics
-{% if skfenceha.CROWDSEC_PLUGIN_ENABLED | default(true) | bool %}
+{% if (skfenceha.CROWDSEC_PLUGIN_ENABLED | default(true) | string | lower) in ["true", "yes", "1", "on"] %}
 
 # CrowdSec bouncer as a Traefik LOCAL plugin (skfenceha.CROWDSEC_PLUGIN_ENABLED,
 # default true). The source is vendored in the framework and mounted at

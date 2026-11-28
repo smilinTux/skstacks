@@ -61,6 +61,9 @@ def test_unset_renders_byte_identical_to_before(unset):
     if before is None:
         pytest.skip("tag skstacks-v2.26.27 not available in this checkout")
     over = {} if unset is None else {"FORWARDING_TIMEOUTS": unset, "RESPONDING_TIMEOUTS": unset}
+    # The CrowdSec plugin block (on by default since v2.26.38) is not a timeout
+    # knob; switch it off so this compares only what the timeout knobs render.
+    over["CROWDSEC_PLUGIN_ENABLED"] = False
     assert render_text(**over) == _text(before, **over)
 
 

@@ -181,7 +181,8 @@
           fail=1
         fi
         for s in {{ ((traefik_service_name | default('skfence')) ~ '-' ~ env ~ '_traefik-acme ' ~ (traefik_service_name | default('skfence')) ~ '-' ~ env ~ '_traefik-worker') if (traefik_service_name | default('skfence')) == 'skfenceha' else ((traefik_service_name | default('skfence')) ~ '-' ~ env ~ '_traefik') }}; do
-          if ! docker service inspect "$s" --format '{{ '{{' }}range .Spec.TaskTemplate.ContainerSpec.Mounts{{ '}}' }}{{ '{{' }}.Target{{ '}}' }} {{ '{{' }}end{{ '}}' }}' 2>/dev/null | grep -qw /plugins-local; then
+          mounts=$(docker service inspect "$s" --format '{{ '{{' }}range .Spec.TaskTemplate.ContainerSpec.Mounts{{ '}}' }}{{ '{{' }}.Target{{ '}}' }} {{ '{{' }}end{{ '}}' }}' 2>/dev/null || true)
+          if ! grep -qw /plugins-local <<<"$mounts"; then
             echo "MISSING: service $s does not mount /plugins-local"
             fail=1
           fi
