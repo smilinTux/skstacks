@@ -67,6 +67,15 @@ ALLOWED = [
         "Traefik's ACME store, written by skfence/skfenceha (the detected "
         "fence_service_name), not by skmail. skmail requires the fence.",
     ),
+] + [
+    (
+        svc,
+        rf"/var/data/config/{svc}-(dev|staging|prod)/plugins-local/\x00",
+        "The versioned CrowdSec plugin bundle dir. Its name is a set_fact in "
+        "shared/tasks/traefik_crowdsec_plugin.yml, which creates it (file "
+        "state=directory, then a checksum-verified copy) before the stack deploy.",
+    )
+    for svc in ("skfence", "skfenceha")
 ]
 
 
