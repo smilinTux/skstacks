@@ -92,6 +92,7 @@ else
     docker service logs --tail 20 ${STACK_NAME}_crowdsec
 fi
 
+{% if ((sksec | default({})).BOUNCER_MODE | default('plugin', true)) == 'forwardauth' %}
 # Check bouncer status
 for _ in $(seq 1 36); do
     BOUNCER_REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_bouncer-traefik" --format "{{ '{{.Replicas}}' }}")
@@ -105,6 +106,11 @@ else
     echo -e "${YELLOW}📋 Recent logs:${NC}"
     docker service logs --tail 20 ${STACK_NAME}_bouncer-traefik
 fi
+{% else %}
+# Plugin mode: the bouncer runs inside Traefik (crowdsec-bouncer@file), there
+# is no ${STACK_NAME}_bouncer-traefik service to wait for.
+echo -e "${GREEN}✅ ${STACK_NAME} Bouncer runs inside Traefik (plugin mode)${NC}"
+{% endif %}
 
 echo -e "${GREEN}✨ Deployment complete!${NC}"
 echo -e "${GREEN}🛡️  CrowdSec Security Stack deployed successfully${NC}"
