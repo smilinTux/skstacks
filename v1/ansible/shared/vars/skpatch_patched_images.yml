@@ -10,9 +10,9 @@
 # file before the pre-pull, so nothing changes until a deploy runs.
 ---
 skpatch_patched_images:
-  "apache/kafka:4.3.1":
-    image: "ghcr.io/smilintux/skpatched:apache.kafka-4.3.1-skp44e565bebabd@sha256:b10643c5203072e3e3a5f54f3399e2ceba204775b214773a8cb875619d03f2a9"
-    # critical/high fixable: 1/38 upstream, 0/16 patched
+  "apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7":
+    image: "ghcr.io/smilintux/skpatched:apache.kafka-4.3.2-skpe1cc6cd4ce6b@sha256:4e6e2793e229f3daa4fc3a42b5018d83770a9c32362500c36dcc4e2a551a15d5"
+    # critical/high fixable: 1/8 upstream, 0/0 patched
   "clamav/clamav:latest@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a":
     image: "ghcr.io/smilintux/skpatched:clamav.clamav-latest-skp3ff122c90302@sha256:11e4a0ad978bef3222f83fe7b2f34f84c5776d078abe13cb964747ebb9a01c02"
     # critical/high fixable: 0/7 upstream, 0/0 patched
@@ -47,8 +47,8 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:ghcr.io.duartesantos8.opengym-web-1.4.5-skp83b18074a1ce@sha256:cb692c9fae6aff424a4ddcf7393949d09cbdbea335a667002ecf2a5b3996550b"
     # critical/high fixable: 0/7 upstream, 0/0 patched
   "ghcr.io/flaresolverr/flaresolverr@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.flaresolverr.flaresolverr-latest-skpa21fc2ef2349@sha256:a81d1170cff0ec08b2b2aa7658fc133b16089334110f6d9cbdf265467eb9bdb5"
-    # critical/high fixable: 39/2758 upstream, 2/7 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.flaresolverr.flaresolverr-latest-skpffc898875435@sha256:25495c9b27d80403809454907068641773e9cf8468b349c07acd2c2976523997"
+    # critical/high fixable: 39/2761 upstream, 2/7 patched
   "ghcr.io/goauthentik/server:2024.4.2":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.goauthentik.server-2024.4.2-skpc34525bfae9d@sha256:2134a3b9e19d7686ef4697c07b6f044e40c156909e010e42a7e671bfa845e9fd"
     # critical/high fixable: 22/285 upstream, 8/140 patched
@@ -94,12 +94,6 @@ skpatch_patched_images:
   "ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.yatzin.homecenter-3.3.0-skpbe586940e7ad@sha256:5facd88eda29acd49f772696adc1fe0da9344197b3fe2aa5b52a217e91195378"
     # critical/high fixable: 0/15 upstream, 0/10 patched
-  "ghcr.io/ylianst/meshcentral:1.3.1@sha256:266b01942545829f11d53e6cecd5c2e48033d9edb48bbd3a9a569482ff1d050d":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.ylianst.meshcentral-1.3.1-skp6af2aa3b8151@sha256:12c4ee86b270a7e23a13a213caf079c71be3290b99d0ffdfb6b8a3941eeca60a"
-    # critical/high fixable: 0/119 upstream, 0/19 patched
-  "itzcrazykns1337/perplexica:latest@sha256:343d2a02858cc3c15bb35bf94b3249923f4eb5de16eb80d266eddfef6d84951d":
-    image: "ghcr.io/smilintux/skpatched:itzcrazykns1337.perplexica-latest-skp3673e7413512@sha256:7e8efe208704c82d896c3685c40c6d699e85a07e6e7642ccf437a0259abaa870"
-    # critical/high fixable: 32/910 upstream, 9/69 patched
   "kometateam/kometa:v2.5.5@sha256:864cec57d099c71a26a5a5ce2784d34d9b53874c91269c3a12df3949eab96562":
     image: "ghcr.io/smilintux/skpatched:kometateam.kometa-v2.5.5-skp08902252fcd7@sha256:01c5933b74e0466017445f738ded58991fe2589c6097f6b6a210bdf8da79c978"
     # critical/high fixable: 1/125 upstream, 0/5 patched
@@ -107,8 +101,8 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:ldez.traefik-certs-dumper-v2.11.4-skp2d20fd55e238@sha256:bb59b44e643e1b1792310dd0d503c417c15fe16c4da87a5976ed67c983d0ca72"
     # critical/high fixable: 1/61 upstream, 0/22 patched
   "louislam/uptime-kuma:2.5.12":
-    image: "ghcr.io/smilintux/skpatched:louislam.uptime-kuma-2.5.12-skp5481b91edb2c@sha256:da1adaed8f90b7a89101dbef2d568db8ac532f68772b2392bb51f0796f74e099"
-    # critical/high fixable: 10/699 upstream, 6/70 patched
+    image: "ghcr.io/smilintux/skpatched:louislam.uptime-kuma-2.5.12-skp20bfed46a942@sha256:0236bdd04aaeb394e46c32a8e86eacbbfbab2f6eb208051210b075e12a8f1baa"
+    # critical/high fixable: 10/701 upstream, 6/70 patched
   "lscr.io/linuxserver/bookstack:v26.09-ls285":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.bookstack-v26.09-ls285-skpd782d8dd0f02@sha256:b6eb086adb514f6d86125c37c2d61099dfc70cb708460982f104e245731c9faf"
     # critical/high fixable: 127/191 upstream, 0/0 patched
@@ -175,9 +169,6 @@ skpatch_patched_images:
   "postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1":
     image: "ghcr.io/smilintux/skpatched:postgres-18.7-bookworm-skp6488190ae01f@sha256:d125fafd9a75c4310ab21f23f76a7b982e13e8e73672722eae021ab8a6bb2bdc"
     # critical/high fixable: 1/31 upstream, 1/25 patched
-  "prodrigestivill/postgres-backup-local:18-debian-d257e5d@sha256:f70742ebe42b2277689b028d1fd15aa80f77cffa01da163cc9f85a6ff1866e7f":
-    image: "ghcr.io/smilintux/skpatched:prodrigestivill.postgres-backup-local-18-debian-d257e5d-skp929c3be905ba@sha256:4a672b79ecfdc6ac71cfd679c0f56e6f974e2a0193048e8d406fd18d1197872d"
-    # critical/high fixable: 20/232 upstream, 2/51 patched
   "prompve/prometheus-pve-exporter:3.11.0@sha256:290756c34fd13e1d9972b8e64344d49a15ab99dd0053b29d9716f1ca4ae4c069":
     image: "ghcr.io/smilintux/skpatched:prompve.prometheus-pve-exporter-3.11.0-skpd6910434a7f2@sha256:34c1b1a3fc319dd32a0894defd68dafa8e893f56bdb0cd98080d78496f257554"
     # critical/high fixable: 0/9 upstream, 0/5 patched
@@ -206,7 +197,7 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:syncthing.syncthing-2.1.7-skp278caa4e1f71@sha256:96c9894bc0b6d81a377e9b1a2e94d1b0ab38781212b1456e631a1b2b2dfdc4cb"
     # critical/high fixable: 1/6 upstream, 0/1 patched
   "tecnativa/docker-socket-proxy:v0.5.0":
-    image: "ghcr.io/smilintux/skpatched:tecnativa.docker-socket-proxy-v0.5.0-skpe2b6c27a4fde@sha256:fc26c8ba3c614b8290f10adb20e35ee6b0be6ded01f55a37e2036f6ebd132b4e"
+    image: "ghcr.io/smilintux/skpatched:tecnativa.docker-socket-proxy-v0.5.0-skpe2b6c27a4fde@sha256:481d52bbe74b9dcd6eb8821bbf4e4ac82334c744d51896bf895a1295779d61bb"
     # critical/high fixable: 0/9 upstream, 0/0 patched
   "tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459":
     image: "ghcr.io/smilintux/skpatched:tecnativa.docker-socket-proxy-v0.5.0-skpe2b6c27a4fde@sha256:481d52bbe74b9dcd6eb8821bbf4e4ac82334c744d51896bf895a1295779d61bb"
