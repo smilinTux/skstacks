@@ -4,7 +4,7 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.38)
+## skstacks-v2.26.38 - 2026-11-29
 
 ### skrac: MeshCentral 1.3.1 to 1.3.2 (security fixes)
 
