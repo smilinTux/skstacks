@@ -42,9 +42,7 @@ def _env():
 def _vars(env="prod", traefik_service_name="skfence", crowdsec_db_path=None, **over):
     db_path = crowdsec_db_path or over.get("CROWDSEC_DB_PATH") or f"/var/data/runtime/sksec-{env}/crowdsec-db"
     return {"app": "sksec", "env": env, "traefik_service_name": traefik_service_name,
-            # These cases cover the legacy forwardauth bouncer service, so render that mode.
-            "sksec": {"CROWDSEC_CPU_LIMIT": "0.5", "CROWDSEC_CPU_RESERVATION": "0.1",
-                      "BOUNCER_MODE": "forwardauth", **over},
+            "sksec": {"CROWDSEC_CPU_LIMIT": "0.5", "CROWDSEC_CPU_RESERVATION": "0.1", **over},
             "sksec_crowdsec_db_path": db_path}
 
 
