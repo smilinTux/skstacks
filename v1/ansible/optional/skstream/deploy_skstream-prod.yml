@@ -117,7 +117,7 @@
         fail_msg: >-
           skstream.CLI_DEBRID_VERSION must be a full 40-hex commit SHA of
           github.com/godver3/clyde (or '' to leave DUMB's selection alone), not
-          {{ skstream.CLI_DEBRID_VERSION }}.
+          {{ skstream.CLI_DEBRID_VERSION | default('') }}.
       tags: [config]
 
     - name: Validate skstream.PLEX_OTHER_WATCHLISTS (username and token on every entry)
