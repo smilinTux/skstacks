@@ -92,19 +92,32 @@
 
     - name: Refuse a plex_watchlist.py bind over a pinned cli_debrid
       # The managed Plex Home fix (cli_debrid de5c411f) ships in the pinned
-      # release; a vendored copy of the module from an older release would
+      # clyde commit; a vendored copy of the module from an older release would
       # shadow the new code. Unpin (CLI_DEBRID_VERSION: '') to keep a bind.
       assert:
         that:
           - >-
-            (skstream.CLI_DEBRID_VERSION | default('v0.7.81') | string | length == 0)
+            (skstream.CLI_DEBRID_VERSION | default('67f0603d9202d82ee47cb7a8841adfde0b7bee12') | string | length == 0)
             or ('/cli_debrid/content_checkers/plex_watchlist.py' not in
             (skstream.DUMB_EXTRA_BINDS | default([]) | select('mapping') | selectattr('target', 'defined') | map(attribute='target') | list))
         fail_msg: >-
           skstream.DUMB_EXTRA_BINDS binds /cli_debrid/content_checkers/plex_watchlist.py
           while CLI_DEBRID_VERSION pins cli_debrid to
-          {{ skstream.CLI_DEBRID_VERSION | default('v0.7.81') }}, which already has the
+          {{ skstream.CLI_DEBRID_VERSION | default('67f0603d9202d82ee47cb7a8841adfde0b7bee12') }}, which already has the
           managed Plex Home fix. Remove that bind (or set CLI_DEBRID_VERSION: '').
+      tags: [config]
+
+    - name: Validate skstream.CLI_DEBRID_VERSION (a clyde commit SHA or '')
+      # Release tags install the Windows-only release asset and cli_debrid never
+      # starts (nor 2026-11-28); only a full commit SHA makes DUMB fetch source.
+      assert:
+        that:
+          - >-
+            (skstream.CLI_DEBRID_VERSION | default('67f0603d9202d82ee47cb7a8841adfde0b7bee12') | string) is match('^([0-9a-f]{40})?$')
+        fail_msg: >-
+          skstream.CLI_DEBRID_VERSION must be a full 40-hex commit SHA of
+          github.com/godver3/clyde (or '' to leave DUMB's selection alone), not
+          {{ skstream.CLI_DEBRID_VERSION | default('') }}.
       tags: [config]
 
     - name: Validate skstream.PLEX_OTHER_WATCHLISTS (username and token on every entry)
@@ -280,7 +293,7 @@
           - "{{ skstream_local_root }}/dumb-data/cli_debrid/config/config.json"
         stdin: >-
           {{ {
-            'cli_debrid_version': skstream.CLI_DEBRID_VERSION | default('v0.7.81') | string,
+            'cli_debrid_version': skstream.CLI_DEBRID_VERSION | default('67f0603d9202d82ee47cb7a8841adfde0b7bee12') | string,
             'other_watchlists': skstream.PLEX_OTHER_WATCHLISTS | default([]),
             'friends_rss_url': (((skstream_friends_rss.json | default({})).RSSInfo | default([{}]))[0].url | default('')
                                 if (skstream.PLEX_FRIENDS_WATCHLIST | default(false) | bool) else ''),

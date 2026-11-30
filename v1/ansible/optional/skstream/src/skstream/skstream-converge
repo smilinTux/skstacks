@@ -5,7 +5,7 @@ Both config files are seeded once and then owned by the apps (UI edits, token
 refreshes), so a deploy must not re-render them. This script upserts only the
 keys skstream owns and leaves everything else byte-for-byte as parsed:
 
-  dumb_config.json   cli_debrid release pin (release_version_enabled/release_version)
+  dumb_config.json   cli_debrid commit pin (repo godver3/clyde, commit_sha)
   cli_debrid config  "Other Plex Watchlist" sources (one per Plex Home profile, keyed
                      by username), one "My Friends Plex RSS Watchlist" source, and
                      their content_source_check_period, hard filter_out
@@ -18,7 +18,7 @@ keys skstream owns and leaves everything else byte-for-byte as parsed:
 Sources it did not create are never removed or edited. The desired state comes
 as JSON on stdin (it carries tokens, so never as argv):
 
-  {"cli_debrid_version": "v0.7.81" | "",
+  {"cli_debrid_version": "<40-hex clyde commit>" | "",
    "other_watchlists": [{"username": "JD", "token": "...", "display_name": "..."}],
    "friends_rss_url": "https://rss.plex.tv/..." | "",
    "versions": ["1080p"], "cutoff_date": "", "check_minutes": 5,
@@ -37,6 +37,7 @@ reverse_parser_default_version null means the first managed version.
 Prints {"dumb_changed": bool, "cli_changed": bool} and nothing secret.
 """
 import argparse
+import re
 import fcntl
 import json
 import os
@@ -127,8 +128,18 @@ def _next_id(sources, kind):
     return f"{kind}_{max(nums, default=0) + 1}"
 
 
+CLYDE = {"repo_owner": "godver3", "repo_name": "clyde"}
+
+
 def converge_dumb(cfg, version):
-    """Pin cli_debrid to `version` in a parsed dumb_config. '' leaves it alone.
+    """Pin cli_debrid to the clyde commit `version` in a parsed dumb_config.
+
+    '' leaves it alone. Only a full 40-hex commit SHA is accepted: cli_debrid was
+    renamed clyde, and every release since then ships one Windows PyInstaller zip
+    as its only asset. DUMB installs a release asset in preference to the source
+    archive, its validator then finds no main.py, and cli_debrid never starts (nor,
+    2026-11-28 to 11-30, with release_version v0.7.81). A commit pin makes DUMB
+    fetch the source archive of that exact commit instead.
 
     cli_debrid v0.7.29 (ef4deb5b) folded CLI Battery into the main process and
     dropped cli_battery/main.py, but DUMB (2.22.1 and 2.23.0 both bake 0.7.23)
@@ -138,9 +149,11 @@ def converge_dumb(cfg, version):
     """
     if not version:
         return False
+    if not re.fullmatch(r"[0-9a-f]{40}", version):
+        raise ValueError(f"cli_debrid_version must be a full 40-hex clyde commit SHA, not {version!r}")
     changed = False
     cd = cfg.setdefault("cli_debrid", {})
-    want = {"release_version_enabled": True, "release_version": version, "branch_enabled": False}
+    want = dict(CLYDE, commit_sha=version, release_version_enabled=False, branch_enabled=False)
     if not all(cd.get(k) == v for k, v in want.items()):
         cd.update(want)
         changed = True
@@ -149,7 +162,7 @@ def converge_dumb(cfg, version):
         battery["enabled"] = False
         changed = True
     # DUMB points cli_debrid at /cli_debrid/data, a symlink to /data/cli_debrid made
-    # at container start. With a release pin DUMB reinstalls /cli_debrid on every
+    # at container start. With a pin DUMB reinstalls /cli_debrid on every
     # start, and on nor the link was gone by the time cli_debrid ran (PermissionError
     # on /cli_debrid/data, every start). Point cli_debrid at the real paths instead.
     paths = {"config_file": f"{DATA}/config/config.json", "log_file": f"{DATA}/logs/debug.log"}
