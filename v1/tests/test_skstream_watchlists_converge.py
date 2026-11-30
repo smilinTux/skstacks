@@ -114,13 +114,26 @@ def test_empty_spec_changes_nothing():
 
 # ---- converge_dumb --------------------------------------------------------------
 
-def test_pins_cli_debrid_and_turns_branch_off():
-    cfg = {"cli_debrid": {"enabled": True, "branch_enabled": True, "release_version": "v0.6.07"}}
-    assert sc.converge_dumb(cfg, "v0.7.81")
+PIN = "67f0603d9202d82ee47cb7a8841adfde0b7bee12"
+
+
+def test_pins_cli_debrid_to_a_clyde_commit_and_turns_release_and_branch_off():
+    cfg = {"cli_debrid": {"enabled": True, "branch_enabled": True, "repo_name": "cli_debrid",
+                          "release_version_enabled": True, "release_version": "v0.7.81"}}
+    assert sc.converge_dumb(cfg, PIN)
     cd = cfg["cli_debrid"]
-    assert {k: cd[k] for k in ("enabled", "branch_enabled", "release_version_enabled", "release_version")} == {
-        "enabled": True, "branch_enabled": False, "release_version_enabled": True, "release_version": "v0.7.81"}
-    assert not sc.converge_dumb(cfg, "v0.7.81")
+    assert {k: cd[k] for k in ("enabled", "repo_owner", "repo_name", "commit_sha", "branch_enabled",
+                                "release_version_enabled")} == {
+        "enabled": True, "repo_owner": "godver3", "repo_name": "clyde", "commit_sha": PIN,
+        "branch_enabled": False, "release_version_enabled": False}
+    assert not sc.converge_dumb(cfg, PIN)
+
+
+@pytest.mark.parametrize("bad", ["v0.7.81", "v0.9.7", "main", PIN[:12], PIN.upper()])
+def test_a_release_tag_or_short_sha_is_refused(bad):
+    # A release tag installs clyde's Windows-only asset and cli_debrid never starts (nor 2026-11-28).
+    with pytest.raises(ValueError):
+        sc.converge_dumb({"cli_debrid": {}}, bad)
 
 
 def test_a_pin_points_cli_debrid_at_the_real_data_paths():
@@ -128,13 +141,13 @@ def test_a_pin_points_cli_debrid_at_the_real_data_paths():
     # /cli_debrid/data symlink did not survive it on nor (PermissionError).
     cfg = {"cli_debrid": {"config_file": "/cli_debrid/data/config/config.json",
                           "env": {"USER_CONFIG": "/cli_debrid/data/config/", "CLI_DEBRID_PORT": "5000"}}}
-    assert sc.converge_dumb(cfg, "v0.7.81")
+    assert sc.converge_dumb(cfg, PIN)
     cd = cfg["cli_debrid"]
     assert cd["config_file"] == "/data/cli_debrid/config/config.json"
     assert cd["log_file"] == "/data/cli_debrid/logs/debug.log"
     assert cd["env"] == {"USER_CONFIG": "/data/cli_debrid/config/", "USER_LOGS": "/data/cli_debrid/logs/",
                          "USER_DB_CONTENT": "/data/cli_debrid/db_content/", "CLI_DEBRID_PORT": "5000"}
-    assert not sc.converge_dumb(cfg, "v0.7.81")
+    assert not sc.converge_dumb(cfg, PIN)
 
 
 def test_empty_version_leaves_dumb_alone():
@@ -147,18 +160,18 @@ def test_a_pin_switches_off_the_standalone_battery():
     # cli_debrid >= v0.7.29 has no cli_battery/main.py; DUMB's own battery service
     # then crashes and holds cli_debrid back (seen on nor 2026-11-08).
     cfg = {"cli_debrid": {"enabled": True, "release_version_enabled": True,
-                          "release_version": "v0.7.81", "branch_enabled": False},
+                          "release_version": PIN, "branch_enabled": False},
            "cli_battery": {"enabled": True, "process_name": "CLI Battery"}}
-    sc.converge_dumb(cfg, "v0.7.81")
+    sc.converge_dumb(cfg, PIN)
     cfg["cli_battery"]["enabled"] = True
-    assert sc.converge_dumb(cfg, "v0.7.81")
+    assert sc.converge_dumb(cfg, PIN)
     assert cfg["cli_battery"] == {"enabled": False, "process_name": "CLI Battery"}
-    assert not sc.converge_dumb(cfg, "v0.7.81")
+    assert not sc.converge_dumb(cfg, PIN)
 
 
 def test_no_battery_section_is_not_invented():
     cfg = {"cli_debrid": {}}
-    sc.converge_dumb(cfg, "v0.7.81")
+    sc.converge_dumb(cfg, PIN)
     assert "cli_battery" not in cfg
 
 
@@ -182,14 +195,14 @@ def _run(monkeypatch, capsys, d, c, spec):
 
 def test_main_reports_changes_keeps_mode_and_prints_no_secret(tmp_path, monkeypatch, capsys):
     d, c = _files(tmp_path)
-    out = _run(monkeypatch, capsys, d, c, dict(SPEC, cli_debrid_version="v0.7.81"))
+    out = _run(monkeypatch, capsys, d, c, dict(SPEC, cli_debrid_version=PIN))
     assert out == {"dumb_changed": True, "cli_changed": True}
     assert "tok-jd" not in json.dumps(out) and "rss.plex.tv" not in json.dumps(out)
     for f in (d, c):
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
     assert json.loads(d.read_text())["zurg"] == {"x": 1}
     assert not list(tmp_path.glob("*.tmp"))
-    assert _run(monkeypatch, capsys, d, c, dict(SPEC, cli_debrid_version="v0.7.81")) == {
+    assert _run(monkeypatch, capsys, d, c, dict(SPEC, cli_debrid_version=PIN)) == {
         "dumb_changed": False, "cli_changed": False}
 
 
@@ -231,7 +244,7 @@ def test_converge_runs_on_the_media_node_with_secrets_on_stdin(env):
     assert t["delegate_to"] == "{{ skstream.MEDIA_NODE }}" and t["no_log"] is True
     assert "PLEX_OTHER_WATCHLISTS" in t["command"]["stdin"]
     assert "TOKEN" not in json.dumps(t["command"]["argv"])
-    assert "v0.7.81" in t["command"]["stdin"]
+    assert PIN in t["command"]["stdin"]
 
 
 @pytest.mark.parametrize("env", ["dev", "staging", "prod"])
@@ -499,3 +512,10 @@ def test_playbooks_pass_the_reverse_parser_knob(env):
     text = PLAYBOOKS[env].read_text()
     assert ("'reverse_parser_default_version': skstream.CLI_DEBRID_REVERSE_PARSER_DEFAULT_VERSION | default(None)"
             in text)
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_play_refuses_a_cli_debrid_release_tag(env):
+    t = named(env, "Validate skstream.CLI_DEBRID_VERSION")
+    that = json.dumps(t["assert"]["that"])
+    assert "CLI_DEBRID_VERSION" in that and "[0-9a-f]{40}" in that and PIN in that
