@@ -1,7 +1,10 @@
 """select_vault_file.yml: where a service's vault is looked up.
 
-Runs the real task file with ansible-playbook from a throwaway service dir
-under v1/ansible/optional/, because the task derives paths from playbook_dir.
+Runs the real task file with ansible-playbook from a throwaway service dir,
+because the task derives paths from playbook_dir. The probe lives in a copy of
+the ansible layout under tmp_path, never in the repo: tests run in parallel
+(xdist), and other tests copy v1/ansible, so a dir that appears and vanishes
+there breaks them.
 """
 import pathlib
 import shutil
@@ -18,25 +21,33 @@ PROBE = """
 """
 
 
+TASK = V1 / "ansible/shared/tasks/select_vault_file.yml"
+
+
+def _root(tmp_path):
+    """The throwaway ansible root the probe runs under (holds a copy of the task)."""
+    return tmp_path / "ansible"
+
+
 def _vault_path(tmp_path, *extra, tier="optional"):
-    svc = V1 / "ansible" / tier / "zzprobe"
-    svc.mkdir(parents=True)
-    try:
-        (svc / "probe.yml").write_text(PROBE)
-        inv = tmp_path / "inv.ini"
-        inv.write_text("localhost ansible_connection=local domain=example.test cluster_name=c1\n")
-        out = subprocess.run(
-            ["ansible-playbook", "-i", str(inv), str(svc / "probe.yml"), *extra],
-            capture_output=True, text=True, check=True,
-        ).stdout
-    finally:
-        shutil.rmtree(svc)
+    root = _root(tmp_path)
+    (root / "shared/tasks").mkdir(parents=True, exist_ok=True)
+    shutil.copy(TASK, root / "shared/tasks/select_vault_file.yml")
+    svc = root / tier / "zzprobe"
+    svc.mkdir(parents=True, exist_ok=True)
+    (svc / "probe.yml").write_text(PROBE)
+    inv = tmp_path / "inv.ini"
+    inv.write_text("localhost ansible_connection=local domain=example.test cluster_name=c1\n")
+    out = subprocess.run(
+        ["ansible-playbook", "-i", str(inv), str(svc / "probe.yml"), *extra],
+        capture_output=True, text=True, check=True,
+    ).stdout
     line = next(l for l in out.splitlines() if "VAULT=" in l)
     return line.split("VAULT=", 1)[1].strip().strip('"')
 
 
 def test_default_resolves_beside_the_playbooks(tmp_path):
-    assert _vault_path(tmp_path) == str(V1 / "ansible/optional/group_vars/dev/zzprobe-dev_vault.yml")
+    assert _vault_path(tmp_path) == str(_root(tmp_path) / "optional/group_vars/dev/zzprobe-dev_vault.yml")
 
 
 def test_vault_dir_moves_the_lookup_into_the_instance(tmp_path):
@@ -54,14 +65,14 @@ def test_vault_dir_prefers_the_domain_cluster_file_when_present(tmp_path):
 
 
 def test_empty_vault_dir_falls_back_to_the_default(tmp_path):
-    assert _vault_path(tmp_path, "-e", "skstacks_vault_dir=") == str(V1 / "ansible/optional/group_vars/dev/zzprobe-dev_vault.yml")
+    assert _vault_path(tmp_path, "-e", "skstacks_vault_dir=") == str(_root(tmp_path) / "optional/group_vars/dev/zzprobe-dev_vault.yml")
 
 
 def test_core_tier_resolves_under_core_group_vars(tmp_path):
     """A core-tier service (e.g. skfence) must map to core/group_vars, not
     optional/group_vars, purely from its playbook_dir living under
     ansible/core/."""
-    assert _vault_path(tmp_path, tier="core") == str(V1 / "ansible/core/group_vars/dev/zzprobe-dev_vault.yml")
+    assert _vault_path(tmp_path, tier="core") == str(_root(tmp_path) / "core/group_vars/dev/zzprobe-dev_vault.yml")
 
 
 def test_core_tier_vault_dir_moves_the_lookup_into_the_instance(tmp_path):
