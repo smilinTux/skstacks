@@ -349,6 +349,14 @@ ansible-playbook -i envs/prod/inventory.ini \
   --vault-password-file ~/.vault_pass_env/.<instance>_prod_vault_pass
 ```
 
+## HA estate links (two meshes, two bridges)
+
+Join two separate skmesh estates through **two** WireGuard bridges on two gateway pairs,
+behind one NetBird HA route per direction. Allowlist by host name, a 10 s self-heal on every
+gateway, and an alert per link state change. Measured: a live bridge withdrawn under load lost
+0 of 600 pings. Full pattern, failure matrix and failover drill:
+[docs/ha-estate-links.md](docs/ha-estate-links.md). Code: `src/estate-link/`.
+
 ## Pending-approval alerts (NAM)
 
 NAM keeps `extra_user_approval_required` true, so a new SSO user lands as `pending_approval` until someone approves
