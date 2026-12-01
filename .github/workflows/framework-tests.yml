@@ -5,12 +5,14 @@ name: framework tests
 on:
   push:
     branches: ['**', '!gh-readonly-queue/**']
-    paths: ['v1/**', 'v2/platform/**', 'v2/infra/tofu/**', 'tools/**', '.github/workflows/framework-tests.yml']
+    paths: ['v1/**', 'v2/platform/**', 'v2/infra/tofu/**', 'tools/**', '.github/workflows/framework-tests.yml', '.github/pytest/**']
+  # No paths filter on PRs: `framework tests` (the gate job at the bottom) is a
+  # required check, and a required check whose workflow never starts blocks the
+  # PR forever. The `changes` job does the path filtering instead, and the gate
+  # passes when it skipped everything.
   pull_request:
-    paths: ['v1/**', 'v2/platform/**', 'v2/infra/tofu/**', 'tools/**', '.github/workflows/framework-tests.yml']
   # The merge queue tests the queued merge commit once (main plus every PR ahead
-  # of it), instead of a rerun after each BEHIND rebase. No paths filter exists
-  # for merge_group, so every queued PR gets the full run; advisory, as on PRs.
+  # of it), instead of a rerun after each BEHIND rebase. Always the full run.
   merge_group:
 
 concurrency:
@@ -20,17 +22,53 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ansible:
+  changes:
+    # PRs only: did this PR touch anything these tests cover? Pushes keep their
+    # paths filter above, and the merge queue always runs everything.
     runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with: { fetch-depth: 0 }
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then echo run=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE...$HEAD" | grep -qE '^(v1/|v2/platform/|v2/infra/tofu/|tools/|\.github/workflows/framework-tests\.yml$|\.github/pytest/)'; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
+
+  ansible:
+    # ~9,000 tests, most of which run real ansible-playbook. Serial on one
+    # runner this took 60 to 90 minutes, so it is split into 4 shards by a
+    # stable hash of each test id (.github/pytest/ci_shard.py), each shard
+    # running 4 xdist workers.
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: '3.12' }
-      - run: pip install pytest pyyaml ansible jsonschema 'fastapi==0.135.1' 'httpx==0.28.1'  # skcorpus app tests (the runtime image's pins)
+      - run: pip install pytest pytest-xdist pyyaml ansible jsonschema 'fastapi==0.135.1' 'httpx==0.28.1'  # skcorpus app tests (the runtime image's pins)
       # skbackup's engine tests drive a real local restic repository; shellcheck
       # and jq ship with the runner image.
       - run: sudo apt-get update -q && sudo apt-get install -y -q restic
-      - run: python -m pytest -q v1/tests v2/platform/swarm/tests v2/platform/k3d/tests
+      - run: python -m pytest -q -n 4 -p ci_shard --durations=15 v1/tests v2/platform/swarm/tests v2/platform/k3d/tests
+        env:
+          CI_SHARD: ${{ matrix.shard }}/4
+          PYTHONPATH: .github/pytest
 
   ansible-render:
     # Renders every v1 deploy_<svc>-<env>.yml through REAL Ansible (not the
@@ -40,6 +78,8 @@ jobs:
     # Catches Ansible-only template bugs without a VM or a vault.
     # ansible-core is pinned to the controller version the instances deploy
     # with; bump it deliberately, together with that controller.
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,6 +92,8 @@ jobs:
   skmon-validators:
     # Renders skmon through real Ansible, then runs each tool's own validator
     # (Loki -verify-config, Alloy validate, ...) in the image pinned in pins.yml.
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -65,6 +107,8 @@ jobs:
       - run: bash v1/tests/skmon/validate_configs.sh "$RUNNER_TEMP/skmon"
 
   tofu:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -77,6 +121,8 @@ jobs:
     # tools/skstacks-deploy: drives the tool against fake docker/
     # ansible-playbook/sk-lock on PATH, no real daemon or network beyond a
     # loopback http.server the tests start themselves.
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -84,3 +130,20 @@ jobs:
         with: { python-version: '3.12' }
       - run: pip install pytest pyyaml
       - run: python -m pytest -q tools
+
+  gate:
+    # The one required check. Passes when every job above passed or was skipped
+    # because the PR touched none of their paths; fails on any failure or
+    # cancellation, so a red shard can never merge.
+    name: framework tests
+    if: always()
+    needs: [changes, ansible, ansible-render, skmon-validators, tofu, tools-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) echo "a framework job ended $r"; exit 1 ;; esac
+          done
