@@ -16,6 +16,25 @@
 
 set -e
 
+# Never force-restart a service on its FIRST install: a restart in the middle
+# of first-boot init can leave it broken. record_preexisting runs before the
+# stack deploy; only services that already existed then are force-updated
+# afterwards.
+PREEXISTING_SERVICES=" "
+record_preexisting() {
+    local svc
+    for svc in "$@"; do
+        if docker service inspect "$svc" >/dev/null 2>&1; then
+            PREEXISTING_SERVICES+="$svc "
+        fi
+    done
+}
+preexisted() {
+    case "$PREEXISTING_SERVICES" in *" $1 "*) return 0 ;; esac
+    echo "First install of $1: skipping forced restart (first-boot init must finish)"
+    return 1
+}
+
 # sknet (Akvorado flow collector) Deploy Script
 # Environment: {{ env }}
 APPNAME=sknet
@@ -55,6 +74,7 @@ orchestrator_serves() {
 }
 {% endraw %}
 CONFIG_BEFORE=$(config_names "${ORCHESTRATOR}")
+record_preexisting "${STACK_NAME}_inlet" "${STACK_NAME}_outlet" "${STACK_NAME}_console"
 
 docker stack deploy \
     -c "${COMPOSE_FILE}" \
@@ -99,7 +119,7 @@ fi
 if [[ "$ROLL_CLIENTS" == true ]]; then
     for svc in inlet outlet console; do
         echo "Rolling ${STACK_NAME}_${svc} onto the new configuration..."
-        docker service update --force --detach=false --quiet "${STACK_NAME}_${svc}"
+        preexisted "${STACK_NAME}_${svc}" && timeout "${SERVICE_UPDATE_TIMEOUT:-300}" docker service update --force --detach=false --quiet "${STACK_NAME}_${svc}" || true
     done
 fi
 echo "Flow console: https://{{ sknet_host }}/"
