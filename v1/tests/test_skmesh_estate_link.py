@@ -71,7 +71,7 @@ def test_heal_timer_ticks_every_10s():
 
 # ---------------------------------------------------------------- allowlist sync
 
-def sync(tmp_path, peers, hosts, chain=(), status_rc=0, own=("gw-b1", "100.70.0.1")):
+def sync(tmp_path, peers, hosts, chain=(), status_rc=0, own=("gw-b1", "198.51.100.1")):
     st = tmp_path / "st"
     st.mkdir(exist_ok=True)
     (st / "status.json").write_text(json.dumps({
@@ -98,30 +98,30 @@ esac
 
 
 def test_sync_resolves_names_including_own_host(tmp_path):
-    r, ips, _ = sync(tmp_path, [("app-1", "100.70.0.5"), ("phone", "100.70.0.9")], ["app-1", "gw-b1"])
-    assert r.returncode == 0 and ips == ["100.70.0.1", "100.70.0.5"]
+    r, ips, _ = sync(tmp_path, [("app-1", "198.51.100.5"), ("phone", "198.51.100.9")], ["app-1", "gw-b1"])
+    assert r.returncode == 0 and ips == ["198.51.100.1", "198.51.100.5"]
 
 
 def test_sync_reenrolled_host_gets_its_new_ip(tmp_path):
-    r, ips, flushed = sync(tmp_path, [("app-1", "100.70.0.7")], ["app-1"], chain=["100.70.0.5"])
-    assert ips == ["100.70.0.7"] and flushed
-    assert "added: 100.70.0.7" in r.stdout and "removed: 100.70.0.5" in r.stdout
+    r, ips, flushed = sync(tmp_path, [("app-1", "198.51.100.7")], ["app-1"], chain=["198.51.100.5"])
+    assert ips == ["198.51.100.7"] and flushed
+    assert "added: 198.51.100.7" in r.stdout and "removed: 198.51.100.5" in r.stdout
 
 
 def test_sync_no_change_no_flush(tmp_path):
-    _, ips, flushed = sync(tmp_path, [("app-1", "100.70.0.5")], ["app-1"], chain=["100.70.0.5"])
-    assert ips == ["100.70.0.5"] and not flushed
+    _, ips, flushed = sync(tmp_path, [("app-1", "198.51.100.5")], ["app-1"], chain=["198.51.100.5"])
+    assert ips == ["198.51.100.5"] and not flushed
 
 
 def test_sync_netbird_down_leaves_chain_alone(tmp_path):
-    r, ips, flushed = sync(tmp_path, [], ["app-1"], chain=["100.70.0.5"], status_rc=1)
-    assert r.returncode == 1 and ips == ["100.70.0.5"] and not flushed
+    r, ips, flushed = sync(tmp_path, [], ["app-1"], chain=["198.51.100.5"], status_rc=1)
+    assert r.returncode == 1 and ips == ["198.51.100.5"] and not flushed
 
 
 def test_sync_nothing_resolves_leaves_chain_alone(tmp_path):
-    r, ips, flushed = sync(tmp_path, [("other", "100.70.0.8")], ["app-1"], chain=["100.70.0.5"],
-                           own=("gw-b2", "100.70.0.2"))
-    assert r.returncode == 1 and ips == ["100.70.0.5"] and not flushed
+    r, ips, flushed = sync(tmp_path, [("other", "198.51.100.8")], ["app-1"], chain=["198.51.100.5"],
+                           own=("gw-b2", "198.51.100.2"))
+    assert r.returncode == 1 and ips == ["198.51.100.5"] and not flushed
 
 
 # ---------------------------------------------------------------- watch

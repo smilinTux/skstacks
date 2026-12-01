@@ -121,7 +121,7 @@ You can still **spread load**: give different client groups different preferred 
 ## Build it
 
 1. **Pick the pairs.** Two gateways per site, on different hardware if you have it. Each one must be a NetBird peer of its own site's mesh, have IP forwarding on, and have `wireguard-tools`. The listening gateways also need `miniupnpc` if there is no static port forward.
-2. **Keys and links.** On each gateway: `umask 077; wg genkey > /etc/wireguard/estate.key; wg pubkey < /etc/wireguard/estate.key`. Write `/etc/wireguard/wg-estate.conf` from the example for its side, with link A on `100.64.255.0/30` and UDP 51830, and link B on `100.64.255.4/30` and UDP 51831. Then `systemctl enable --now wg-quick@wg-estate`.
+2. **Keys and links.** On each gateway: `umask 077; wg genkey > /etc/wireguard/estate.key; wg pubkey < /etc/wireguard/estate.key`. Write `/etc/wireguard/wg-estate.conf` from the example for its side, with link A on `192.0.2.0/30` and UDP 51830, and link B on `192.0.2.4/30` and UDP 51831. Then `systemctl enable --now wg-quick@wg-estate`.
 3. **Open the port** on the listening gateways (host firewall plus a port forward, or the UPnP timer with `PORT=` set per link).
 4. **Allowlist.** Install `estate-allow-sync` with its service and timer on both listening gateways, and give them the same `/etc/wireguard/estate-allow.hosts`.
 5. **HA routes.** On each mesh, add the route through both gateways (same network ID and metric, masquerade on), and a policy from the client group to the gateway group.
