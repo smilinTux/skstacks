@@ -1,0 +1,45 @@
+#!/bin/bash
+# estate-link-heal: restart a dead or stale estate-link WireGuard tunnel.
+# Runs on every estate gateway, both sides, from estate-link-heal.timer (every 10 s).
+#
+# NetBird HA routes move clients to the twin gateway when a gateway HOST leaves the mesh.
+# They cannot see a dead tunnel behind a live host, so that case is healed here:
+#   - interface gone (wg-quick stopped or crashed): restart at once, at most once per
+#     DOWN_COOLDOWN_S. Measured: 57 s of loss with a 60 s tick, 2.6 s with the 10 s tick.
+#   - interface up, newest handshake older than STALE_S (port mapping lapsed, NAT state lost,
+#     public IP changed): renew the port mapping first (UPNP_UNIT, listening side only) and
+#     restart, at most once per COOLDOWN_S. A healthy tunnel with PersistentKeepalive 25
+#     re-handshakes about every 2 minutes, so 300 s never trips on a live link.
+# Config: /etc/default/estate-link-heal (IFACE, UPNP_UNIT, STALE_S, COOLDOWN_S, DOWN_COOLDOWN_S).
+set -u
+IFACE=${IFACE:-wg-estate}
+STALE_S=${STALE_S:-300}
+COOLDOWN_S=${COOLDOWN_S:-600}
+DOWN_COOLDOWN_S=${DOWN_COOLDOWN_S:-30}
+UPNP_UNIT=${UPNP_UNIT:-}
+STATE=${STATE:-/run/estate-link-heal}
+WG=${WG:-wg}
+log() { logger -t estate-link-heal -- "$*" 2>/dev/null; echo "$*"; }
+mkdir -p "$STATE"
+now=$(date +%s)
+last=$(cat "$STATE/$IFACE.last" 2>/dev/null || echo 0)
+if ! out=$($WG show "$IFACE" latest-handshakes 2>/dev/null); then
+  [ $(( now - last )) -lt "$DOWN_COOLDOWN_S" ] && exit 0
+  echo "$now" > "$STATE/$IFACE.last"
+  log "$IFACE: interface is down; starting wg-quick@$IFACE"
+  systemctl restart "wg-quick@$IFACE"
+  exit 0
+fi
+hs=$(printf '%s\n' "$out" | awk '{print $2}' | sort -n | tail -1)
+[ -n "$hs" ] && [ "$hs" -gt 0 ] || hs=$(stat -c %Y "/sys/class/net/$IFACE" 2>/dev/null || echo "$now")
+age=$(( now - hs ))
+[ "$age" -lt "$STALE_S" ] && exit 0
+if [ $(( now - last )) -lt "$COOLDOWN_S" ]; then
+  log "$IFACE: handshake ${age}s old, restarted $(( now - last ))s ago; waiting"
+  exit 0
+fi
+echo "$now" > "$STATE/$IFACE.last"
+[ -n "$UPNP_UNIT" ] && systemctl start "$UPNP_UNIT" 2>/dev/null
+log "$IFACE: handshake ${age}s old; restarting wg-quick@$IFACE"
+systemctl restart "wg-quick@$IFACE"
+exit 0

@@ -1,0 +1,24 @@
+# Estate link, DIALLING side (site A gateway). Site A exposes only the listed /32s to site B:
+# FORWARD from the link into the mesh is limited to those addresses (plus replies).
+[Interface]
+Address = 192.0.2.1/30
+PostUp = wg set %i private-key /etc/wireguard/estate.key
+PostUp = iptables -w 10 -I FORWARD 1 -i wt0 -o %i -j ACCEPT
+PostUp = iptables -w 10 -I FORWARD 1 -i %i -o wt0 -j DROP
+PostUp = iptables -w 10 -I FORWARD 1 -i %i -o wt0 -d <exposed host /32> -j ACCEPT
+PostUp = iptables -w 10 -I FORWARD 1 -i %i -o wt0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+PostUp = iptables -w 10 -I INPUT 1 -i %i -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP
+PostUp = iptables -w 10 -t nat -A POSTROUTING -o %i -j MASQUERADE; iptables -w 10 -t nat -A POSTROUTING -s 192.0.2.0/30 -o wt0 -j MASQUERADE
+PostDown = iptables -w 10 -D FORWARD -i wt0 -o %i -j ACCEPT
+PostDown = iptables -w 10 -D FORWARD -i %i -o wt0 -j DROP
+PostDown = iptables -w 10 -D FORWARD -i %i -o wt0 -d <exposed host /32> -j ACCEPT
+PostDown = iptables -w 10 -D FORWARD -i %i -o wt0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+PostDown = iptables -w 10 -D INPUT -i %i -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP
+PostDown = iptables -w 10 -t nat -D POSTROUTING -o %i -j MASQUERADE; iptables -w 10 -t nat -D POSTROUTING -s 192.0.2.0/30 -o wt0 -j MASQUERADE
+
+[Peer]
+# site B gateway
+PublicKey = <site B gateway public key>
+Endpoint = <site B public address>:51830
+AllowedIPs = 192.0.2.2/32, <site B mesh CIDR>
+PersistentKeepalive = 25

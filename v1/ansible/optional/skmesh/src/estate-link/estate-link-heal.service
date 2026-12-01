@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart a dead or stale estate-link WireGuard tunnel
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/estate-link-heal
+ExecStart=/usr/local/sbin/estate-link-heal

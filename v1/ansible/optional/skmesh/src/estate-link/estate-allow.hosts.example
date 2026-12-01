@@ -1,0 +1,5 @@
+# Host names (NetBird peer names) the other site may reach through this link. One per line.
+# estate-allow-sync resolves them to their current mesh IPs every 2 minutes.
+app-1
+app-2
+db-1

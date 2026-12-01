@@ -1,0 +1,54 @@
+#!/bin/bash
+# estate-allow-sync: keep an estate link's allowlist in step with NetBird, by HOST NAME.
+# Runs on the gateway of the site that is being reached (both gateways of an HA pair).
+#
+# Why names: NetBird gives a host a new mesh IP whenever it is re-enrolled (rebuild,
+# profile switch). A hand-kept IP list in the wg-quick PostUp goes stale silently. This
+# script resolves the names in $HOSTS from `netbird status --json` (no DNS dependency)
+# and rewrites one iptables chain that the wg-quick config jumps to:
+#   FORWARD -i <link> -o wt0 -j $CHAIN   (ACCEPT per allowed /32)
+#   FORWARD -i <link> -o wt0 -j DROP     (everything else)
+# Fail-safe: if NetBird cannot be read, or no name resolves, the chain is left alone.
+# Changes and unresolved names go to the journal.
+set -u
+HOSTS=${HOSTS:-/etc/wireguard/estate-allow.hosts}
+CHAIN=${CHAIN:-ESTATE-ALLOW}
+TAG=estate-allow-sync
+log() { logger -t "$TAG" -- "$*" 2>/dev/null; echo "$*"; }
+
+[ -r "$HOSTS" ] || { log "no hosts file $HOSTS; leaving $CHAIN alone"; exit 1; }
+json=$(netbird status --json 2>/dev/null) || { log "netbird status failed; leaving $CHAIN alone"; exit 1; }
+err=$(mktemp "${TMPDIR:-/tmp}/$TAG.XXXXXX")
+want=$(printf '%s' "$json" | python3 -c '
+import json, sys
+names = {l.split("#")[0].strip() for l in open(sys.argv[1])} - {""}
+d = json.load(sys.stdin)
+found = {}
+own = (d.get("fqdn") or "").split(".")[0]
+if own in names and d.get("netbirdIp"):
+    found[own] = d["netbirdIp"].split("/")[0]
+for p in (d.get("peers") or {}).get("details") or []:
+    n = (p.get("fqdn") or "").split(".")[0]
+    if n in names and p.get("netbirdIp"):
+        found[n] = p["netbirdIp"].split("/")[0]
+for n in sorted(names - set(found)):
+    print("unresolved " + n, file=sys.stderr)
+for ip in sorted(set(found.values())):
+    print(ip)
+' "$HOSTS" 2>"$err")
+while read -r line; do [ -n "$line" ] && log "$line (not a NetBird peer right now)"; done < "$err"
+rm -f "$err"
+[ -n "$want" ] || { log "no host name resolved; leaving $CHAIN alone"; exit 1; }
+
+iptables -w 10 -N "$CHAIN" 2>/dev/null || true
+have=$(iptables -w 10 -S "$CHAIN" | sed -n 's/^-A .* -d \([0-9.]*\)\/32 .*-j ACCEPT.*/\1/p' | sort)
+want=$(printf '%s\n' "$want" | sort)
+[ "$have" = "$want" ] && exit 0
+iptables -w 10 -F "$CHAIN"
+for ip in $want; do
+  iptables -w 10 -A "$CHAIN" -d "$ip/32" -j ACCEPT
+done
+added=$(comm -13 <(printf '%s\n' "$have") <(printf '%s\n' "$want") | tr '\n' ' ')
+removed=$(comm -23 <(printf '%s\n' "$have") <(printf '%s\n' "$want") | tr '\n' ' ')
+log "$CHAIN updated: $(printf '%s\n' "$want" | wc -l) hosts; added: ${added:-none}; removed: ${removed:-none}"
+exit 0

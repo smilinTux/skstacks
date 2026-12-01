@@ -1,0 +1,32 @@
+#!/bin/bash
+# estate-link-watch: alert while an estate-link tunnel has had no handshake for STALE_S.
+# Run from cron on any host that can ssh to the gateways (every 5 min). One alert per
+# state change, grouped per link, so a flapping link does not spam the room.
+#
+# GATEWAYS: space-separated "LABEL:SSH_TARGET:IFACE", e.g.
+#   GATEWAYS="A:ops@gw-a1:wg-estate B:ops@gw-b1:wg-estate"
+# ALERT: a command taking `-l LEVEL -g GROUP --title T BODY` and `-g GROUP --resolve BODY`.
+# Keep alert text neutral when the room is shared with people from only one side.
+set -u
+STALE_S=${STALE_S:-600}
+STATE=${STATE:-$HOME/.local/state/estate-link-watch}
+ALERT=${ALERT:-sk-alert}
+SSH=${SSH:-ssh}
+GATEWAYS=${GATEWAYS:?set GATEWAYS="LABEL:SSH_TARGET:IFACE ..."}
+mkdir -p "$STATE"
+for g in $GATEWAYS; do
+  IFS=: read -r link target iface <<<"$g"
+  hs=$(timeout 20 $SSH -n -o BatchMode=yes -o ConnectTimeout=8 "$target" \
+       "sudo -n wg show ${iface:-wg-estate} latest-handshakes" 2>/dev/null | awk '{print $2}' | sort -n | tail -1)
+  if [ -z "$hs" ]; then echo "$(date -u +%FT%TZ) link $link: cannot read"; continue; fi
+  age=$(( $(date +%s) - hs ))
+  if [ "$age" -ge "$STALE_S" ]; then st=DOWN; else st=OK; fi
+  prev=$(cat "$STATE/$link" 2>/dev/null || echo OK); echo "$st" > "$STATE/$link"
+  echo "$(date -u +%FT%TZ) link $link $st handshake ${age}s"
+  if [ "$st" = DOWN ] && [ "$prev" != DOWN ]; then
+    "$ALERT" -l warn -g "estate-link/$link" --title "Estate link $link down" \
+      "Estate link $link: no handshake for ${age}s. Traffic uses the twin link if its gateway is up; the gateway self-heals (estate-link-heal)." || true
+  elif [ "$st" = OK ] && [ "$prev" = DOWN ]; then
+    "$ALERT" -g "estate-link/$link" --resolve "Estate link $link is up again" || true
+  fi
+done

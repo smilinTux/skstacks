@@ -1,0 +1,26 @@
+# Estate link, LISTENING side (site B gateway). One file per link; an HA pair is two links,
+# each on its own gateway, its own /30 and its own UDP port. Placeholders: 192.0.2.0/24 and
+# 198.51.100.0/24 are documentation ranges, 192.0.2.0/30 is the link transfer net.
+[Interface]
+Address = 192.0.2.2/30
+ListenPort = 51830
+PostUp = wg set %i private-key /etc/wireguard/estate.key
+# The other site may reach only the hosts named in /etc/wireguard/estate-allow.hosts,
+# synced into ESTATE-ALLOW by estate-allow-sync (timer, every 2 min).
+PostUp = iptables -w 10 -N ESTATE-ALLOW || true
+PostUp = iptables -w 10 -I FORWARD 1 -i wt0 -o %i -j ACCEPT
+PostUp = iptables -w 10 -I FORWARD 1 -i %i -o wt0 -j DROP
+PostUp = iptables -w 10 -I FORWARD 1 -i %i -o wt0 -j ESTATE-ALLOW
+PostUp = iptables -w 10 -I FORWARD 1 -i %i -o wt0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+PostUp = iptables -w 10 -t nat -A POSTROUTING -o %i -j MASQUERADE; iptables -w 10 -t nat -A POSTROUTING -s 192.0.2.0/30 -o wt0 -j MASQUERADE
+PostUp = /usr/local/sbin/estate-allow-sync || true
+PostDown = iptables -w 10 -D FORWARD -i wt0 -o %i -j ACCEPT
+PostDown = iptables -w 10 -D FORWARD -i %i -o wt0 -j DROP
+PostDown = iptables -w 10 -D FORWARD -i %i -o wt0 -j ESTATE-ALLOW
+PostDown = iptables -w 10 -D FORWARD -i %i -o wt0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+PostDown = iptables -w 10 -t nat -D POSTROUTING -o %i -j MASQUERADE; iptables -w 10 -t nat -D POSTROUTING -s 192.0.2.0/30 -o wt0 -j MASQUERADE
+
+[Peer]
+# site A gateway (dials in, no endpoint here)
+PublicKey = <site A gateway public key>
+AllowedIPs = 192.0.2.1/32, <site A mesh CIDR>

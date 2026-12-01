@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the estate-link tunnel every 10 seconds
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
