@@ -1,0 +1,8 @@
+[Unit]
+Description=Sync the estate-link allowlist with NetBird host names
+After=netbird.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/estate-allow-sync
+ExecStart=/usr/local/sbin/estate-allow-sync
