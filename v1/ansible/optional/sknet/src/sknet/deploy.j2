@@ -35,11 +35,43 @@ cd "${CONFIG_DIR}"
 # the Raft log; each is named after its content, so a changed file rolls the
 # service that mounts it. --prune removes services that left the stack file only;
 # superseded hash-named configs and secrets stay (they are tiny).
+# Akvorado's inlet, outlet and console fetch their configuration from the
+# orchestrator over HTTP once, at startup, and never again. A changed
+# akvorado.yaml rolls the orchestrator (its config is named after its content)
+# but not them, so they would keep running the old classifiers until something
+# restarted them. Record which config the orchestrator runs before and after
+# the deploy; when it changed, they are force-rolled below, once the
+# orchestrator serves the new one.
+{% raw %}
+config_names() {
+    docker service inspect "$1" \
+        --format '{{range .Spec.TaskTemplate.ContainerSpec.Configs}}{{.ConfigName}} {{end}}' 2>/dev/null || true
+}
+orchestrator_serves() {
+    local task
+    task=$(docker service ps -q --filter desired-state=running "${ORCHESTRATOR}" 2>/dev/null | head -n 1)
+    [[ -n "$task" ]] || return 1
+    [[ "$(docker inspect "$task" --format '{{.Status.State}} {{range .Spec.ContainerSpec.Configs}}{{.ConfigName}} {{end}}')" == "running $1" ]]
+}
+{% endraw %}
+CONFIG_BEFORE=$(config_names "${ORCHESTRATOR}")
+
 docker stack deploy \
     -c "${COMPOSE_FILE}" \
     --prune \
     --with-registry-auth \
     "${STACK_NAME}"
+
+CONFIG_AFTER=$(config_names "${ORCHESTRATOR}")
+ROLL_CLIENTS=false
+if [[ -n "$CONFIG_BEFORE" && "$CONFIG_BEFORE" != "$CONFIG_AFTER" ]]; then
+    ROLL_CLIENTS=true
+    echo "Akvorado configuration changed; inlet, outlet and console roll after the orchestrator."
+fi
+converged() {
+    [[ -n "$REPLICAS" && "${REPLICAS%%/*}" == "${REPLICAS##*/}" && "${REPLICAS##*/}" != 0 ]] || return 1
+    [[ "$ROLL_CLIENTS" == false ]] || orchestrator_serves "$CONFIG_AFTER"
+}
 
 # First boot creates the Kafka topic and the ClickHouse schema before the
 # other Akvorado services get a configuration, so the poll budget is generous
@@ -49,14 +81,26 @@ echo "Waiting for ${ORCHESTRATOR} to converge..."
 WAIT=${HEALTH_WAIT_SECONDS:-300}
 for _ in $(seq 1 $(( (WAIT + 4) / 5 ))); do
     REPLICAS=$(docker service ls --filter "name=${ORCHESTRATOR}" --format "{% raw %}{{.Replicas}}{% endraw %}")
-    [[ -n "$REPLICAS" && "${REPLICAS%%/*}" == "${REPLICAS##*/}" && "${REPLICAS##*/}" != 0 ]] && break
+    converged && break
     sleep 5
 done
-if [[ -n "$REPLICAS" && "${REPLICAS%%/*}" == "${REPLICAS##*/}" && "${REPLICAS##*/}" != 0 ]]; then
+if converged; then
     echo "${ORCHESTRATOR} is running (${REPLICAS})"
 else
     echo "${ORCHESTRATOR} not converged: ${REPLICAS}"
     docker service logs --tail 20 "${ORCHESTRATOR}" || true
+    if [[ "$ROLL_CLIENTS" == true ]]; then
+        # Rolling them now would fetch from an orchestrator that is not up on
+        # the new configuration; fail loudly instead of leaving it unapplied.
+        echo "Error: the orchestrator is not serving the new configuration; inlet, outlet and console were not rolled." >&2
+        exit 1
+    fi
+fi
+if [[ "$ROLL_CLIENTS" == true ]]; then
+    for svc in inlet outlet console; do
+        echo "Rolling ${STACK_NAME}_${svc} onto the new configuration..."
+        docker service update --force --detach=false --quiet "${STACK_NAME}_${svc}"
+    done
 fi
 echo "Flow console: https://{{ sknet_host }}/"
 {% if sknet_live_enabled | default(false) %}

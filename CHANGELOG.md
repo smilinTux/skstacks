@@ -4,6 +4,21 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
+## Unreleased
+
+### sknet: a changed Akvorado config now reaches inlet, outlet and console
+
+- Inlet, outlet and console fetch `akvorado.yaml` from the orchestrator once, at startup. A changed
+  config rolled the orchestrator (its Swarm config is named after its content) but not them, so they
+  kept the old settings: on nor the v2.26.35 classifiers stayed unapplied until a manual
+  `docker service update --force`.
+- The deploy script now compares the orchestrator's config before and after `docker stack deploy`.
+  When it changed, it waits until the orchestrator's running task uses the new one, then force-rolls
+  inlet, outlet and console, one at a time. If the orchestrator does not come up on the new config
+  within `HEALTH_WAIT_SECONDS` (default 300), the deploy fails instead of leaving it unapplied. A
+  first deploy or an unchanged config rolls nothing.
+- **Instance action**: none. The next sknet deploy that changes the Akvorado config does the roll.
+
 ## skstacks-v2.26.38 - 2026-11-29
 
 ### skrac: MeshCentral 1.3.1 to 1.3.2 (security fixes)

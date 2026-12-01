@@ -30,8 +30,10 @@
 # the play before this file).
 - name: Deploy sknet stack
   # The configs and the stack file are read by `docker stack deploy`, and each
-  # config is named after its content, so a changed setting rolls the affected
-  # services by itself; no forced restart is needed.
+  # config is named after its content, so a changed setting rolls the service
+  # that mounts it. The exception is akvorado.yaml: inlet, outlet and console
+  # read it from the orchestrator only at startup, so the deploy script
+  # force-rolls them after the orchestrator comes up on a changed one.
   shell: |
     cd /var/data/{{ app }}-{{ env }}
     ./deploy
