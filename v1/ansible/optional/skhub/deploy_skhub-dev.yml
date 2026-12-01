@@ -1084,6 +1084,32 @@
         - talk
         - recording
 
+    # Talk HPB self-heal: refresh a talk-hpb that cached empty Nextcloud
+    # capabilities (calls fail with 404s on the signaling backend), and
+    # install a watchdog that does the same between deploys. See the headers
+    # of tasks/talk_hpb_refresh.yml and tasks/talk_hpb_watchdog.yml.
+    - name: Refresh talk-hpb if it holds stale Nextcloud capabilities
+      import_tasks: tasks/talk_hpb_refresh.yml
+      vars:
+        _talk_hpb_selfheal: >-
+          {{ (skhub.enable_talk_hpb | default(false) | bool)
+             and nextcloud_container is defined and nextcloud_container.stdout is defined
+             and (nextcloud_container.stdout | trim | length > 0) }}
+      tags:
+        - post-deploy
+        - talk
+        - talk-hpb-selfheal
+
+    - name: Install the talk-hpb watchdog on this manager
+      import_tasks: tasks/talk_hpb_watchdog.yml
+      vars:
+        _talk_hpb_on: "{{ skhub.enable_talk_hpb | default(false) | bool }}"
+        _talk_hpb_watchdog: "{{ (skhub.enable_talk_hpb | default(false) | bool) and (skhub.TALK_HPB_WATCHDOG | default(true) | bool) }}"
+      tags:
+        - post-deploy
+        - talk
+        - talk-hpb-selfheal
+
     - name: Install and enable recognize app
       shell: |
         CONTAINER_ID="{{ nextcloud_container.stdout | trim }}"

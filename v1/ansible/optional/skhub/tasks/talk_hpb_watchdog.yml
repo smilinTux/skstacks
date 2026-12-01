@@ -1,0 +1,89 @@
+---
+# Copyright (C) 2025 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Talk HPB self-heal, part 2 of 2 (part 1 is tasks/talk_hpb_refresh.yml):
+# install src/talk-hpb-watchdog on this manager node. Every 3 minutes it
+# reads the running talk-hpb task's log and restarts a task stuck with
+# empty Nextcloud capabilities (see the script header for the exact rule).
+# On by default with the HPB; skhub.TALK_HPB_WATCHDOG: false removes it
+# (only from an instance that has the HPB, so a second instance without one
+# on the same cluster never removes the first one's watchdog).
+#
+# Vars (all optional):
+#   skhub.TALK_HPB_WATCHDOG             true | false (default true)
+#   skhub.TALK_HPB_WATCHDOG_COOLDOWN_S  min seconds between restarts (900)
+#   skhub.TALK_HPB_WATCHDOG_ALERT_CMD   executable on this node, called with
+#                                       one message argument per restart
+
+- name: Install the talk-hpb watchdog script
+  copy:
+    src: "{{ playbook_dir }}/src/talk-hpb-watchdog/skhub-talk-hpb-watchdog.sh"
+    dest: /usr/local/sbin/skhub-talk-hpb-watchdog
+    owner: root
+    group: root
+    mode: '0755'
+  when: _talk_hpb_watchdog | bool
+
+- name: Write the talk-hpb watchdog settings
+  copy:
+    dest: /etc/default/skhub-talk-hpb-watchdog
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by the skstacks skhub deploy (tasks/talk_hpb_watchdog.yml)
+      COOLDOWN_S={{ skhub.TALK_HPB_WATCHDOG_COOLDOWN_S | default(900) | int }}
+      ALERT_CMD={{ skhub.TALK_HPB_WATCHDOG_ALERT_CMD | default('', true) | string | quote }}
+  when: _talk_hpb_watchdog | bool
+
+- name: Install the talk-hpb watchdog service and timer
+  copy:
+    src: "{{ playbook_dir }}/src/talk-hpb-watchdog/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - skhub-talk-hpb-watchdog.service
+    - skhub-talk-hpb-watchdog.timer
+  when: _talk_hpb_watchdog | bool
+
+- name: Enable the talk-hpb watchdog timer
+  systemd:
+    name: skhub-talk-hpb-watchdog.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: _talk_hpb_watchdog | bool
+
+- name: Stop the talk-hpb watchdog timer when it is turned off
+  systemd:
+    name: skhub-talk-hpb-watchdog.timer
+    enabled: false
+    state: stopped
+  failed_when: false
+  when: (_talk_hpb_on | bool) and not (_talk_hpb_watchdog | bool)
+
+- name: Remove the talk-hpb watchdog files when it is turned off
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/skhub-talk-hpb-watchdog.timer
+    - /etc/systemd/system/skhub-talk-hpb-watchdog.service
+    - /etc/default/skhub-talk-hpb-watchdog
+    - /usr/local/sbin/skhub-talk-hpb-watchdog
+  when: (_talk_hpb_on | bool) and not (_talk_hpb_watchdog | bool)
