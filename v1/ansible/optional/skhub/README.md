@@ -423,6 +423,45 @@ skhub:
   TALK_TURN_RELAY_IPV4: 203.0.113.10
 ```
 
+## Talk HPB self-heal (stale capabilities)
+
+The HPB's signaling server fetches Nextcloud's capabilities once and then
+revalidates them with an ETag. If it starts while Nextcloud is not ready (the
+same deploy restarted both, the Talk app was not loaded yet, maintenance
+mode), it can cache an empty map and keep it: every refresh gets 304 Not
+Modified. It then never sees `signaling-v3`, calls the removed
+`/ocs/v2.php/apps/spreed/api/v1/signaling/backend` (404 every time), and Talk
+calls fail to connect or drop. The talk-hpb log shows it:
+
+```
+capabilities.go:184: Capabilities map[] from https://<host>/ocs/v2.php/cloud/capabilities have not changed
+backend_client.go:266: Could not decode OCS response body [] from https://<host>/ocs/v2.php/apps/spreed/api/v1/signaling/backend: ...
+```
+
+It does not recover by itself; restarting talk-hpb (`docker service update
+--force <stack>_talk-hpb`) fixes it. With `enable_talk_hpb` the deploy does
+that for you in two places:
+
+- **At deploy time** (`tasks/talk_hpb_refresh.yml`, tag `talk-hpb-selfheal`):
+  after the Talk settings are written, it waits until Nextcloud serves the
+  Talk capabilities, then restarts talk-hpb unless its log already shows
+  loaded capabilities (a healthy HPB with live calls is left alone). It
+  checks the new task's log and retries up to three times. A failure is a
+  warning, not a failed deploy.
+- **Between deploys** (`tasks/talk_hpb_watchdog.yml`, script
+  `src/talk-hpb-watchdog/`): a timer on the deploy's manager node runs every
+  3 minutes. It restarts a talk-hpb task whose newest capabilities line in
+  the last 5 minutes is a bad one, with at least 3 bad lines. It waits
+  instead while Nextcloud answers 5xx or has no Talk capabilities yet, since
+  a restart cannot help then. At most one restart per 15 minutes. Each
+  restart goes to the journal (`journalctl -t skhub-talk-hpb-watchdog`).
+
+| Var | Default | Meaning |
+|---|---|---|
+| `TALK_HPB_WATCHDOG` | `true` | `false` removes the watchdog from the manager |
+| `TALK_HPB_WATCHDOG_COOLDOWN_S` | `900` | minimum seconds between two restarts of one service |
+| `TALK_HPB_WATCHDOG_ALERT_CMD` | empty | executable on the manager, called with one message argument per restart (for example a wrapper around your alert sender) |
+
 ## Talk without the HPB
 
 `TALK_SIGNALING: internal` (with `enable_talk_hpb` false) runs Talk on its

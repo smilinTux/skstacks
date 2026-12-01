@@ -1,0 +1,91 @@
+---
+# Copyright (C) 2025 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+# Talk HPB self-heal, part 1 of 2 (part 2 is tasks/talk_hpb_watchdog.yml).
+#
+# The HPB's signaling server caches Nextcloud's capabilities and revalidates
+# them with an ETag. When it starts while Nextcloud is not ready (the same
+# deploy restarted both, the Talk app was not loaded yet) it can keep an
+# EMPTY map forever: it never learns "signaling-v3", calls the removed
+# /api/v1/signaling/backend (404 every time) and Talk calls fail. Only a
+# restart clears it.
+#
+# Run after every Talk setting is written. If the running talk-hpb task
+# has already loaded the capabilities and logged nothing bad since, leave it
+# alone (no call is dropped). Otherwise wait until Nextcloud serves the Talk
+# capabilities, restart talk-hpb, and check its log; retry up to three
+# times. A failure warns and does not stop the deploy: the rest of the stack
+# is up, and the watchdog keeps trying.
+
+- name: Wait until Nextcloud serves the Talk capabilities (talk-hpb self-heal)
+  shell: |
+    docker exec "{{ nextcloud_container.stdout | trim }}" \
+      curl -fsS -m 10 -H 'OCS-APIRequest: true' -H 'Accept: application/json' \
+      -H 'Host: {{ skhub_public_host }}' -H 'X-Forwarded-Proto: https' \
+      'http://localhost/ocs/v2.php/cloud/capabilities?format=json' | grep -q '"signaling-v3"'
+  delegate_to: "{{ nextcloud_node.stdout | trim }}"
+  register: _talk_caps_ready
+  until: _talk_caps_ready.rc == 0
+  retries: 30
+  delay: 10
+  changed_when: false
+  failed_when: false
+  when: _talk_hpb_selfheal | bool
+
+- name: Refresh talk-hpb when it holds empty Nextcloud capabilities
+  shell: |
+    set -u
+    SVC="{{ app }}-{{ env }}_talk-hpb"
+    BAD='Capabilities map\[\] from|Could not decode OCS response body'
+    GOOD='Capabilities map\[[^]]'
+    docker service inspect "$SVC" >/dev/null 2>&1 || { echo "no $SVC service; nothing to refresh"; exit 0; }
+    task_log() {
+      T=$(docker service ps -q --filter desired-state=running "$SVC" | head -1)
+      [ -n "$T" ] && docker service logs --raw "$T" 2>&1
+    }
+    LOGS=$(task_log)
+    LAST=$(printf '%s\n' "$LOGS" | grep -E "$BAD|$GOOD" | tail -1)
+    if printf '%s\n' "$LAST" | grep -q -E "$GOOD"; then
+      echo "talk-hpb already has the Talk capabilities; no restart"
+      exit 0
+    fi
+    for attempt in 1 2 3; do
+      echo "attempt $attempt: restarting $SVC (newest capabilities line: ${LAST:-none yet})"
+      timeout 300 docker service update --force --detach=false "$SVC" >/dev/null 2>&1 || { echo "attempt $attempt: service update failed" >&2; sleep 10; continue; }
+      for _ in $(seq 1 24); do
+        sleep 5
+        LOGS=$(task_log)
+        if printf '%s\n' "$LOGS" | grep -q -E "$GOOD"; then echo "attempt $attempt: talk-hpb loaded the Talk capabilities"; exit 0; fi
+        if [ "$(printf '%s\n' "$LOGS" | grep -c -E "$BAD")" -ge 2 ]; then
+          LAST="still empty"
+          continue 2
+        fi
+      done
+      echo "attempt $attempt: no capabilities fetch within 120 s (no Talk client connected yet) and nothing bad logged"
+      exit 0
+    done
+    echo "talk-hpb kept empty capabilities after 3 restarts; the watchdog keeps trying" >&2
+    exit 1
+  register: _talk_hpb_refresh
+  changed_when: "'restarting' in _talk_hpb_refresh.stdout"
+  # Warn, do not stop the deploy: see the header.
+  ignore_errors: true
+  when: _talk_hpb_selfheal | bool
+
+- name: Show the talk-hpb refresh result
+  debug:
+    var: _talk_hpb_refresh.stdout_lines
+  when: (_talk_hpb_selfheal | bool) and _talk_hpb_refresh.stdout_lines is defined

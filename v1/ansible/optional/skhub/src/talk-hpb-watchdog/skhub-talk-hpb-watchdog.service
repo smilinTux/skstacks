@@ -1,0 +1,9 @@
+[Unit]
+Description=skhub talk-hpb watchdog (restart a Talk HPB stuck with empty Nextcloud capabilities)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/skhub-talk-hpb-watchdog
+ExecStart=/usr/local/sbin/skhub-talk-hpb-watchdog
+TimeoutStartSec=120
