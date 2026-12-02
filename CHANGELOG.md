@@ -4,7 +4,7 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased
+## Unreleased (v2.26.39)
 
 ### skhub: database tuning knobs, READ-COMMITTED, nightly rescan of large external mounts
 
