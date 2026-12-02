@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Managed by SKStacks (skhub). Nightly rescan of external storage paths whose
+# mounts run with filesystem_check_changes 0 (README "Large external mounts").
+# With checks off, Nextcloud no longer stats the backing share on every
+# PROPFIND, so files written to the share outside Nextcloud (a cloud sync, a
+# copy over NFS) appear only after this scan.
+set -uo pipefail
+
+PATHS=({% for p in skhub.EXTERNAL_SCAN_PATHS | default([], true) %} {{ p | quote }}{% endfor %} )
+C=$(docker ps -q -f "name=^{{ app }}-{{ env }}_nextcloud\." | head -1)
+if [ -z "$C" ]; then
+  echo "skhub-external-scan: no {{ app }}-{{ env }}_nextcloud task on this node; skipping"
+  exit 0
+fi
+rc=0
+for p in "${PATHS[@]}"; do
+  start=$(date +%s)
+  if docker exec -u www-data "$C" php occ files:scan --path="$p" --no-interaction --quiet; then
+    echo "skhub-external-scan: $p done in $(( $(date +%s) - start ))s"
+  else
+    echo "skhub-external-scan: $p FAILED" >&2
+    rc=1
+  fi
+done
+exit $rc

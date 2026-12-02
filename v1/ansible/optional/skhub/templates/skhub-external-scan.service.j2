@@ -1,0 +1,11 @@
+# Managed by SKStacks (skhub): rescan external mounts that skip per-request checks.
+[Unit]
+Description=SKStacks {{ app }}-{{ env }} external storage rescan
+Wants=network-online.target docker.service
+After=network-online.target remote-fs.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/{{ app }}-{{ env }}-external-scan.sh
+Nice=10
+IOSchedulingClass=idle

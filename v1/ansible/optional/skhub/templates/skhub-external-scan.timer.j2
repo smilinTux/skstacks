@@ -1,0 +1,11 @@
+# Managed by SKStacks (skhub).
+[Unit]
+Description=Nightly SKStacks {{ app }}-{{ env }} external storage rescan
+
+[Timer]
+OnCalendar={{ skhub.EXTERNAL_SCAN_ON_CALENDAR | default('*-*-* 02:30:00 UTC', true) }}
+RandomizedDelaySec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target
