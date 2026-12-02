@@ -11,7 +11,7 @@ export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$HOME/.cache/restic}
 # Windows one, so the fallback keeps the -wsl suffix or WSL snapshots would land on the
 # Windows host. WIN_CMD exists for tests only.
 CMD=${WIN_CMD:-/mnt/c/Windows/System32/cmd.exe}
-H="$("$CMD" /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r' | tr 'A-Z' 'a-z' || true)"
+H="$("$CMD" /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r' | tr '[:upper:]' '[:lower:]' || true)"
 H="${H:-$(hostname)}-wsl"
 restic backup --host "$H" --tag laptop --tag wsl --exclude-caches \
   --exclude "$HOME/.cache" --exclude "**/node_modules" --exclude "**/.venv" \
