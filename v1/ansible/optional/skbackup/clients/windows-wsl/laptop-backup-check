@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# laptop-backup-check: staleness check for laptop restic repositories, run hourly from a
+# trusted server (cron or a systemd timer), never from the laptop itself.
+#
+# For every env file in CONF_DIR (default ~/.config/sk-backup, *.env, mode 600, one per
+# repository: RESTIC_REPOSITORY, RESTIC_PASSWORD, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and
+# CHECK_HOSTS="<laptop> <laptop>-wsl"), it reads the newest snapshot of each host and prints one
+# line per host:
+#   OK <host> <age>h | STALE <host> <age>h | STALE <host> missing | ERROR <host> repository unreadable
+# A host is STALE when its newest snapshot is older than MAX_AGE_H hours (default 36: one
+# missed day plus slack for a laptop that was off). Exit 0 when every host is OK, 1 otherwise,
+# 2 when there is nothing to check.
+#
+# ALERT (optional): an sk-alert compatible command. Called as
+#   $ALERT -l warn -g laptop-backup/<host> --title <title> <body>   on STALE or ERROR
+#   $ALERT -g laptop-backup/<host> --resolve <body>                  on OK
+# so each laptop part has one alert thread that resolves itself when backups resume.
+set -uo pipefail
+CONF_DIR=${CONF_DIR:-$HOME/.config/sk-backup}
+MAX_AGE_H=${MAX_AGE_H:-36}
+ALERT=${ALERT:-}
+export RESTIC_CACHE_DIR=${RESTIC_CACHE_DIR:-$HOME/.cache/restic}
+now=$(date +%s)
+
+alert() { [ -z "$ALERT" ] || "$ALERT" "$@" || true; }
+
+# Newest snapshot time of host $1 as epoch seconds, 0 when it has none, "err" when the
+# repository cannot be read. --latest 1 is per group (host and paths), so take the max.
+newest() {
+  restic snapshots --json --no-lock --latest 1 --host "$1" 2>/dev/null | python3 -c '
+import datetime, json, re, sys
+snaps = json.load(sys.stdin) or []
+def ts(t):
+    t = re.sub(r"(\.\d{6})\d+", r"\1", t.replace("Z", "+00:00"))
+    return int(datetime.datetime.fromisoformat(t).timestamp())
+print(max((ts(s["time"]) for s in snaps), default=0))
+' 2>/dev/null || echo err
+}
+
+checked=0 rc=0
+for envf in "$CONF_DIR"/*.env; do
+  [ -r "$envf" ] || continue
+  checked=1
+  (
+    set -a; . "$envf"; set +a
+    bad=0
+    for h in ${CHECK_HOSTS:-}; do
+      t=$(newest "$h")
+      if [ "$t" = err ]; then
+        bad=1; echo "ERROR $h repository unreadable"
+        alert -l warn -g "laptop-backup/$h" --title "Laptop backup check failed for $h" \
+          "Could not read the restic repository for $h from $(hostname)."
+      elif [ "$t" -eq 0 ]; then
+        bad=1; echo "STALE $h missing"
+        alert -l warn -g "laptop-backup/$h" --title "Laptop backup stale: $h" \
+          "$h has no backup in its repository (limit ${MAX_AGE_H} h). Is the laptop on and online?"
+      elif age=$(( (now - t) / 3600 )); [ "$age" -gt "$MAX_AGE_H" ]; then
+        bad=1; echo "STALE $h ${age}h"
+        alert -l warn -g "laptop-backup/$h" --title "Laptop backup stale: $h" \
+          "Newest backup of $h is ${age} h old (limit ${MAX_AGE_H} h). Is the laptop on and online?"
+      else
+        echo "OK $h ${age}h"
+        alert -g "laptop-backup/$h" --resolve "$h: backup is current (${age} h old)"
+      fi
+    done
+    exit "$bad"
+  ) || rc=1
+done
+if [ "$checked" -eq 0 ]; then
+  echo "ERROR no readable repository env files in $CONF_DIR" >&2
+  exit 2
+fi
+exit "$rc"

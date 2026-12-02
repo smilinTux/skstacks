@@ -6,6 +6,22 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skbackup: client pattern for a Windows laptop with WSL
+
+- New `v1/ansible/optional/skbackup/clients/windows-wsl/`: restic backup of a Windows laptop and
+  its WSL distro to an S3-compatible bucket (B2 in production). The Windows profiles back up as
+  SYSTEM from a VSS snapshot via Task Scheduler (daily, catch-up after sleep, battery allowed),
+  the WSL home as the logged-on user (daily and at logon, host `<computer>-wsl`). One bucket and
+  scoped key per laptop, a 30-day version lifecycle, `forget` 14/8/12 on the laptop, `prune`
+  monthly from a trusted server, `laptop-backup-check` alerting at 36 h, and a hash-compared
+  restore test. Not deployed by the playbook.
+- The scripts carry the fixes a real install needed (Windows PowerShell 5.1 `Stop` plus `2>&1`
+  aborting on restic warnings, a single profile splatted letter by letter, no
+  `--one-file-system` on Windows, `cmd.exe` by full path from WSL with a `-wsl` fallback that
+  survives `set -e`, `-UseBasicParsing`), pinned by `v1/tests/test_skbackup_windows_wsl_client.py`.
+- skbackup README: "Client pattern: Windows laptop with WSL".
+- **Instance action**: none. To back up a laptop, follow the client README.
+
 ### skhub: database tuning knobs, READ-COMMITTED, nightly rescan of large external mounts
 
 - The db service had a hard 1 CPU limit, a fixed `max_connections=500` and MariaDB's defaults for
