@@ -6,6 +6,25 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skhub: database tuning knobs, READ-COMMITTED, nightly rescan of large external mounts
+
+- The db service had a hard 1 CPU limit, a fixed `max_connections=500` and MariaDB's defaults for
+  isolation and temp tables. On a large hub (8 GB DB, 7.5 GB of it `oc_filecache`) that meant 7 h of
+  45 h CPU throttled, half of all temp tables on disk, and gateway timeouts under PROPFIND load.
+- New keys: `DB_CPU_LIMIT` (default `1.0`), `DB_MAX_CONNECTIONS` (`500`), `DB_TMP_TABLE_SIZE`
+  (`64M`, sets `tmp_table_size` and `max_heap_table_size`), `DB_INNODB_LOG_FILE_SIZE` (unset),
+  `DB_SLOW_QUERY_LOG` and `DB_LONG_QUERY_TIME` (off, 2 s), `DB_TRANSACTION_ISOLATION`.
+- **Default change:** the db now runs `--transaction-isolation=READ-COMMITTED` (Nextcloud's
+  documented level) and 64M temp tables. Both are safe on any hub.
+- `EXTERNAL_SCAN_PATHS` installs `<app>-<env>-external-scan.timer` on the app node (02:30 UTC,
+  `EXTERNAL_SCAN_ON_CALENDAR`), running `occ files:scan --path=...` for external mounts set to
+  `filesystem_check_changes 0`, so a big NFS tree is no longer stat'ed on every request.
+- `ACTIVITY_EXPIRE_DAYS` sets `activity_expire_days` (Nextcloud keeps 365 days by default).
+- skhub README: "Database tuning for a large hub" and "Large external mounts".
+- **Instance action**: none required; the next skhub deploy restarts the db (about a minute) for the
+  new defaults. A large hub should set the keys above (see the README table) and, for big external
+  mounts, set `filesystem_check_changes 0` with `occ` and list the paths in `EXTERNAL_SCAN_PATHS`.
+
 ### sknet: a changed Akvorado config now reaches inlet, outlet and console
 
 - Inlet, outlet and console fetch `akvorado.yaml` from the orchestrator once, at startup. A changed

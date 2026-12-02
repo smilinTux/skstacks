@@ -322,6 +322,63 @@ for that target, and the container starts on an empty anonymous volume. Do
 the `--mount-rm` and `--mount-add` in separate updates, or (better) redeploy
 the stack from the template.
 
+## Database tuning for a large hub
+
+The defaults suit a small hub. On a large one the DB is the bottleneck:
+oc_filecache grows with every file Nextcloud knows about, external mounts
+included, and every PROPFIND reads it. One estate with an 8 GB DB (7.5 GB of
+it oc_filecache) at the defaults spent 7 h of 45 h CPU throttled, spilled half
+its temp tables to disk and returned gateway timeouts under load.
+
+| Key | Default | Large hub example | What it does |
+|---|---|---|---|
+| `DB_CPU_LIMIT` | `1.0` | `4` | Swarm CPU limit for the db service |
+| `DB_MEMORY_LIMIT` | `2G` | `8G` | Swarm memory limit for the db service |
+| `DB_INNODB_BUFFER_POOL_SIZE` | MariaDB default | `6G` | InnoDB cache; aim for the hot part of oc_filecache. Keep 2G or more below `DB_MEMORY_LIMIT` |
+| `DB_MAX_CONNECTIONS` | `500` | `200` | Size to the observed peak (`Max_used_connections`) with headroom |
+| `DB_TMP_TABLE_SIZE` | `64M` | `64M` | `tmp_table_size` and `max_heap_table_size` |
+| `DB_TRANSACTION_ISOLATION` | `READ-COMMITTED` | | Nextcloud's documented level |
+| `DB_INNODB_LOG_FILE_SIZE` | unset | `512M` | Redo log; larger smooths write bursts |
+| `DB_SLOW_QUERY_LOG` | `false` | `true` | Logs queries over `DB_LONG_QUERY_TIME` (2 s) to the datadir |
+
+Changing any of these restarts the db task: about a minute of downtime, so
+take the usual backup first and pick a quiet window.
+
+How to tell you need it: buffer pool hit rate under 99 percent
+(`1 - Innodb_buffer_pool_reads / Innodb_buffer_pool_read_requests`),
+`Created_tmp_disk_tables` near `Created_tmp_tables`, `nr_throttled` climbing
+in the db container's `cpu.stat`, or the db container sitting at its memory
+limit.
+
+### Large external mounts
+
+An external mount with "check for changes" on (`filesystem_check_changes 1`,
+the default) makes Nextcloud stat the backing share on every access, so one
+PROPFIND on a big NFS tree turns into thousands of stat calls and DB writes.
+Set it to never and rescan on a timer instead:
+
+```bash
+occ files_external:list --all
+occ files_external:option <mount id> filesystem_check_changes 0
+```
+
+```yaml
+skhub:
+  EXTERNAL_SCAN_PATHS:
+    - /<user>/files/<mount point>
+  EXTERNAL_SCAN_ON_CALENDAR: "*-*-* 02:30:00 UTC"   # default
+```
+
+The deploy installs `<app>-<env>-external-scan.timer` on the app node; it runs
+`occ files:scan --path=...` for each path at low I/O priority. One path per
+storage is enough even when the mount is shared with several users. Files
+written to the share outside Nextcloud appear after the next scan. The mount
+option itself is not managed by the deploy (mounts are created by hand), so
+set it once with `occ` as above.
+
+`ACTIVITY_EXPIRE_DAYS` (for example `90`) sets `activity_expire_days`;
+Nextcloud keeps 365 days by default.
+
 ## Extra bind mounts
 
 Host directories for Nextcloud "Local" external storages (an NFS export, a

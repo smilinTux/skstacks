@@ -516,6 +516,42 @@
         and (skhub.WEBROOT_NFS_SYNC | default(true) | bool)
       delegate_to: "{{ skhub.APP_NODE | default(inventory_hostname, true) }}"
 
+    - name: Install the {{ app }} external storage rescan script on the app node
+      template:
+        src: "{{ playbook_dir }}/templates/skhub-external-scan.sh.j2"
+        dest: "/usr/local/sbin/{{ app }}-{{ env }}-external-scan.sh"
+        owner: root
+        group: root
+        mode: '0755'
+      when: skhub.EXTERNAL_SCAN_PATHS | default([], true) | length > 0
+      delegate_to: "{{ skhub.APP_NODE | default(inventory_hostname, true) }}"
+      tags:
+        - templates
+
+    - name: Install the {{ app }} external storage rescan units on the app node
+      template:
+        src: "{{ playbook_dir }}/templates/skhub-external-scan.{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ app }}-{{ env }}-external-scan.{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - service
+        - timer
+      when: skhub.EXTERNAL_SCAN_PATHS | default([], true) | length > 0
+      delegate_to: "{{ skhub.APP_NODE | default(inventory_hostname, true) }}"
+      tags:
+        - templates
+
+    - name: Enable the {{ app }} external storage rescan timer on the app node
+      systemd:
+        name: "{{ app }}-{{ env }}-external-scan.timer"
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: skhub.EXTERNAL_SCAN_PATHS | default([], true) | length > 0
+      delegate_to: "{{ skhub.APP_NODE | default(inventory_hostname, true) }}"
+
     - name: Create Redis data directory with correct ownership (Redis runs as root in container)
       # Only when REDIS_DATA_PATH stays on /var/data; a local path is created
       # on DATA_NODE below, and the old NFS path is left alone once it moved.
@@ -1292,6 +1328,23 @@
       when: nextcloud_container is defined and nextcloud_container.stdout is defined and (nextcloud_container.stdout | trim | length > 0)
       # Best-effort: optional app/tuning step; a failure here must not block
       # the deploy. Container lookup, Redis and notify_push are fatal above.
+      ignore_errors: yes
+      tags:
+        - post-deploy
+        - maintenance
+
+    # Activity rows grow without bound at the 365 day default (418k rows on
+    # one estate). Set ACTIVITY_EXPIRE_DAYS to keep less; unset leaves it alone.
+    - name: Set Nextcloud activity history retention
+      shell: |
+        CONTAINER_ID="{{ nextcloud_container.stdout | trim }}"
+        docker exec "$CONTAINER_ID" php occ config:system:set activity_expire_days --value="{{ skhub.ACTIVITY_EXPIRE_DAYS | default(365, true) | int }}" --type="integer" 2>&1
+      delegate_to: "{{ nextcloud_node.stdout | trim }}"
+      when: >-
+        (skhub.ACTIVITY_EXPIRE_DAYS | default('', true) | string | length > 0)
+        and nextcloud_container is defined and nextcloud_container.stdout is defined
+        and (nextcloud_container.stdout | trim | length > 0)
+      # Best-effort: optional tuning step; a failure here must not block the deploy.
       ignore_errors: yes
       tags:
         - post-deploy

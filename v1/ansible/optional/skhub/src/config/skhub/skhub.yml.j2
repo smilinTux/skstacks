@@ -204,7 +204,22 @@ services:
     command:
       - --wait_timeout=28800
       - --interactive_timeout=28800
-      - --max_connections=500
+      - --max_connections={{ skhub.DB_MAX_CONNECTIONS | default(500, true) }}
+      # Nextcloud's documented isolation level. REPEATABLE-READ (the MariaDB
+      # default) holds gap locks and makes concurrent WebDAV writers wait.
+      - --transaction-isolation={{ skhub.DB_TRANSACTION_ISOLATION | default('READ-COMMITTED', true) }}
+      # In-memory temp tables. At the 16M default about half of a busy hub's
+      # temp tables (filecache joins, sorts) spill to disk.
+      - --tmp_table_size={{ skhub.DB_TMP_TABLE_SIZE | default('64M', true) }}
+      - --max_heap_table_size={{ skhub.DB_TMP_TABLE_SIZE | default('64M', true) }}
+{% if skhub.DB_INNODB_LOG_FILE_SIZE | default('', true) %}
+      - --innodb_log_file_size={{ skhub.DB_INNODB_LOG_FILE_SIZE }}
+{% endif %}
+{% if skhub.DB_SLOW_QUERY_LOG | default(false) | string | lower in ['true', '1', 'yes'] %}
+      # Opt in: written to the datadir (<host>-slow.log), so watch its size.
+      - --slow_query_log=1
+      - --long_query_time={{ skhub.DB_LONG_QUERY_TIME | default(2, true) }}
+{% endif %}
 {% if skhub.DB_INNODB_BUFFER_POOL_SIZE | default('', true) %}
       # The InnoDB cache. MariaDB's 128M default is far smaller than oc_filecache
       # on a large hub (8 GB on one estate), and every PROPFIND then reads from disk.
@@ -229,7 +244,9 @@ services:
           cpus: '.25'
         limits:
           memory: {{ skhub.DB_MEMORY_LIMIT | default('2G', true) }}
-          cpus: '1.0'
+          # A large hub's DB is CPU bound during PROPFIND bursts; at 1.0 one
+          # estate spent 7 h of 45 h throttled. Raise it with the buffer pool.
+          cpus: '{{ skhub.DB_CPU_LIMIT | default('1.0', true) }}'
     healthcheck:
       test: ["CMD-SHELL", "mariadb-admin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\""]
       interval: 10s
