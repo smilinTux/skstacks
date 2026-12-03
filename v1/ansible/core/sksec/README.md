@@ -15,7 +15,7 @@ in both modes, so no router or chain changes between them.
 
 ## Bouncer mode (`BOUNCER_MODE`)
 
-- `plugin` (default since v2.26.38): the bouncer runs INSIDE Traefik as the
+- `plugin` (default since v2.26.39): the bouncer runs INSIDE Traefik as the
   CrowdSec bouncer Traefik plugin
   ([maxlerebourg/crowdsec-bouncer-traefik-plugin](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin),
   listed on the CrowdSec hub). The framework vendors its source at a pinned
@@ -34,7 +34,7 @@ in both modes, so no router or chain changes between them.
 - `forwardauth`: the previous third-party forwardAuth container
   (`BOUNCER_IMAGE`, default `fbonalair/traefik-crowdsec-bouncer:0.5.0`, no
   upstream release since 2022). Kept for ONE release as the rollback path;
-  it renders exactly as before v2.26.38.
+  it renders exactly as before v2.26.39.
 
 Failure behaviour in plugin mode: a failed LAPI pull keeps the last list
 enforced. The default `BOUNCER_UPDATE_MAX_FAILURE: -1` never refuses traffic
@@ -76,6 +76,40 @@ back), waits until it runs, and only then points `crowdsec-bouncer` back at
 it and removes the key file. Traefik keeps the plugin loaded but unused;
 `CROWDSEC_PLUGIN_ENABLED: false` on skfence/skfenceha removes it too, only
 after sksec is back on forwardauth.
+
+### Verifying plugin mode
+
+Run these on a manager after the sksec deploy (replace `prod` with the env).
+Each one checks a different link in the chain.
+
+1. Nothing left of the old container: `docker service ls --filter name=sksec-prod_bouncer-traefik`
+   prints only the header line.
+2. Traefik loaded the plugin: every Traefik service (skfence, or skfenceha's
+   `traefik-acme` and `traefik-worker`) mounts `/plugins-local`
+   (`docker service inspect <svc> --format '{{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Target}} {{end}}'`)
+   and its log has no `plugin` or `crowdsec-bouncer` error since the last start
+   (`docker service logs --since 15m <svc> 2>&1 | grep -i -E 'plugin|crowdsec'`).
+   A middleware Traefik cannot build disables every router that names it, so a
+   site answering 404 right after a deploy is the first thing to check here.
+3. The middleware is the plugin one: `/var/data/config/<traefik>-prod/dynamic/sksec.yml`
+   has `plugin: crowdsec-bouncer-traefik-plugin:` under `crowdsec-bouncer`, and
+   `dynamic/sksec-lapi.key` next to it is mode 0600.
+4. The plugin pulls decisions: `cscli bouncers list` (Manual cscli commands,
+   below) shows the `traefik` bouncer with a `Last API pull` under
+   `BOUNCER_UPDATE_INTERVAL_SECONDS` old. Each Traefik task pulls on its own,
+   so the time keeps moving.
+5. Sites still answer: probe a few CrowdSec-protected routes from OUTSIDE the
+   cluster and expect their normal 200/302, not 403.
+6. A ban is enforced (optional, end to end). Ban an address you control and
+   can lose for two minutes, never a host other estates depend on (banning a
+   chi worker cuts chi off from skgit, see the 2026-11 crowdsec 403 incident):
+   `cscli decisions add --ip <addr> --duration 2m --reason sksec-verify`. Within
+   one update interval a request from that address gets 403. Then
+   `cscli decisions delete --ip <addr>` and the next pull lets it through again.
+
+`dynamic/sksec.yml` changes reach a Traefik on another node only through the
+roll in step 2 of the deploy order (NFS raises no inotify event). If one node
+still behaves like the old mode after a deploy, restart that node's Traefik task.
 
 ### AppSec (WAF)
 
@@ -346,9 +380,14 @@ sksec_prod_networks:
 
 ## Moving the LAPI db off NFS
 
-The CrowdSec LAPI's SQLite db is the hot path: `fbonalair/traefik-crowdsec-bouncer`
-queries it for every protected request and writes `last_pull` on every
-query. On the legacy default path (`/var/data/runtime/sksec-<env>/crowdsec-db`,
+The CrowdSec LAPI's SQLite db was the hot path in `forwardauth` mode:
+`fbonalair/traefik-crowdsec-bouncer` queries it for every protected request
+and writes `last_pull` on every query. In `plugin` mode (the default) each
+Traefik task only pulls the decision stream every
+`BOUNCER_UPDATE_INTERVAL_SECONDS`, so the load is a few queries a minute, but
+the LAPI still answers the agents and `cscli`, and local disk is still the
+right home for it. The rest of this section was written for the forwardauth
+load. On the legacy default path (`/var/data/runtime/sksec-<env>/crowdsec-db`,
 NFS) that write serializes under load; once a lookup exceeds
 `CROWDSEC_TIMEOUT` (default 10s) the bouncer fails CLOSED (403), which
 takes down every CrowdSec-protected route, not just slow ones.

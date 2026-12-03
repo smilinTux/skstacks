@@ -1,4 +1,4 @@
-"""sksec's CrowdSec bouncer as a Traefik LOCAL plugin (v2.26.38).
+"""sksec's CrowdSec bouncer as a Traefik LOCAL plugin (v2.26.39).
 
 The old bouncer was a third-party forwardAuth container (no upstream release
 since 2022, unpatched glibc). It is replaced by the vendored

@@ -145,7 +145,7 @@ services:
       start_period: {{ sksec.HEALTH_CHECK_START_PERIOD | default('10s') }}
 
 {% if (sksec.BOUNCER_MODE | default('plugin', true)) == 'forwardauth' %}
-{# sksec.BOUNCER_MODE: forwardauth (the pre-v2.26.38 fallback, kept for one
+{# sksec.BOUNCER_MODE: forwardauth (the pre-v2.26.39 fallback, kept for one
    release): the third-party forwardAuth container. In the default plugin
    mode the bouncer runs inside Traefik (crowdsec-bouncer@file is a plugin
    middleware, see sksec-dynamic.yml.j2), this service is not rendered, and
