@@ -82,5 +82,5 @@ Engine preferences of the same local test instance, captured 2026-12-03.
 - LibreY: https://github.com/Ahwxorg/LibreY
 - LibreX: https://github.com/hnhx/librex
 - Whoogle, archived, final release notice: https://github.com/benbusby/whoogle-search
-- Open WebUI web search engines (SearXNG among them): https://docs.openwebui.com/features/web-search/searxng
+- Open WebUI web search engines (SearXNG among them): https://docs.openwebui.com/features/chat-conversations/web-search/providers/searxng/
 - Vane (formerly Perplexica), uses SearXNG: https://github.com/ItzCrazyKns/Vane
