@@ -1,0 +1,359 @@
+"""skapp: what the deploy play renders for an app file, for both kinds and every visibility,
+and the secret handling. Facts come from the play's own set_fact tasks (see skapp_support)."""
+import re
+
+import pytest
+import yaml
+
+from skapp_support import ROLE, Deployment, container, host, load_schema, play, tasks_named
+
+CIDRS = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+CHECK = "Refuse an invalid app file"
+CMD = "Refuse a command that carries a secret value"
+MISSING = "Refuse a missing or empty secret (names only are shown)"
+PRIVATE_RULE = "Host(`notes.example.com`) && (ClientIP(`100.64.0.0/10`) || ClientIP(`fd7a:115c:a1e0::/48`))"
+PUBLIC_RULE = "Host(`notes.example.com`)"
+VAULT = {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": CIDRS}
+
+# DESIGN 4.5 visibility mapping: (router rule, middlewares in order)
+MAPPING = {
+    "public": (PUBLIC_RULE, ["default@file"]),
+    "sso": (PUBLIC_RULE, ["default@file", "authentik@file"]),
+    "private": (PRIVATE_RULE, ["private-allowlist@file", "default@file"]),
+    "private-sso": (PRIVATE_RULE, ["private-allowlist@file", "default@file", "authentik@file"]),
+}
+
+
+def label(dep, key):
+    return dep.labels()[f"traefik.http.routers.skapp-notes.{key}"]
+
+
+# ------------------------------------------------------------ container, all visibilities
+@pytest.mark.parametrize("vis", list(MAPPING))
+def test_container_router_rule_and_middlewares_follow_the_mapping(tmp_path, vis):
+    rule, mws = MAPPING[vis]
+    dep = Deployment(tmp_path, container(visibility=vis), VAULT).run()
+    assert dep.effective == vis
+    assert label(dep, "rule") == rule
+    assert label(dep, "middlewares") == ",".join(mws)
+    assert label(dep, "entrypoints") == "websecure"
+    assert label(dep, "tls") == "true"
+    assert label(dep, "tls.certresolver") == "main"
+
+
+@pytest.mark.parametrize("vis", ["private", "private-sso"])
+def test_private_never_yields_a_public_rule(tmp_path, vis):
+    for kind_app in (container(visibility=vis), host(name="notes", visibility=vis)):
+        dep = Deployment(tmp_path, kind_app, VAULT).run()
+        rule = dep.ctx["skapp_rule"]
+        # a Host() alone, or any ClientIP-less rule, would be reachable from the internet
+        assert "ClientIP(`100.64.0.0/10`)" in rule and "ClientIP(`fd7a:115c:a1e0::/48`)" in rule
+        assert rule.startswith("Host(`notes.example.com`) && (") and rule.endswith("`))")
+        assert dep.ctx["skapp_middlewares"][0] == "private-allowlist@file"
+
+
+def test_private_with_no_cidrs_is_refused_before_anything_renders(tmp_path):
+    dep = Deployment(tmp_path, container(visibility="private"), {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": []})
+    assert not dep.check_ok
+    with pytest.raises(ValueError, match="PRIVATE_CLIENT_CIDRS"):
+        dep.run()
+
+
+def test_the_private_rule_uses_the_estates_own_cidrs(tmp_path):
+    dep = Deployment(tmp_path, container(visibility="private"), {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": ["198.51.100.0/24"]}).run()
+    assert dep.ctx["skapp_rule"] == "Host(`notes.example.com`) && (ClientIP(`198.51.100.0/24`))"
+
+
+@pytest.mark.parametrize("vis,effective", [("sso", "private-sso"), ("private", "private"), ("private-sso", "private-sso")])
+def test_tailnet_only_turns_sso_private_and_never_leaves_a_public_router(tmp_path, vis, effective):
+    dep = Deployment(tmp_path, container(visibility=vis), dict(VAULT, TAILNET_ONLY=True)).run()
+    assert dep.effective == effective
+    assert "ClientIP(" in dep.ctx["skapp_rule"]
+
+
+def test_tailnet_only_refuses_public(tmp_path):
+    dep = Deployment(tmp_path, container(visibility="public"), dict(VAULT, TAILNET_ONLY=True))
+    with pytest.raises(ValueError, match="tailnet-only"):
+        dep.run()
+
+
+def test_the_play_refuses_an_invalid_file_with_the_validators_words(tmp_path):
+    dep = Deployment(tmp_path, container(image="nginx:latest"), VAULT)
+    assert not dep.check_ok
+    assert "'latest' is refused" in dep.fail_for(CHECK)
+
+
+def test_custom_middleware_names_come_from_the_vault(tmp_path):
+    vault = dict(VAULT, DEFAULT_MIDDLEWARE="d@file", SSO_MIDDLEWARE="s@file", PRIVATE_MIDDLEWARE="p@file")
+    dep = Deployment(tmp_path, container(visibility="private-sso"), vault).run()
+    assert label(dep, "middlewares") == "p@file,d@file,s@file"
+    assert dep.ctx["skapp_file_middlewares"] == ["p", "d", "s"]
+
+
+def test_a_middleware_name_that_is_not_a_plain_name_is_refused(tmp_path):
+    dep = Deployment(tmp_path, container(), dict(VAULT, SSO_MIDDLEWARE="x@file; rm -rf /")).run()
+    assert dep.fail_for("Refuse a middleware name that is not a plain name")
+
+
+# ------------------------------------------------------------ container wiring
+def test_container_wiring(tmp_path):
+    dep = Deployment(tmp_path, container(health="/healthz", env={"LOG_LEVEL": "info"}, volumes=["data:/data", "conf:/etc/x:ro"]),
+                     VAULT).run()
+    doc = dep.compose()
+    svc = doc["services"]["app"]
+    assert list(doc["services"]) == ["app"]
+    assert svc["image"] == container()["image"]
+    assert svc["networks"] == ["cloud-public-prod"] and list(doc["networks"]) == ["cloud-public-prod"]
+    assert doc["networks"]["cloud-public-prod"] == {"external": True}
+    assert svc["environment"] == {"LOG_LEVEL": "info"}
+    assert svc["volumes"] == ["/var/data/skapp-prod/notes/data:/data", "/var/data/skapp-prod/notes/conf:/etc/x:ro"]
+    assert "ports" not in svc
+    deploy = svc["deploy"]
+    assert deploy["replicas"] == 1 and deploy["restart_policy"]["condition"] == "any"
+    assert "max_attempts" not in deploy["restart_policy"]
+    assert deploy["resources"]["limits"] == {"cpus": "0.50", "memory": "512M"}
+    labels = dep.labels()
+    assert labels["traefik.enable"] == "true"
+    assert labels["traefik.swarm.network"] == "cloud-public-prod"
+    assert not [k for k in labels if k.startswith("traefik.docker.")]
+    assert labels["traefik.http.services.skapp-notes.loadbalancer.server.port"] == "3000"
+    assert labels["traefik.http.services.skapp-notes.loadbalancer.healthcheck.path"] == "/healthz"
+
+
+def test_defaults_overrides_and_no_health_labels_without_health(tmp_path):
+    dep = Deployment(tmp_path, container(replicas=0, resources={"cpus": 2, "memory": "2G"}), VAULT).run()
+    svc = dep.compose()["services"]["app"]
+    assert svc["deploy"]["replicas"] == 0
+    assert svc["deploy"]["resources"]["limits"] == {"cpus": "2", "memory": "2G"}
+    assert not [k for k in dep.labels() if "healthcheck" in k]
+    assert "environment" not in svc and "secrets" not in svc and "volumes" not in svc and "command" not in svc
+
+
+def test_hostnames_follow_the_flat_or_cluster_scheme(tmp_path):
+    flat = Deployment(tmp_path, container(hostname="wiki"), {"CLOUDFLARED": True}).run()
+    assert flat.ctx["skapp_fqdn"] == "wiki.example.com"
+    nested = Deployment(tmp_path, container(hostname="wiki"), {}).run()
+    assert nested.ctx["skapp_fqdn"] == "wiki.web-01.example.com"
+    own = Deployment(tmp_path, container(hostname="wiki"), {"CLUSTERNAME": "c2", "DOMAIN": "example.org"}).run()
+    assert own.ctx["skapp_fqdn"] == "wiki.c2.example.org"
+    dev = Deployment(tmp_path, container(), {"CLOUDFLARED": True}, env="dev").run()
+    assert dev.ctx["skapp_fqdn"] == "notes-dev.example.com"
+    assert dev.ctx["skapp_router"] == "skapp-notes-dev"
+
+
+def test_dollar_signs_in_env_and_command_are_escaped_for_compose(tmp_path):
+    dep = Deployment(tmp_path, container(env={"PRICE": "a$b"}, command=["sh", "-c", "echo $HOME"]), VAULT).run()
+    svc = dep.compose()["services"]["app"]
+    assert svc["environment"]["PRICE"] == "a$$b" and svc["command"] == ["sh", "-c", "echo $$HOME"]
+
+
+def test_odd_characters_in_values_stay_inside_their_yaml_string(tmp_path):
+    nasty = 'x"\n  - injected: true\n#'
+    dep = Deployment(tmp_path, container(env={"MOTD": nasty}), VAULT).run()
+    assert dep.compose()["services"]["app"]["environment"] == {"MOTD": nasty}
+
+
+def test_the_rendered_image_is_the_app_files_pinned_image(tmp_path):
+    for image in ("nginx:1.27.0", "nginx@sha256:" + "e" * 64, container()["image"]):
+        dep = Deployment(tmp_path, container(image=image), VAULT).run()
+        assert dep.compose()["services"]["app"]["image"] == image
+    assert re.search(r'^\s+image: \{\{ a\.image \| to_json \}\}$',
+                     (ROLE / "src/config/skapp/skapp.yml.j2").read_text(), re.M)
+
+
+def test_latest_is_never_rendered(tmp_path):
+    for image in ("nginx:latest", "nginx", "nginx:1"):
+        dep = Deployment(tmp_path, container(image=image), VAULT)
+        assert not dep.check_ok, image
+        with pytest.raises(ValueError):
+            dep.run()
+
+
+# ------------------------------------------------------------ host kind
+@pytest.mark.parametrize("vis", list(MAPPING))
+def test_host_route_follows_the_mapping(tmp_path, vis):
+    rule, mws = MAPPING[vis]
+    dep = Deployment(tmp_path, host(name="notes", port=8080, visibility=vis), VAULT).run()
+    doc = dep.route()
+    router = doc["http"]["routers"]["skapp-notes"]
+    assert router["rule"] == rule and router["middlewares"] == mws
+    assert router["entryPoints"] == ["websecure"] and router["tls"] == {"certResolver": "main"}
+    assert router["service"] == "skapp-notes"
+    assert doc["http"]["services"]["skapp-notes"]["loadBalancer"]["servers"] == [{"url": "http://198.51.100.1:8080"}]
+
+
+def test_host_route_uses_the_gateway_setting_when_given_and_health(tmp_path):
+    dep = Deployment(tmp_path, host(name="notes", health="/up"), dict(VAULT, HOST_GATEWAY="192.0.2.9")).run()
+    doc = dep.route()
+    svc = doc["http"]["services"]["skapp-notes"]["loadBalancer"]
+    assert svc["servers"] == [{"url": "http://192.0.2.9:3000"}]
+    assert svc["healthCheck"]["path"] == "/up"
+
+
+def test_host_route_without_health_has_no_health_check(tmp_path):
+    dep = Deployment(tmp_path, host(name="notes"), VAULT).run()
+    assert "healthCheck" not in dep.route()["http"]["services"]["skapp-notes"]["loadBalancer"]
+
+
+def test_the_route_file_is_named_after_the_app_in_skfences_dynamic_dir():
+    text = (ROLE / "deploy_skapp-prod.yml").read_text()
+    assert "/var/data/config/skfence-{{ env }}/dynamic/skapp-{{ skapp_app }}.yml" in text
+
+
+# ------------------------------------------------------------ secrets
+APP_VAULT = {"CLOUDFLARED": True, "apps": {"notes": {"secrets": {"DB_PASSWORD": "test-token-not-real-1", "API_KEY": "test-token-not-real-2"}}}}
+
+
+def test_secrets_become_versioned_swarm_secrets_read_through_a_file(tmp_path):
+    dep = Deployment(tmp_path, container(secrets=["DB_PASSWORD", "API_KEY"]), APP_VAULT).run()
+    text, doc = dep.compose_text(), dep.compose()
+    assert "test-token-not-real" not in text
+    svc = doc["services"]["app"]
+    assert svc["environment"] == {"API_KEY_FILE": "/run/secrets/API_KEY", "DB_PASSWORD_FILE": "/run/secrets/DB_PASSWORD"}
+    assert svc["secrets"] == [{"source": "DB_PASSWORD", "target": "DB_PASSWORD"}, {"source": "API_KEY", "target": "API_KEY"}]
+    for var, sec in doc["secrets"].items():
+        assert re.fullmatch(rf"skapp-notes-prod-{var}-[0-9a-f]{{10}}", sec["name"])
+        assert sec["file"] == f"/var/data/config/skapp-prod/notes/secrets/{var}"
+        assert sec["labels"] == {"skapp.app": "notes", "skapp.env": "prod"}
+
+
+def test_a_secret_name_changes_with_its_value_and_not_otherwise(tmp_path):
+    def name(value):
+        vault = {"apps": {"notes": {"secrets": {"DB_PASSWORD": value}}}}
+        dep = Deployment(tmp_path, container(secrets=["DB_PASSWORD"]), vault).run()
+        return dep.compose()["secrets"]["DB_PASSWORD"]["name"]
+    assert name("test-token-not-real-1") == name("test-token-not-real-1")
+    assert name("test-token-not-real-1") != name("test-token-not-real-2")
+    assert "test-token-not-real" not in name("test-token-not-real-1")
+
+
+def test_secret_env_is_an_opt_in_that_adds_plain_entries(tmp_path):
+    off = Deployment(tmp_path, container(secrets=["DB_PASSWORD"]), APP_VAULT).run()
+    assert "DB_PASSWORD" not in off.compose()["services"]["app"]["environment"]
+    on = Deployment(tmp_path, container(secrets=["DB_PASSWORD"], secret_env=True), APP_VAULT).run()
+    env = on.compose()["services"]["app"]["environment"]
+    assert env["DB_PASSWORD"] == "test-token-not-real-1" and env["DB_PASSWORD_FILE"] == "/run/secrets/DB_PASSWORD"
+
+
+def test_no_secret_value_is_in_the_command_or_any_label_by_default(tmp_path):
+    dep = Deployment(tmp_path, container(secrets=["DB_PASSWORD"], command=["serve"]), APP_VAULT).run()
+    svc = dep.compose()["services"]["app"]
+    blob = repr(svc["command"]) + repr(svc["deploy"]) + repr(svc.get("entrypoint"))
+    assert "test-token-not-real" not in blob
+
+
+def test_a_command_that_carries_a_secret_value_is_refused(tmp_path):
+    dep = Deployment(tmp_path, container(secrets=["DB_PASSWORD"], command=["serve", "--password", "test-token-not-real-1"]), APP_VAULT).run()
+    assert "carries the value of a secret" in dep.fail_for(CMD)
+    ok = Deployment(tmp_path, container(secrets=["DB_PASSWORD"], command=["serve"]), APP_VAULT).run()
+    assert ok.fail_for(CMD) is None
+
+
+def test_a_missing_or_empty_secret_is_refused_by_name_only(tmp_path):
+    missing = Deployment(tmp_path, container(secrets=["DB_PASSWORD", "OTHER"]), APP_VAULT).run()
+    msg = missing.fail_for(MISSING)
+    assert msg and "OTHER" in msg and "test-token-not-real" not in msg
+    empty = Deployment(tmp_path, container(secrets=["DB_PASSWORD"]),
+                       {"apps": {"notes": {"secrets": {"DB_PASSWORD": ""}}}}).run()
+    assert empty.fail_for(MISSING)
+    assert Deployment(tmp_path, container(secrets=["DB_PASSWORD", "API_KEY"]), APP_VAULT).run().fail_for(MISSING) is None
+
+
+def test_no_secret_value_reaches_a_shell_command_or_a_logged_task():
+    """Values only ever flow into the 0600 secret files (no_log) and, with secret_env, the
+    0600 stack file. No shell body, loop label, debug or fail message may mention them."""
+    tasks = tasks_named()
+    holders = {n for n, t in tasks.items() if "block" not in t and "skapp_secret_values" in yaml.safe_dump(t)}
+    assert holders == {
+        "Resolve this app's secret values",
+        "Refuse a missing or empty secret (names only are shown)",
+        "Refuse a command that carries a secret value",
+        "Write the app's secret files (root only, never logged)",
+    }
+    for name in ("Resolve this app's secret values", "Refuse a command that carries a secret value",
+                 "Write the app's secret files (root only, never logged)"):
+        assert tasks[name]["no_log"] is True, name
+    for name, task in tasks.items():
+        body = task.get("shell")
+        text = body if isinstance(body, str) else (body or {}).get("cmd", "") if isinstance(body, dict) else ""
+        assert "secret_values" not in text and ".apps" not in text, name
+    stack = tasks["Render the stack file (it can carry secret values with secret_env, so root only)"]
+    assert stack["ansible.builtin.template"]["mode"] == "0600"
+    assert "secret_env" in str(stack["no_log"])
+    copy = tasks["Write the app's secret files (root only, never logged)"]["copy"]
+    assert copy["mode"] == "0600" and copy["owner"] == "root"
+
+
+def test_the_secrets_directory_is_root_only():
+    task = tasks_named()["Ensure the app's secrets directory exists (root only)"]
+    assert task["file"]["mode"] == "0700"
+
+
+def test_unused_secret_versions_are_removed_after_a_rotation():
+    task = tasks_named()["Remove secret versions no service uses any more (a rotation leaves the old one behind)"]
+    body = task["shell"]
+    assert 'label=skapp.app={{ skapp_def.name }}' in body and 'label=skapp.env={{ env }}' in body
+    assert "docker secret rm" in body and "ContainerSpec.Secrets" in body
+    # it runs after the deploy, and only on the labels this role sets: never another app's secret
+    names = [t["name"] for t in _flat_tasks()]
+    assert names.index(task["name"]) > names.index("Deploy the app stack and wait for it to converge")
+
+
+def _flat_tasks():
+    from skapp_support import _walk
+    return list(_walk(play()))
+
+
+# ------------------------------------------------------------ the play itself
+def test_absent_removes_the_stack_route_and_secrets_but_not_the_data():
+    tasks = tasks_named()
+    block = next(t for t in _flat_tasks() if t.get("name", "").startswith("Remove the app"))
+    assert "skapp_state | default('present')) == 'absent'" in block["when"]
+    text = yaml.safe_dump(block)
+    assert "docker stack rm" in text and "docker secret rm" in text
+    paths = next(t for t in block["block"] if t["name"].startswith("Remove the app's route file"))["loop"]
+    assert paths == ["{{ skapp_route_file }}", "{{ skapp_config_dir }}"]
+    assert "/var/data/skapp-" not in yaml.safe_dump(paths)
+    assert "Deploy the app" in tasks
+
+
+def test_the_play_deploys_only_to_the_shared_edge_network_and_never_publishes_a_port():
+    text = (ROLE / "deploy_skapp-prod.yml").read_text()
+    assert "'name': 'cloud-public-prod'" in text and text.count("'name':") == 1
+    assert "ports:" not in (ROLE / "src/config/skapp/skapp.yml.j2").read_text()
+
+
+def test_env_playbooks_differ_only_in_env_and_network():
+    prod = (ROLE / "deploy_skapp-prod.yml").read_text()
+    for env, subnet in (("dev", "172.16.202.0/24"), ("staging", "172.16.201.0/24")):
+        text = (ROLE / f"deploy_skapp-{env}.yml").read_text()
+        norm = text.replace(f"skapp-{env}", "skapp-prod").replace(f"skapp_{env}_networks", "skapp_prod_networks") \
+                   .replace(f"cloud-public-{env}", "cloud-public-prod").replace(subnet, "172.16.200.0/24") \
+                   .replace(f"env: {env}", "env: prod")
+        assert norm == prod, env
+
+
+def test_inputs_are_validated_before_anything_runs():
+    assert_task = tasks_named()["Validate the inputs of this run"]["assert"]
+    joined = " ".join(assert_task["that"])
+    assert "skapp_app is defined" in joined and "skapp_apps_dir is defined" in joined and "'absent'" in joined
+
+
+def test_the_play_runs_the_validator_from_its_own_directory():
+    cmd = tasks_named()["Validate the app file and decide its effective visibility"]["command"]["argv"]
+    assert "{{ playbook_dir }}/app_schema.py" in cmd
+    assert (ROLE / "app_schema.py").is_file()
+    assert load_schema().validate  # importable without Ansible
+
+
+def test_no_other_role_is_touched_or_references_skapp():
+    ansible = ROLE.parents[1]
+    for path in ansible.glob("*/*/deploy_*.yml"):
+        if path.parent.name == "skapp":
+            continue
+        assert "skapp" not in path.read_text(), path
+
+
+def test_only_skapp_uses_the_render_gates_extra_args_files():
+    vars_dir = ROLE.parents[2] / "tests" / "render" / "vars"
+    assert {p.name.split(".")[0] for p in vars_dir.glob("*.args.yml")} == {"skapp"}

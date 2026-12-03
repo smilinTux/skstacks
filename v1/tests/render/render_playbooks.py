@@ -145,6 +145,9 @@ FAKE_STDOUT = {
     # sksso: the worker node, and the forward-auth attach's success line
     "sksso_fa_worker_node": "render-node-1",
     "sksso_fa_attach": "attach: ok (attached to outpost 'authentik Embedded Outpost', which now has 1 provider(s))",
+    # skapp: the validator's answer for the fixture app (sso), and the docker_gwbridge gateway
+    "skapp_check": '{"ok": true, "errors": [], "warnings": [], "effective": "sso"}',
+    "skapp_gateway_out": "192.0.2.1",
     # skstream: the converge prints booleans only
     # sktailnet: the vendor signing key's primary fingerprint, as `gpg --show-keys --with-colons` prints it
     "sktailnet_key_info": "pub:-:4096:1:458CA832957F5868:1582602680:::-:::scESC::::::23::0:\nfpr:::::::::2596A99EAAB33821893C0A79458CA832957F5868:",
@@ -664,8 +667,18 @@ def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str
     cmd = ["ansible-playbook", "-i", str(inv_dir / "hosts.yml"),
            "-e", f"render_outdir={outdir}",
            "-e", f"skstacks_vault_dir={run_dir / 'vaults'}",
-           "-e", f"target_manager_group={target_group}",
-           str(render_pb)]
+           "-e", f"target_manager_group={target_group}"]
+    # A deploy that takes its input as extra vars (skapp: one app per run) gets them from
+    # vars/<svc>.args.yml (the set pass: <svc>.set.args.yml when it exists). __FIXTURES__ is
+    # the staged copy of v1/tests/render/fixtures.
+    args_file = VARS / f"{svc}.args.yml"
+    if pass_name == "set" and (VARS / f"{svc}.set.args.yml").exists():
+        args_file = VARS / f"{svc}.set.args.yml"
+    if args_file.exists():
+        staged = run_dir / "extra_args.yml"
+        staged.write_text(args_file.read_text().replace("__FIXTURES__", str(inv_dir)))
+        cmd += ["-e", f"@{staged}"]
+    cmd.append(str(render_pb))
     proc = subprocess.run(cmd, cwd=render_pb.parent, env=env_vars,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (run_dir / "ansible.log").write_text(proc.stdout)

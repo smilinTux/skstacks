@@ -1,0 +1,6 @@
+schema: 1
+name: hostapp
+kind: host
+port: 8080
+visibility: private
+health: /up
