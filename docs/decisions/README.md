@@ -62,7 +62,7 @@ appears), **retired** (the role was removed; the record says why).
 |---|---|---|---|---|---|
 | Media server (Real-Debrid library) | skstream | Plex + DUMB | | built | [skstream](./skstream.md) |
 | Media server (open source) | skcinema | Jellyfin | | chosen, role pending | [skcinema](./skcinema.md) |
-| Music streaming (Subsonic) | sktunes | Navidrome | | chosen, role pending | [sktunes](./sktunes.md) |
+| Music streaming (Subsonic) | sktunes | Navidrome | gonic | built | [sktunes](./sktunes.md) |
 | Media acquisition | skfetch | Sonarr, Radarr, Lidarr, Prowlarr | | built | [skfetch](./skfetch.md) |
 | Household manager | skhome | HomeCenter | | built | [skhome](./skhome.md) |
 | Home automation (v2 pack) | skhaus | Home Assistant | | v2 design | [skhaus](./skhaus.md) |

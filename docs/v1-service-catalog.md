@@ -71,6 +71,7 @@ tag yet.
 | [sksso](#sksso) | optional | Authentik OIDC identity provider | Authentik `2024.4.2` | none | `sso[-env].<cluster or bare>.<domain>` | `sksso-<env>/media`, `runtime/sksso-<env>/postgres` | `postgres_user/_password`, `authentik_secret_key`, `CLUSTERNAME`, `DOMAIN` | `csrf_extra_origins` ([]) | pending |
 | [skstor](#skstor) | optional | Garage S3-compatible object storage | Garage `v2.4.1` (digest-pinned) | none (consumed by skhub/skform/skbackup) | `skstor[-env].<cluster>.<domain>`, S3 API `:3900` | `skstor-<env>/{meta,data}` | `rpc_secret`, `CLUSTERNAME`, `DOMAIN` | `REPLICATION_FACTOR` (1), `db_engine` (sqlite) | v2.18.0 |
 | [sksync](#sksync) | optional | Syncthing continuous file sync | Syncthing `2.0.13` (hardcoded) | none | `sksync[-env].<cluster>.<domain>`, `:22000` tcp/udp | `sksync-<env>/sync-data` | `SYNCWALLET`, `ENCRYPTION_TOKEN`, `UUID`, `TZ` | none | v2.16.0 |
+| [sktunes](#sktunes) | optional | Navidrome music server (web player + Subsonic/OpenSubsonic API) | Navidrome `0.65.0` (digest-pinned) | optional sksso (web UI only) | `sktunes[-env].<cluster>.<domain>` (`/rest/` never behind SSO) | `sktunes-<env>/{data,backup}`, music read-only from `MUSIC_PATH` | `PASSWORD_ENCRYPTION_KEY`, `MUSIC_PATH`, `CLUSTERNAME`, `DOMAIN` | `SSO_MIDDLEWARE` (unset), `EXTAUTH` (true with SSO), `ENABLE_SHARING` (false), `BACKUP_ENABLED` (true), `RUN_AS` (4533:4533) | pending |
 | [skvector](#skvector) | optional | Qdrant vector database | Qdrant `v1.17.0` | none | `skvector[-env].<cluster>.<domain>` (HTTP+gRPC) | `skvector-<env>/{storage,snapshots}` | `CLUSTERNAME`, `DOMAIN` | `QDRANT_API_KEY` (unset = no auth), `QDRANT_READ_ONLY_API_KEY`, `UI_HOST_ENABLED` (false, SSO web UI host `skvector-ui[-env]`), `UI_KEY_MODE` (read_only) | v2.12.0 |
 | [skwhoami](#skwhoami) | optional | traefik/whoami echo/test service | traefik/whoami `v1.12.0` | none | 3x `skwhoami0{1,2,3}[-env].<cluster>.<domain>` | none (stateless) | `CLUSTERNAME`, `DOMAIN` | none | v2.19.0 |
 | [skwrit](#skwrit) | optional | Matter engine worker (drafting with gates, release, publishing to Nextcloud) | per-site image, digest-pinned; optional nextcloud-mcp `0.218.0` | skflow (calls it), skhub | none (internal overlay, port 8080) | none (external state volume) | `SKWRIT_IMAGE`, `NEXTCLOUD_URL` | `NEXTCLOUD_MCP_ENABLED` (false), `STACK_NAME`, `WORKER_SERVICE` | pending |
@@ -101,6 +102,8 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skpulse.TRAEFIK_MIDDLEWARES` | `skpulse[-env]` | `default-no-crowdsec@file` |
 | `skseek.TRAEFIK_MIDDLEWARES` | `skseek[-env]` | `default-no-crowdsec@file` (then `SSO_MIDDLEWARE`) |
 | `skstor.TRAEFIK_MIDDLEWARES` | `skstor[-env]` (web, the S3 API) | `default-no-error-pages@file` (S3 clients need the XML error bodies) |
+| `sktunes.TRAEFIK_MIDDLEWARES` | `sktunes[-env]` (web UI) | `default-no-error-pages@file` (then `SSO_MIDDLEWARE`; forward auth here is refused) |
+| `sktunes.API_MIDDLEWARES` | `sktunes[-env]-api` (`/rest/`, and `/share/` with `ENABLE_SHARING`) | derived from `TRAEFIK_MIDDLEWARES`; never SSO (forward auth here is refused) |
 | `skvector.TRAEFIK_MIDDLEWARES` | `skvector[-env]` (HTTP) | `skvector[-env]-buffering,default-no-error-pages@file` |
 | `skvector.TRAEFIK_MIDDLEWARES_GRPC` | `skvector[-env]-grpc` | `default-no-error-pages@file` |
 | `skorch.API_MIDDLEWARES` | `skorch[-env]-api` (`/webhook`, `/api/`, `/rest/`, `/mcp`, `/healthz`, `/metrics`) | derived, see below |
@@ -1403,6 +1406,44 @@ can reach `:22000` tcp+udp.
 deploy but not removed from a previously-selected manager after a failover.
 Stale open ports can accumulate over time on nodes that used to hold this
 service.
+
+### sktunes
+
+Navidrome, a music server: a web player plus the Subsonic and OpenSubsonic API
+for phone, desktop and car apps. Slot record: [docs/decisions/sktunes.md](./decisions/sktunes.md).
+
+**Prerequisites**: a music folder on a path every eligible node can read
+(skfetch's Lidarr library, or any other). sksso only if the web UI should sit
+behind SSO.
+
+**Minimal vault snippet**:
+
+```yaml
+sktunes:
+  CLUSTERNAME: "<cluster>"
+  DOMAIN: "example.com"
+  PASSWORD_ENCRYPTION_KEY: "changeme-at-least-32-characters-long"   # openssl rand -hex 32; never change it later
+  MUSIC_PATH: "/var/data/skfetch-prod/media/music"                  # mounted read-only at /music
+  # SSO_MIDDLEWARE: "authentik@file"   # web UI only; /rest/ is never behind SSO
+```
+
+**Deploy**: `deploy_sktunes-<env>.yml`, standard invocation.
+
+**Health check**: `curl -s 'https://sktunes.<cluster>.<domain>/rest/ping.view?f=json'`
+returns a Subsonic body (code 10, missing credentials) without any SSO
+redirect; `/ping` returns 200.
+
+**Gotchas**: without SSO, the first visitor creates the admin account: open the
+site right after the first deploy. With SSO and `EXTAUTH` on, Navidrome trusts
+`X-authentik-username` only from `EXTAUTH_TRUSTED_SOURCES` (default the
+`cloud-public-<env>` subnet), and the role strips that header from client
+requests on both routers. Accounts created by SSO need a Navidrome password (or
+an OpenSubsonic API key) before a phone app can sign in. Changing
+`PASSWORD_ENCRYPTION_KEY` after users exist locks everyone out. Backups are
+Navidrome's own (`BACKUP_PATH`, newest 7 kept); add the role README's skbackup
+entry to copy them off the node. See the role
+[README](../v1/ansible/optional/sktunes/README.md) and
+[SOP](../v1/ansible/optional/sktunes/SOP.md).
 
 ### skvector
 
