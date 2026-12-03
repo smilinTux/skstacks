@@ -61,7 +61,7 @@ appears), **retired** (the role was removed; the record says why).
 | Slot | Service | Pick | Runner-up | Status | Record |
 |---|---|---|---|---|---|
 | Media server (Real-Debrid library) | skstream | Plex + DUMB | | built | [skstream](./skstream.md) |
-| Media server (open source) | skcinema | Jellyfin | | chosen, role pending | [skcinema](./skcinema.md) |
+| Media server (open source) | skcinema | Jellyfin | Emby | built | [skcinema](./skcinema.md) |
 | Music streaming (Subsonic) | sktunes | Navidrome | | chosen, role pending | [sktunes](./sktunes.md) |
 | Media acquisition | skfetch | Sonarr, Radarr, Lidarr, Prowlarr | | built | [skfetch](./skfetch.md) |
 | Household manager | skhome | HomeCenter | | built | [skhome](./skhome.md) |

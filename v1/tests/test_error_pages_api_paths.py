@@ -73,6 +73,14 @@ PLAYBOOK_FACTS = {
                    skp_pg_path="/var/data/runtime/skpods-prod/postgres",
                    skp_redis_path="/var/data/runtime/skpods-prod/redis", skp_admin_user="skpods-admin",
                    skp_first_install_wait=1200, skp_trusted_proxies="172.16.200.0/24"),
+    # WEB_SSO on, so the /web router is in the picture: the API paths must still
+    # take the main router, which has no error pages (and no SSO).
+    "skcinema": dict(skc_router="skcinema", skc_host="skcinema.render.example.test",
+                     skc_middlewares="default-no-error-pages@file", skc_sso_middleware="authentik@file",
+                     skc_web_sso=True, skc_gate=False, skc_tls_options="none", skc_run_as="1000:1000",
+                     skc_config_path="/var/data/skcinema-prod/config", skc_cache_path="/var/data/skcinema-prod/cache",
+                     skc_backup_path="/var/data/skcinema-prod/backup", skc_data_node="",
+                     skc_libraries=[{"name": "movies", "source": "/var/data/skfetch-prod/media/movies"}]),
 }
 # Templates the plain-jinja harness cannot render (they need Ansible-only
 # filters); none of them route an app through the shared chains.
@@ -98,11 +106,11 @@ def example_vars(app):
     return (yaml.safe_load(f.read_text()) or {}).get(app, {}) if f.exists() else {}
 
 
-FACT_KEY = re.compile(r"^(sf|ska|skp|skr)_")
+FACT_KEY = re.compile(r"^(sf|ska|skp|skr|skc)_")
 
 
 def render(app, env="prod", **over):
-    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_* override the playbook facts."""
+    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_*/skc_* override the playbook facts."""
     facts = {k: v for k, v in over.items() if FACT_KEY.match(k)}
     over = {k: v for k, v in over.items() if not FACT_KEY.match(k)}
     ctx = dict(example_vars(app), **over)
@@ -233,6 +241,9 @@ MACHINE_PATHS = {
     "skvector": ["/collections", "/collections/x/points", "/healthz", "/readyz", "/qdrant.Points/Upsert"],
     "skwhoami": ["/health", "/api", "/data"],
     "skbook": ["/api/books", "/api/docs", "/status"],
+    "skcinema": ["/Users/AuthenticateByName", "/Users/Me", "/Items", "/Items/abc/PlaybackInfo", "/Videos/abc/stream",
+                 "/Audio/abc/universal", "/System/Info/Public", "/QuickConnect/Connect", "/socket", "/health",
+                 "/Sessions/Playing/Progress"],
     "skstream": ["/library/sections", "/identity", "/:/prefs", "/hubs/home", "/status/sessions", "/media/part"],
     "sksso": ["/application/o/token/", "/application/o/userinfo/", "/application/o/jwks/",
               "/application/o/app/.well-known/openid-configuration", "/api/v3/core/users/", "/-/health/live/",
