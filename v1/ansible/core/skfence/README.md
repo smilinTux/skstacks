@@ -73,6 +73,59 @@ is unconditional (always on) in skfence's own dynamic-middlewares template;
 there is no `RATE_LIMIT_ENABLED` toggle here (that knob only exists on
 skfenceha).
 
+**SSO gate (opt-in)**: skfence can put [sksso](../../optional/sksso/README.md) (Authentik)
+in front of apps and its own dashboard on a single node, with the same middlewares
+skfenceha has. Every knob below defaults to what skfence rendered before it existed, so
+an instance that sets none of them renders byte-identical (a test compares the templates
+with a frozen copy of the old ones).
+
+| Key | Default | Effect |
+|---|---|---|
+| `SSO_MIDDLEWARE_ENABLED` | `false` | Renders `authentik@file`, the forwardAuth middleware to `http://sksso-<env>_server:9000/outpost.goauthentik.io/auth/traefik` (`trustForwardHeader: true`, the `X-authentik-*` response headers), copied from skfenceha. A router that names it is gated by SSO. Needs sksso on the same env. |
+| `DASHBOARD_AUTH_MODE` | unset = `legacy` | `legacy`: as before (basic auth from `DASHBOARD_AUTH_HASH`, or an open dashboard when the hash is empty). `sso`: the dashboard and API carry `DASHBOARD_SSO_MIDDLEWARE` and nothing else. `basic`: basic auth from `DASHBOARD_AUTH_HASH` with realm `DASHBOARD_AUTH_REALM`, or the `lan` allow list when the hash is empty. `lan`: only `DASHBOARD_FALLBACK_ALLOW_CIDRS` get in, everyone else gets 403. Same semantics as skfenceha. |
+| `DASHBOARD_SSO_MIDDLEWARE` | `authentik@file` | The middleware `sso` mode attaches. With the default, the play refuses `sso` unless `SSO_MIDDLEWARE_ENABLED: true`, because Traefik disables a router whose middleware does not exist. |
+| `DASHBOARD_AUTH_REALM` | `TraefikDashboard` | Basic-auth realm in `basic` mode; empty omits it. |
+| `DASHBOARD_FALLBACK_ALLOW_CIDRS` | loopback and RFC 1918 | Allow list for `lan`, and for `basic` without a hash. |
+| `DASHBOARD_CLIENT_CIDRS` | `[]` | Non-empty: the `dashboard`, `dashboard-redirect-http` and `dashboard-redirect-https` rules get `&& (ClientIP(...) \|\| ...)`, so only those client addresses match (for example the tailnet ranges). `ClientIP` reads the connection's remote address, never `X-Forwarded-For`. |
+| `PRIVATE_CLIENT_CIDRS` | `[]` | Non-empty: renders `private-allowlist@file`, an `ipAllowList` with no IP strategy (remote address only), for routers that must only answer those clients. |
+| `DROP_FORWARDED_HEADERS` | `[]` | Header names removed on the `websecure` entrypoint, before any router or router middleware (forward-auth included) sees the request (`drop-forwarded-headers@file`). Use it with `TRUSTED_PROXIES` behind a tunnel or CDN. |
+| `SHARED_CHAINS_ENABLED` | `false` | Renders the chains other roles' labels name, as skfenceha does: `default-no-crowdsec`, `default-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain`. Without them, routers that name one (sksso's API router names `default-no-error-pages@file`) are disabled by Traefik. Rate limiting stays on in every chain. |
+| `SECURITY_HEADERS` | unset | A map of Traefik `headers` options that replaces `default-security-headers` entirely (no per-key merge). Unset keeps skfence's options, including its Content Security Policy. |
+| `EXTRA_NETWORKS` | `[]` | `[{name, subnet}]`: extra overlay networks, created with the others (attachable overlays, never deleted) and joined by the `traefik` service only, for example a tunnel connector's own network. A name may not be one of skfence's three networks. |
+| `SKAPP_ROUTES_ENABLED` | `false` | Reserves the `skapp-` prefix: an `EXTRA_DYNAMIC_FILES` dest named `skapp-*.yml` is refused, because skapp renders host app routes under that name. Off: `EXTRA_DYNAMIC_FILES` checks are unchanged. |
+
+The play checks the new knobs before it writes anything: an unknown mode, a drop list or
+address list that is not a list of header names or CIDRs, a `SECURITY_HEADERS` that is not
+a map, or an `EXTRA_NETWORKS` entry without a valid name and subnet fails the run.
+
+A single-node estate behind a tunnel, gated by sksso (`<door subnet>` is the tunnel
+connector's own overlay):
+
+```yaml
+skfence:
+  SSO_MIDDLEWARE_ENABLED: true
+  SHARED_CHAINS_ENABLED: true
+  DASHBOARD_AUTH_MODE: sso
+  DASHBOARD_HOST: traefik.example.com
+  DASHBOARD_CLIENT_CIDRS: [100.64.0.0/10, "fd7a:115c:a1e0::/48"]
+  PRIVATE_CLIENT_CIDRS: [100.64.0.0/10, "fd7a:115c:a1e0::/48"]
+  TRUSTED_PROXIES: [<door subnet>]
+  DROP_FORWARDED_HEADERS: [X-Forwarded-Host, X-Forwarded-Uri, X-Forwarded-Method,
+                           X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server, X-Real-Ip]
+  EXTRA_NETWORKS: [{name: cloud-door-prod, subnet: <door subnet>}]
+  SKAPP_ROUTES_ENABLED: true
+```
+
+Why the drop list matters: `authentik@file` keeps `trustForwardHeader: true` (as on
+skfenceha), and Traefik keeps every `X-Forwarded-*` header from a trusted proxy, so behind
+a tunnel a visitor's forged `X-Forwarded-Uri`, `-Method` or `-Host` would reach the outpost,
+which matches its skip-path rules on `X-Forwarded-Uri`. Dropped at the entrypoint,
+forward-auth derives them from the request itself. `X-Forwarded-For` and
+`X-Forwarded-Proto` are kept. Gotchas: an `sso` app is reachable only by the groups the
+sksso forward-auth provider is bound to (sksso README, "Forward-auth catch-all"); skfence's
+default Content Security Policy applies to every app behind `default@file`, so an app that
+loads third-party scripts or fonts needs `SECURITY_HEADERS`.
+
 **Dashboard/API hostname override**: both skfence and skfenceha's dashboard
 + API router (and its two redirect routers) build
 `<name>[-env].<cluster>.<domain>` by default, same as every other router in

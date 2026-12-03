@@ -105,6 +105,31 @@ Each entry says what an instance must do, if anything.
   first deploy or an unchanged config rolls nothing.
 - **Instance action**: none. The next sknet deploy that changes the Akvorado config does the roll.
 
+### skfence: opt-in SSO gate on the single-node edge
+
+- skfence gains what skfenceha already has, so sksso can gate apps and the dashboard on
+  one node: `SSO_MIDDLEWARE_ENABLED` renders `authentik@file` (copied from skfenceha),
+  `DASHBOARD_AUTH_MODE` (`sso`, `basic`, `lan`, same semantics as skfenceha; unset is
+  `legacy`, today's rendering) with `DASHBOARD_SSO_MIDDLEWARE`, `DASHBOARD_AUTH_REALM` and
+  `DASHBOARD_FALLBACK_ALLOW_CIDRS`, `SHARED_CHAINS_ENABLED` (the chains other roles' labels
+  name, such as `default-no-error-pages@file`), `DROP_FORWARDED_HEADERS` (removed on the
+  `websecure` entrypoint before any router middleware) and `SECURITY_HEADERS`.
+- New for a starter estate: `DASHBOARD_CLIENT_CIDRS` (dashboard routers match only those
+  client addresses), `PRIVATE_CLIENT_CIDRS` (`private-allowlist@file`, an allow list on the
+  connection's remote address), `EXTRA_NETWORKS` (extra overlays the `traefik` service
+  joins) and `SKAPP_ROUTES_ENABLED` (reserves `skapp-*.yml` in `EXTRA_DYNAMIC_FILES` through
+  a new `extra_dynamic_reserved_prefixes` input of the shared render task, default `[]`, so
+  skfenceha is unchanged).
+- The play refuses `DASHBOARD_AUTH_MODE: sso` with the default middleware unless
+  `SSO_MIDDLEWARE_ENABLED: true`, and malformed values for the new knobs, before writing
+  anything. With none of them set every rendered file is byte-identical to before
+  (`v1/tests/test_skfence_legacy_render.py` against a frozen copy of the old templates in
+  `v1/tests/fixtures/skfence-legacy/`). Tests: `test_skfence_sso_gate.py`,
+  `test_skfence_sso_gate_play.py`; the render gate's skfence set pass turns every knob on.
+  **Instance action**: none; opt in with `skfence.SSO_MIDDLEWARE_ENABLED: true` and
+  `skfence.DASHBOARD_AUTH_MODE: sso` (needs sksso), plus the other keys in the skfence
+  README, "SSO gate".
+
 ## skstacks-v2.26.38 - 2026-11-29
 
 ### skrac: MeshCentral 1.3.1 to 1.3.2 (security fixes)

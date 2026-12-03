@@ -9,3 +9,31 @@ skfence:
     dest: example-extra.yml
   CLOUDFLARE_EMAIL: acme@example.test
   CLOUDFLARE_DNS_API_TOKEN: example-cloudflare-dns-api-token-not-a-secret
+  # SSO gate knobs (README, "SSO gate"), all on: the starter estate's shape.
+  SSO_MIDDLEWARE_ENABLED: true
+  SHARED_CHAINS_ENABLED: true
+  DASHBOARD_AUTH_MODE: sso
+  DASHBOARD_CLIENT_CIDRS:
+  - 100.64.0.0/10
+  - fd7a:115c:a1e0::/48
+  PRIVATE_CLIENT_CIDRS:
+  - 100.64.0.0/10
+  - fd7a:115c:a1e0::/48
+  TRUSTED_PROXIES:
+  - 172.16.196.0/24
+  DROP_FORWARDED_HEADERS:
+  - X-Forwarded-Host
+  - X-Forwarded-Uri
+  - X-Forwarded-Method
+  - X-Forwarded-Prefix
+  - X-Forwarded-Port
+  - X-Forwarded-Server
+  - X-Real-Ip
+  SECURITY_HEADERS:
+    contentTypeNosniff: true
+    customFrameOptionsValue: DENY
+    contentSecurityPolicy: "default-src 'self'; img-src 'self' data:"
+  EXTRA_NETWORKS:
+  - name: cloud-door-render
+    subnet: 172.16.196.0/24
+  SKAPP_ROUTES_ENABLED: true
