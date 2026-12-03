@@ -253,14 +253,15 @@ admin is created in the wizard.
 | `PUBLISHED_SERVER_URL` | `https://<host>` | `JELLYFIN_PublishedServerUrl` |
 | `TZ` | `UTC` | |
 | `CPUS`, `MEMORY_LIMIT`, `MEMORY_RESERVATION` | `4.00`, `4G`, `512M` | Jellyfin limits (transcoding is CPU-bound) |
-| `HEALTH_CHECK_INTERVAL`, `_TIMEOUT`, `_RETRIES`, `_START_PERIOD` | `30s`, `10s`, `3`, `60s` | |
+| `HEALTH_CHECK_INTERVAL`, `HEALTH_CHECK_TIMEOUT`, `HEALTH_CHECK_RETRIES`, `HEALTH_CHECK_START_PERIOD` | `30s`, `10s`, `3`, `60s` | container health check |
 | `BACKUP_ENABLED` | `true` | `false` removes the sidecar |
 | `BACKUP_FREQUENCY` | `86400` | seconds between archives |
 | `BACKUP_KEEP_DAYS` | `7` | |
 | `BACKUP_START_DELAY` | `300` | seconds before the first archive |
 | `BACKUP_METADATA` | `true` | `false` leaves `metadata/` out (rebuilt by a library scan) |
 | `AUTHENTIK_TILE` | `true` | portal tile (a bookmark; it does not guard Jellyfin) |
-| `AUTHENTIK_TILE_SLUG`, `_NAME`, `_ICON`, `_DESCRIPTION`, `_OPEN_IN_NEW_TAB` | `skcinema`, `SKCinema`, `fa://fa-film`, `Jellyfin`, `true` | |
+| `AUTHENTIK_TILE_SLUG`, `AUTHENTIK_TILE_NAME`, `AUTHENTIK_TILE_ICON`, `AUTHENTIK_TILE_DESCRIPTION`, `AUTHENTIK_TILE_OPEN_IN_NEW_TAB` | `skcinema`, `SKCinema`, `fa://fa-film`, `Jellyfin`, `true` | tile settings |
+| `AUTHENTIK_TILE_GROUP` | (unset) | deprecated extra tile group, kept as an additive binding |
 | `SSO_ACCESS` | `admin-only` | who sees the tile; a household sets `app-groups` (shared SSO access resolver) |
 | `extra_env` | `{}` | extra Jellyfin environment variables |
 | `skcinema_<env>_networks` | see "Design" | top-level override of the overlay networks |
