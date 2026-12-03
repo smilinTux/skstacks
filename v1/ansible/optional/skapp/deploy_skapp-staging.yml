@@ -340,7 +340,7 @@
 
             - name: Render the stack file (it can carry secret values with secret_env, so root only)
               ansible.builtin.template:
-                src: "{{ playbook_dir }}/src/config/skapp/skapp.yml.j2"
+                src: "{{ playbook_dir }}/src/stack/skapp.yml.j2"
                 dest: "{{ skapp_config_dir }}/skapp-{{ skapp_def.name }}.yml"
                 owner: root
                 group: root

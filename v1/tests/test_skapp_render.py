@@ -5,6 +5,7 @@ import re
 import pytest
 import yaml
 
+from test_compose_templates_schema import VALIDATOR, check_swarm
 from skapp_support import ROLE, Deployment, container, host, load_schema, play, tasks_named
 
 CIDRS = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
@@ -158,7 +159,7 @@ def test_the_rendered_image_is_the_app_files_pinned_image(tmp_path):
         dep = Deployment(tmp_path, container(image=image), VAULT).run()
         assert dep.compose()["services"]["app"]["image"] == image
     assert re.search(r'^\s+image: \{\{ a\.image \| to_json \}\}$',
-                     (ROLE / "src/config/skapp/skapp.yml.j2").read_text(), re.M)
+                     (ROLE / "src/stack/skapp.yml.j2").read_text(), re.M)
 
 
 def test_latest_is_never_rendered(tmp_path):
@@ -167,6 +168,24 @@ def test_latest_is_never_rendered(tmp_path):
         assert not dep.check_ok, image
         with pytest.raises(ValueError):
             dep.run()
+
+
+@pytest.mark.parametrize("vis", list(MAPPING))
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_the_stack_file_passes_the_framework_compose_and_swarm_checks(tmp_path, vis, env):
+    """The generic compose gate (test_compose_templates_schema.py) cannot render this template
+    without an app file, so the same two checks run here on real renders."""
+    app = container(visibility=vis, health="/up", env={"A": "b"}, volumes=["d:/d"], command=["serve"],
+                    secrets=["DB_PASSWORD"], secret_env=True)
+    dep = Deployment(tmp_path, app, APP_VAULT, env=env).run()
+    doc = dep.compose()
+    errors = list(VALIDATOR.iter_errors(doc))
+    assert not errors, [e.message for e in errors]
+    swarm = []
+    check_swarm(doc, swarm)
+    assert swarm == []
+    assert "max_attempts" not in dep.compose_text()
+    assert list(doc["networks"]) == [f"cloud-public-{env}"]
 
 
 # ------------------------------------------------------------ host kind
@@ -320,7 +339,7 @@ def test_absent_removes_the_stack_route_and_secrets_but_not_the_data():
 def test_the_play_deploys_only_to_the_shared_edge_network_and_never_publishes_a_port():
     text = (ROLE / "deploy_skapp-prod.yml").read_text()
     assert "'name': 'cloud-public-prod'" in text and text.count("'name':") == 1
-    assert "ports:" not in (ROLE / "src/config/skapp/skapp.yml.j2").read_text()
+    assert "ports:" not in (ROLE / "src/stack/skapp.yml.j2").read_text()
 
 
 def test_env_playbooks_differ_only_in_env_and_network():

@@ -192,7 +192,7 @@ class Deployment:
         return yaml.safe_load(text)
 
     def compose_text(self) -> str:
-        src = (ROLE / "src" / "config" / "skapp" / "skapp.yml.j2").read_text()
+        src = (ROLE / "src" / "stack" / "skapp.yml.j2").read_text()
         return _env(False).from_string(src).render(**self.ctx)
 
     def route_text(self) -> str:
