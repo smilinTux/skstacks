@@ -1,0 +1,468 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skcinema: Jellyfin (open source media server, upstream
+# github.com/jellyfin/jellyfin, GPL-2.0) behind skfence or skfenceha. One
+# upstream image pinned by tag and digest, exactly ONE replica (SQLite in
+# the config dir), media libraries bind-mounted read-only from paths the
+# instance sets, software transcoding only (swarm cannot pass a GPU). A
+# `backup` sidecar writes a tar.gz of the config dir (database, settings,
+# metadata; never the media) for skbackup to pick up. Added beside skstream
+# (Plex), not instead of it. Opt-in: nothing renders unless this playbook
+# runs. See README.md and SOP.md.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skcinema
+    env: staging
+    service_name: skcinema
+    service_type: optional
+    # Jellyfin 12.4 (official image, multi-arch amd64/arm64). The compose
+    # template writes the same literal so v1/scripts/list_images.py sees the
+    # pin; test_skcinema_render.py keeps the two equal.
+    skc_default_image: "jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Fail loudly when the skcinema vault block or its media libraries are missing
+      # A media server with no library is a misconfiguration, not a default.
+      assert:
+        that:
+          - skcinema is defined and skcinema is mapping
+          - skcinema.MEDIA_LIBRARIES is defined
+          - skcinema.MEDIA_LIBRARIES is sequence and skcinema.MEDIA_LIBRARIES is not string
+          - skcinema.MEDIA_LIBRARIES | length > 0
+        fail_msg: >-
+          ERROR: skcinema.MEDIA_LIBRARIES is required: a list of
+          {name, source} entries, each a host directory Jellyfin mounts
+          read-only at /media/<name>. See README.md "Media libraries".
+        quiet: true
+      tags: [config]
+
+    - name: Validate every media library entry
+      # name becomes /media/<name>; source is an absolute host path without
+      # spaces or colons (it lands in a compose bind). propagation is for a
+      # FUSE mount such as skstream's rclone mount (rslave); a propagation
+      # that sends mounts back to the host is refused.
+      assert:
+        that:
+          - item is mapping
+          - (item.name | default('') | string) is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+          - (item.source | default('') | string) is match('^/[^\s:]*$')
+          - (item.propagation | default('', true) | string) in ['', 'rprivate', 'private', 'rslave', 'slave']
+        fail_msg: >-
+          ERROR: skcinema.MEDIA_LIBRARIES entry {{ item }} is invalid. Each entry
+          needs `name` (letters, digits, '.', '_' or '-', no leading dot or dash),
+          `source` (an absolute host path without spaces or colons) and, only
+          for a FUSE mount, `propagation` (rslave, slave, rprivate or private).
+        quiet: true
+      loop: "{{ skcinema.MEDIA_LIBRARIES }}"
+      loop_control:
+        label: "{{ item.name | default(item) if item is mapping else item }}"
+      tags: [config]
+
+    - name: Refuse two media libraries with the same name
+      assert:
+        that:
+          - (skcinema.MEDIA_LIBRARIES | map(attribute='name') | list | unique | length) == (skcinema.MEDIA_LIBRARIES | length)
+        fail_msg: >-
+          ERROR: skcinema.MEDIA_LIBRARIES names must be unique (each one is the
+          mount point /media/<name>).
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the skcinema settings
+      set_fact:
+        skc_base_domain: "{{ skcinema.DOMAIN | default(domain) if skcinema.CLOUDFLARED | default(false) | bool else (skcinema.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skcinema.DOMAIN | default(domain)) }}"
+        skc_image: "{{ skcinema.IMAGE | default(skc_default_image, true) }}"
+        skc_libraries: "{{ skcinema.MEDIA_LIBRARIES }}"
+        skc_config_path: "{{ skcinema.CONFIG_PATH | default('/var/data/' + app + '-' + env + '/config', true) }}"
+        skc_cache_path: "{{ skcinema.CACHE_PATH | default('/var/data/' + app + '-' + env + '/cache', true) }}"
+        skc_backup_path: "{{ skcinema.BACKUP_PATH | default('/var/data/' + app + '-' + env + '/backup', true) }}"
+        skc_data_node: "{{ skcinema.DATA_NODE | default('', true) | string }}"
+        skc_run_as: "{{ skcinema.RUN_AS | default('1000:1000', true) | string }}"
+        # default-no-error-pages@file: skfenceha's error-pages middleware would
+        # replace Jellyfin's JSON API errors, which every native app reads.
+        skc_middlewares: "{{ skcinema.TRAEFIK_MIDDLEWARES | default('default-no-error-pages@file', true) }}"
+        # SSO_MIDDLEWARE (default authentik@file) is used for two things
+        # only: the first-run gate and the opt-in WEB_SSO router. 'none'
+        # means the instance has no forward auth.
+        skc_sso_middleware: "{{ '' if (skcinema.SSO_MIDDLEWARE | default('', true) | string | lower) == 'none' else (skcinema.SSO_MIDDLEWARE | default('authentik@file', true) | string) }}"
+        skc_web_sso: "{{ skcinema.WEB_SSO | default(false) | bool }}"
+        skc_first_run_access: "{{ skcinema.FIRST_RUN_ACCESS | default('sso', true) | string | lower }}"
+        skc_tls_options: "{{ skcinema.TLS_OPTIONS | default('none', true) }}"
+        skc_router: "skcinema{{ '' if env == 'prod' else '-' + env }}"
+      tags: [config]
+
+    - name: Resolve the public host
+      set_fact:
+        skc_host: "{{ skcinema.HOSTNAME | default('skcinema' + ('' if env == 'prod' else '-' + env) + '.' + skc_base_domain, true) }}"
+      tags: [config]
+
+    - name: Validate the image pin, the public host and the run-as user
+      assert:
+        that:
+          - "'@sha256:' in skc_image"
+          - skc_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+        fail_msg: >-
+          ERROR: skcinema.IMAGE must be pinned by digest (@sha256:) and
+          HOSTNAME (or CLUSTERNAME/DOMAIN) must be a plain host name. IMAGE is
+          {{ skc_image }}, host is {{ skc_host }}.
+        quiet: true
+      tags: [config]
+
+    - name: Fail loudly on an unknown RUN_AS or FIRST_RUN_ACCESS
+      assert:
+        that:
+          - skc_run_as is match('^[0-9]+:[0-9]+$')
+          - skc_run_as is not match('^0:')
+          - skc_first_run_access in ['sso', 'open']
+        fail_msg: >-
+          ERROR: skcinema.RUN_AS must be a numeric uid:gid other than root (it is
+          '{{ skc_run_as }}') and skcinema.FIRST_RUN_ACCESS must be 'sso' or
+          'open' (it is '{{ skc_first_run_access }}'). See README.md.
+        quiet: true
+      tags: [config]
+
+    - name: Refuse forward auth in the main router chain
+      # The main router carries the Jellyfin API. Native apps (TV, phone,
+      # desktop) sign in there with Jellyfin accounts and cannot follow an
+      # SSO redirect; WEB_SSO is the supported way to guard the browser UI.
+      assert:
+        that:
+          - "'authentik' not in (skc_middlewares | lower)"
+          - skc_sso_middleware | length == 0 or skc_sso_middleware not in skc_middlewares.split(',')
+        fail_msg: >-
+          ERROR: skcinema.TRAEFIK_MIDDLEWARES carries forward auth
+          ({{ skc_middlewares }}): it would lock every native Jellyfin app
+          out of the API. Use WEB_SSO: true to put only the browser UI behind
+          SSO_MIDDLEWARE. See README.md "Sign-in, SSO and native apps".
+        quiet: true
+      tags: [config]
+
+    - name: Refuse WEB_SSO without a forward-auth middleware
+      assert:
+        that:
+          - not (skc_web_sso | bool) or skc_sso_middleware | length > 0
+        fail_msg: >-
+          ERROR: skcinema.WEB_SSO is true but SSO_MIDDLEWARE is 'none'. Name the
+          forward-auth middleware (default authentik@file) or turn WEB_SSO off.
+        quiet: true
+      tags: [config]
+
+    - name: Fail closed on a local path without a pinned data node
+      # A path outside /var/data is local disk on one node: without DATA_NODE
+      # swarm may reschedule Jellyfin elsewhere onto an empty directory (a
+      # fresh server with an open first-run wizard). Same rule as skgym.
+      assert:
+        that:
+          - (skc_data_node | length > 0) or (skc_config_path.startswith('/var/data/') and skc_cache_path.startswith('/var/data/') and skc_backup_path.startswith('/var/data/'))
+        fail_msg: >-
+          skcinema.CONFIG_PATH / CACHE_PATH / BACKUP_PATH point at local disk
+          ({{ skc_config_path }}, {{ skc_cache_path }}, {{ skc_backup_path }})
+          but skcinema.DATA_NODE is empty. Set DATA_NODE to the node holding
+          them.
+        quiet: true
+      tags: [config]
+
+    - name: Define network variables from vault (idempotent network creation)
+      # Subnets: skcinema-prod 172.16.75.0/24, -staging .76, -dev .77
+      # (reserved for skcinema); cloud-public-<env> is shared. Override with
+      # the flat per-env skcinema_<env>_networks (catalog naming convention).
+      set_fact:
+        app_networks: "{{ skcinema_staging_networks | default([
+          { 'name': 'skcinema-staging', 'subnet': '172.16.76.0/24', 'driver': 'overlay', 'attachable': true },
+          { 'name': 'cloud-public-staging', 'subnet': '172.16.201.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: Running SKStacks deploy {{ app }} scripts...
+
+    - name: Create the {{ app }} directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /var/data/{{ app }}-{{ env }}
+        - /var/data/{{ app }}-{{ env }}/bin
+        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} config and cache directories on shared storage (not recursive)
+      # Owned by RUN_AS: Jellyfin writes its database, settings, metadata
+      # and transcode segments here. 0750 keeps other accounts on the NFS
+      # clients out of the database.
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ skc_run_as.split(':')[0] }}"
+        group: "{{ skc_run_as.split(':')[1] }}"
+        mode: '0750'
+      loop:
+        - "{{ skc_config_path }}"
+        - "{{ skc_cache_path }}"
+      when: item.startswith('/var/data/')
+
+    - name: Create the {{ app }} local config and cache directories on the data node (not recursive)
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ skc_run_as.split(':')[0] }}"
+        group: "{{ skc_run_as.split(':')[1] }}"
+        mode: '0750'
+      loop:
+        - "{{ skc_config_path }}"
+        - "{{ skc_cache_path }}"
+      when: not item.startswith('/var/data/')
+      # Ansible templates delegate_to before it evaluates when, so it must
+      # render with DATA_NODE unset too (the guard above requires DATA_NODE
+      # whenever this task actually runs).
+      delegate_to: "{{ skcinema.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Create the {{ app }} backup directory (root only)
+      # The archives hold the user database (password hashes, API keys).
+      file:
+        path: "{{ skc_backup_path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      delegate_to: "{{ skcinema.DATA_NODE | default(inventory_hostname, true) if not skc_backup_path.startswith('/var/data/') else inventory_hostname }}"
+
+    - name: Check that every media library source exists where Jellyfin runs
+      # Swarm never creates a bind source, and an empty directory made by the
+      # deploy would hide a typo behind an empty library. Checked on the data
+      # node when one is pinned, else on this manager (shared storage).
+      command: test -d "{{ item.source }}"
+      loop: "{{ skc_libraries }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: skcinema_library_check
+      changed_when: false
+      failed_when: false
+      delegate_to: "{{ skcinema.DATA_NODE | default(inventory_hostname, true) }}"
+      tags: [config]
+
+    - name: Refuse a media library whose source directory is missing
+      assert:
+        that:
+          - skcinema_library_check.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list | length == 0
+        fail_msg: >-
+          ERROR: these skcinema.MEDIA_LIBRARIES sources are not directories on
+          {{ skc_data_node or inventory_hostname }}:
+          {{ skcinema_library_check.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | map(attribute='item.source') | list }}.
+          Create or mount them first (the deploy never creates a media path).
+        quiet: true
+      tags: [config]
+
+    - name: Read whether the Jellyfin first-run wizard is done
+      # Jellyfin keeps IsStartupWizardCompleted in <config>/config/system.xml.
+      # A missing or unreadable file reads as "not done", which keeps the
+      # first-run gate up: fail closed.
+      slurp:
+        src: "{{ skc_config_path }}/config/system.xml"
+      register: skcinema_system_xml
+      failed_when: false
+      delegate_to: "{{ skcinema.DATA_NODE | default(inventory_hostname, true) if not skc_config_path.startswith('/var/data/') else inventory_hostname }}"
+      tags: [config, compose]
+
+    - name: Resolve the first-run gate
+      set_fact:
+        skc_wizard_done: "{{ (skcinema_system_xml.content | default('', true) | b64decode) is search('<IsStartupWizardCompleted>\\s*true\\s*</IsStartupWizardCompleted>') }}"
+      tags: [config, compose]
+
+    - name: Resolve whether the whole host sits behind SSO for the first run
+      set_fact:
+        skc_gate: "{{ not (skc_wizard_done | bool) and skc_first_run_access == 'sso' }}"
+      tags: [config, compose]
+
+    - name: Refuse a first-run gate without a forward-auth middleware
+      # Without it the wizard would be open to the internet: whoever reaches
+      # it first creates the admin account.
+      assert:
+        that:
+          - not (skc_gate | bool) or skc_sso_middleware | length > 0
+        fail_msg: >-
+          ERROR: Jellyfin's first-run wizard is not done yet and SSO_MIDDLEWARE is
+          'none', so the deploy cannot keep the wizard behind SSO. Either give it
+          a forward-auth middleware for the first run, or set FIRST_RUN_ACCESS:
+          open and finish the wizard at once (whoever reaches it first becomes
+          the admin). See README.md "First run".
+        quiet: true
+      tags: [config, compose]
+
+    - name: Report the access mode
+      debug:
+        msg: >-
+          skcinema access:
+          {{ ('FIRST RUN: the whole host is behind ' ~ skc_sso_middleware ~ ' until the Jellyfin wizard is done. Finish it at https://' ~ skc_host ~ '/ then rerun this deploy to open the API to native apps.')
+             if (skc_gate | bool)
+             else ('API and apps on Jellyfin accounts (no forward auth)' ~ ('; browser UI /web behind ' ~ skc_sso_middleware if (skc_web_sso | bool) else '')
+                   ~ ('' if (skc_wizard_done | bool) else '. WARNING: FIRST_RUN_ACCESS open and the wizard is not done: whoever reaches it first becomes the admin.')) }}
+      tags: [config, compose]
+
+    - name: Install the backup script
+      # Copied verbatim (sh, run by the backup sidecar): no Jinja in it.
+      copy:
+        src: "{{ playbook_dir }}/src/{{ app }}/skcinema-backup"
+        dest: "/var/data/{{ app }}-{{ env }}/bin/skcinema-backup"
+        owner: root
+        group: root
+        mode: '0755'
+      register: skcinema_backup_script
+      tags: [templates]
+
+    - name: Process {{ app }} env
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env"
+        owner: root
+        group: root
+        mode: '0640'
+      register: skcinema_env
+      tags: [templates]
+
+    - name: Process {{ app }} shell env
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.sh.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env"
+        owner: root
+        group: root
+        mode: '0640'
+      tags: [templates]
+
+    - name: Process {{ app }} Docker Compose template
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [compose]
+
+    - name: Create docker-compose.yml symlink
+      file:
+        src: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        dest: "/var/data/config/{{ app }}-{{ env }}/docker-compose.yml"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [compose]
+
+    - name: Process deploy script template
+      template:
+        src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+        dest: "/var/data/{{ app }}-{{ env }}/deploy"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [deploy-script]
+
+    - name: Create {{ app }} control script symlink
+      file:
+        src: "/var/data/{{ app }}-{{ env }}/deploy"
+        dest: "/var/data/deploy_{{ app }}-{{ env }}"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [deploy-script]
+
+    - name: Ensure overlay networks exist from app_networks variable
+      include_tasks: ../../shared/tasks/create_networks.yml
+      tags: [networks]
+
+    - name: Pre-pull the stack images (a registry refusal must not take a running service down)
+      include_tasks:
+        file: ../../shared/tasks/prepull_images.yml
+        apply:
+          tags:
+            - deploy
+            - prepull
+      tags:
+        - deploy
+        - prepull
+
+    - name: Deploy {{ app }} stack
+      # The env file and the backup script are an env_file / bind mount: a
+      # changed file alone does not change the service spec, so the deploy
+      # script restarts the service that reads it when the play changed one.
+      shell: |
+        cd /var/data/{{ app }}-{{ env }}
+        RESTART_JELLYFIN={{ '1' if skcinema_env is changed else '0' }} RESTART_BACKUP={{ '1' if skcinema_backup_script is changed else '0' }} ./deploy
+      register: deploy_output
+      tags: [deploy]
+
+    - name: Show deploy output
+      debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Resolve the portal tile access (who sees the tile)
+      # The tile is a bookmark only: it decides who sees it in the portal,
+      # never who can reach Jellyfin (Jellyfin accounts do that). Default
+      # admin-only (skadmin); a household sets SSO_ACCESS: app-groups.
+      include_tasks: ../../shared/tasks/sso_access_resolve.yml
+      vars:
+        sso_access_slug: "{{ skcinema.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+        sso_access_cfg: "{{ skcinema }}"
+        sso_access_legacy_groups: "{{ [skcinema.AUTHENTIK_TILE_GROUP | default('', true)] }}"
+      tags:
+        - config
+        - authentik
+
+    - name: Create or update the skcinema portal tile in Authentik
+      # On by default (AUTHENTIK_TILE: true); opt out per instance with
+      # AUTHENTIK_TILE: false. See shared/tasks/authentik_portal_tile.yml.
+      include_tasks: ../../shared/tasks/authentik_portal_tile.yml
+      vars:
+        portal_tile:
+          enabled: "{{ skcinema.AUTHENTIK_TILE | default(true) | bool }}"
+          slug: "{{ skcinema.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+          name: "{{ skcinema.AUTHENTIK_TILE_NAME | default('SKCinema', true) }}"
+          launch_url: "https://{{ skc_host }}"
+          access: "{{ sso_access }}"
+          icon: "{{ skcinema.AUTHENTIK_TILE_ICON | default('fa://fa-film', true) }}"
+          open_in_new_tab: "{{ skcinema.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+          description: "{{ skcinema.AUTHENTIK_TILE_DESCRIPTION | default('Jellyfin', true) }}"
+      tags:
+        - config
+        - authentik

@@ -1,0 +1,128 @@
+#!/bin/sh
+# skcinema-backup: archive the Jellyfin config dir (/config, read-only) into
+# /backup. Installed by the skcinema deploy (copied verbatim) and run by the
+# stack's `backup` service. POSIX sh: the Jellyfin image is Debian (GNU tar,
+# gzip, find, stat, cmp); it has no sqlite3.
+#
+#   skcinema-backup loop   sleep BACKUP_START_DELAY, then one archive every
+#                          BACKUP_FREQUENCY seconds (the service's command)
+#   skcinema-backup once   one archive now (manual use, skbackup hooks)
+#
+# What goes in: everything under /config (settings in config/, the SQLite
+# database and plugins in data/, users' images, metadata/ unless
+# BACKUP_METADATA=0) except log/, data/transcodes/ and Jellyfin's own
+# data/backups/. Never the media (mounted elsewhere, read-only) and never
+# /cache (rebuilt on demand).
+#
+# The SQLite files (data/*.db, -wal, -shm) are copied first into a staging
+# dir under /backup, and the copy is kept only when none of them changed
+# while it was taken (size and mtime equal before and after, retried a few
+# times). Jellyfin is idle most of the day, so this gives a consistent
+# database without stopping it. Those staged copies replace the live files
+# in the archive. Every archive gets its own name, is written to a hidden
+# temp file, checked (gzip and tar can read it back, and it holds
+# ./config/system.xml) and only then renamed into place, so a failed run
+# never replaces or removes a good archive. Archives older than
+# BACKUP_KEEP_DAYS are pruned only after a good one was written. The
+# archives hold password hashes and API keys: umask 077, root only.
+set -u
+umask 077
+
+SRC=${SKCINEMA_BACKUP_SRC:-/config}
+OUT=${SKCINEMA_BACKUP_OUT:-/backup}
+KEEP_DAYS=${BACKUP_KEEP_DAYS:-7}
+FREQUENCY=${BACKUP_FREQUENCY:-86400}
+START_DELAY=${BACKUP_START_DELAY:-300}
+METADATA=${BACKUP_METADATA:-1}
+TRIES=${BACKUP_DB_TRIES:-5}
+
+log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) skcinema-backup: $*"; }
+
+db_state() {
+    # size and mtime (ns) of every SQLite file, one line each, sorted
+    for f in "$SRC"/data/*.db "$SRC"/data/*.db-wal "$SRC"/data/*.db-shm; do
+        [ -e "$f" ] && stat -c '%n %s %.9Y' "$f"
+    done | sort
+}
+
+stage_db() {
+    # $1: staging dir. Copies data/*.db* there; returns 1 when the files
+    # kept changing on every try.
+    n=0
+    while [ "$n" -lt "$TRIES" ]; do
+        n=$((n + 1))
+        rm -rf "$1/data"
+        mkdir -p "$1/data"
+        before=$(db_state)
+        for f in "$SRC"/data/*.db "$SRC"/data/*.db-wal "$SRC"/data/*.db-shm; do
+            [ -e "$f" ] && cp -p "$f" "$1/data/"
+        done
+        after=$(db_state)
+        [ "$before" = "$after" ] && return 0
+        log "database changed during the copy (try $n of $TRIES), retrying"
+        sleep 10
+    done
+    return 1
+}
+
+backup_once() {
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    final="$OUT/skcinema-$stamp.tar.gz"
+    tar_tmp="$OUT/.skcinema-$stamp.tar.partial"
+    tmp="$OUT/.skcinema-$stamp.tar.gz.partial"
+    stage="$OUT/.skcinema-$stamp.stage"
+    rm -rf "$tar_tmp" "$tmp" "$stage"
+    if ! stage_db "$stage"; then
+        rm -rf "$stage"
+        log "ERROR: the database never held still for a copy, kept the previous archives"
+        return 1
+    fi
+    set -- --exclude=./log --exclude=./data/transcodes --exclude=./data/backups \
+        --exclude='./data/*.db' --exclude='./data/*.db-wal' --exclude='./data/*.db-shm' \
+        --exclude='*.tmp'
+    [ "$METADATA" = 1 ] || set -- "$@" --exclude=./metadata
+    rc=0
+    tar -C "$SRC" "$@" -cf "$tar_tmp" . || rc=$?
+    # tar exits 1 when a file changed while it was read (an image cache
+    # being written): the archive is still complete for every other file.
+    if [ "$rc" -le 1 ]; then
+        rc=0
+        if [ -n "$(ls -A "$stage/data" 2>/dev/null)" ]; then
+            tar -C "$stage" -rf "$tar_tmp" ./data || rc=$?
+        fi
+    fi
+    if [ "$rc" = 0 ] && gzip -c "$tar_tmp" >"$tmp" \
+        && [ -s "$tmp" ] \
+        && gzip -t "$tmp" \
+        && tar -tzf "$tmp" ./config/system.xml >/dev/null 2>&1; then
+        mv -f "$tmp" "$final"
+        rm -rf "$tar_tmp" "$stage"
+        log "wrote $final ($(wc -c <"$final") bytes)"
+        find "$OUT" -maxdepth 1 -type f -name 'skcinema-*.tar.gz' -mtime +"$KEEP_DAYS" -exec rm -f {} \;
+        return 0
+    fi
+    rm -rf "$tar_tmp" "$tmp" "$stage"
+    log "ERROR: backup failed, kept the previous archives"
+    return 1
+}
+
+case "${1:-loop}" in
+once)
+    backup_once
+    ;;
+loop)
+    trap 'exit 0' TERM INT
+    log "first archive in ${START_DELAY}s, then every ${FREQUENCY}s, keeping ${KEEP_DAYS} days"
+    sleep "$START_DELAY" &
+    wait $!
+    while :; do
+        backup_once || true
+        sleep "$FREQUENCY" &
+        wait $!
+    done
+    ;;
+*)
+    echo "usage: skcinema-backup [loop|once]" >&2
+    exit 2
+    ;;
+esac
