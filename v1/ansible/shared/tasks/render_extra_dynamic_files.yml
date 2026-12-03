@@ -24,6 +24,10 @@
 #   extra_dynamic_config_dir     /var/data/config/<app>-<env>
 #   extra_dynamic_acme_supported true when a dynamic_acme/ dir exists (skfenceha)
 #   extra_dynamic_reserved       dest names owned by the framework
+#   extra_dynamic_reserved_prefixes  dest name prefixes owned by the framework
+#                                (optional, default []: no prefix is reserved;
+#                                skfence passes [skapp-] when
+#                                SKAPP_ROUTES_ENABLED is true)
 #
 # src: an absolute path, or a path relative to the instance's inventory
 # directory (inventory_dir). The framework playbook's own playbook_dir is the
@@ -49,12 +53,14 @@
       - (item.src | default('') | string | length) > 0
       - (item.dest | default('') | string) is match('^[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$')
       - item.dest not in extra_dynamic_reserved
+      - (extra_dynamic_reserved_prefixes | default([]) | length == 0) or (item.dest is not match('(' ~ (extra_dynamic_reserved_prefixes | map('regex_escape') | join('|')) ~ ')'))
       - (extra_dynamic_acme_supported | bool) or not (item.acme | default(false) | bool)
     fail_msg: >-
       EXTRA_DYNAMIC_FILES entry {{ item }} is invalid: it needs a non-empty src,
       a dest that is a plain file name ending .yml or .yaml (no '/') and is not
-      one of {{ extra_dynamic_reserved | join(', ') }}, and acme: true only
-      where a dynamic_acme/ dir exists (skfenceha).
+      one of {{ extra_dynamic_reserved | join(', ') }}{% if extra_dynamic_reserved_prefixes | default([]) | length > 0 %}
+      and does not start with {{ extra_dynamic_reserved_prefixes | join(' or ') }}{% endif %},
+      and acme: true only where a dynamic_acme/ dir exists (skfenceha).
     quiet: true
   loop: "{{ extra_dynamic_files }}"
   loop_control:

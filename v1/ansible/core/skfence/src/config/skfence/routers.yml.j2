@@ -3,6 +3,18 @@
 {% set fqdn = 'skfence' + ('-' + env if env != 'prod' else '') + '.' + base_cluster + '.' + base_domain %}
 {% set dashboard_fqdn = skfence.DASHBOARD_HOST | default(fqdn) %}
 {% set acme_on = skfence.ACME_ENABLED | default(false) %}
+{# skfence.DASHBOARD_AUTH_MODE: unset or legacy (default) | sso | basic | lan.
+   Must match the same expression in dynamic-middlewares.yml.j2. #}
+{% set dashboard_auth_mode = skfence.DASHBOARD_AUTH_MODE | default('legacy', true) %}
+{# skfence.DASHBOARD_CLIENT_CIDRS: non-empty limits the dashboard routers to
+   these client addresses (the connection's remote address, not
+   X-Forwarded-For). Empty: the rules are unchanged. #}
+{% set dashboard_client_cidrs = skfence.DASHBOARD_CLIENT_CIDRS | default([], true) %}
+{% set _client = namespace(ips=[]) %}
+{% for _cidr in dashboard_client_cidrs %}
+{% set _client.ips = _client.ips + ['ClientIP(`' ~ _cidr ~ '`)'] %}
+{% endfor %}
+{% set dashboard_client_match = (' && (' ~ (_client.ips | join(' || ')) ~ ')') if _client.ips | length > 0 else '' %}
 # Traefik HTTP routers (dynamic/routers.yml).
 # This file is managed by Ansible - do not edit manually.
 #
@@ -13,12 +25,18 @@ http:
   routers:
     # Dashboard + API under one router so the browser only authenticates once.
     dashboard:
-      rule: Host(`{{ dashboard_fqdn }}`) && (PathPrefix(`/api`) || PathPrefix(`/dashboard/`))
+      rule: Host(`{{ dashboard_fqdn }}`) && (PathPrefix(`/api`) || PathPrefix(`/dashboard/`)){{ dashboard_client_match }}
       entryPoints:
         - websecure
       middlewares:
         - dashboard-chain@file
+{% if dashboard_auth_mode == 'legacy' %}
 {% if skfence.DASHBOARD_AUTH_HASH | default('') != '' %}
+        - traefikAuth@file
+{% endif %}
+{% elif dashboard_auth_mode == 'sso' %}
+        - {{ skfence.DASHBOARD_SSO_MIDDLEWARE | default('authentik@file', true) }}
+{% else %}
         - traefikAuth@file
 {% endif %}
       service: api@internal
@@ -31,7 +49,7 @@ http:
 {% endif %}
 
     dashboard-redirect-http:
-      rule: Host(`{{ dashboard_fqdn }}`) && Path(`/dashboard`)
+      rule: Host(`{{ dashboard_fqdn }}`) && Path(`/dashboard`){{ dashboard_client_match }}
       entryPoints:
         - web
       middlewares:
@@ -40,7 +58,7 @@ http:
       priority: 100
 
     dashboard-redirect-https:
-      rule: Host(`{{ dashboard_fqdn }}`) && Path(`/dashboard`)
+      rule: Host(`{{ dashboard_fqdn }}`) && Path(`/dashboard`){{ dashboard_client_match }}
       entryPoints:
         - websecure
       middlewares:

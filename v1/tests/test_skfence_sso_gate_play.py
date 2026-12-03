@@ -1,0 +1,181 @@
+"""skfence SSO gate checks in the deploy plays, under real ansible-playbook.
+
+The validation tasks and the EXTRA_NETWORKS fact are lifted out of
+deploy_skfence-<env>.yml as they are and run on localhost:
+
+* DASHBOARD_AUTH_MODE: sso with the default authentik@file but without
+  SSO_MIDDLEWARE_ENABLED is refused before anything is written (Traefik would
+  disable the dashboard router whose middleware does not exist).
+* Bad values for the new knobs are refused; their defaults pass.
+* EXTRA_NETWORKS is appended to app_networks as attachable overlays.
+* SKAPP_ROUTES_ENABLED reserves the skapp- prefix in EXTRA_DYNAMIC_FILES
+  through the shared render task's extra_dynamic_reserved_prefixes input;
+  off (and on skfenceha, which never passes it) nothing changes.
+"""
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+
+import pytest
+import yaml
+
+V1 = pathlib.Path(__file__).resolve().parents[1]
+SKFENCE = V1 / "ansible/core/skfence"
+SHARED = V1 / "ansible/shared/tasks/render_extra_dynamic_files.yml"
+ENVS = ["dev", "staging", "prod"]
+
+pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason="needs ansible-playbook")
+
+
+def _plays(env):
+    return yaml.safe_load((SKFENCE / f"deploy_skfence-{env}.yml").read_text())
+
+
+def _gate_pre_tasks(env):
+    play = next(p for p in _plays(env) if isinstance(p, dict) and p.get("pre_tasks"))
+    pre = play["pre_tasks"]
+    keep = [t for t in pre if "assert" in t]
+    nets = [t for t in pre if "set_fact" in t and "app_networks" in t["set_fact"]]
+    assert len(keep) == 6 and len(nets) == 2
+    return keep + nets
+
+
+def _run(tmp, tasks, vars_):
+    pb = tmp / "pb.yml"
+    out = tmp / "facts.json"
+    tasks = tasks + [{"name": "dump", "copy": {
+        "dest": str(out), "content": "{{ {'app_networks': app_networks | default([])} | to_json }}"}}]
+    pb.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
+                                   "connection": "local", "vars": vars_, "tasks": tasks}]))
+    env = {**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_RETRY_FILES_ENABLED": "False",
+           "ANSIBLE_LOCALHOST_WARNING": "False", "ANSIBLE_INVENTORY_UNPARSED_WARNING": "False"}
+    proc = subprocess.run(["ansible-playbook", "-i", "localhost,", str(pb)], env=env,
+                          capture_output=True, text=True, timeout=180)
+    facts = json.loads(out.read_text()) if out.exists() else None
+    return proc, facts
+
+
+def _gate(tmp, env, skfence):
+    return _run(tmp, _gate_pre_tasks(env), {"env": env, "skfence": skfence})
+
+
+STARTER = {
+    "SSO_MIDDLEWARE_ENABLED": True, "DASHBOARD_AUTH_MODE": "sso", "SHARED_CHAINS_ENABLED": True,
+    "DASHBOARD_CLIENT_CIDRS": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+    "PRIVATE_CLIENT_CIDRS": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+    "DROP_FORWARDED_HEADERS": ["X-Forwarded-Host", "X-Forwarded-Uri", "X-Forwarded-Method",
+                               "X-Forwarded-Prefix", "X-Forwarded-Port", "X-Forwarded-Server", "X-Real-Ip"],
+    "SECURITY_HEADERS": {"contentTypeNosniff": True},
+    "SKAPP_ROUTES_ENABLED": True,
+}
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_defaults_pass_and_keep_the_three_networks(tmp_path, env):
+    proc, facts = _gate(tmp_path, env, {})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert [n["name"] for n in facts["app_networks"]] == [
+        f"cloud-edge-{env}", f"cloud-public-{env}", f"cloud-socket-proxy-{env}"]
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_starter_settings_pass_and_extra_network_is_appended(tmp_path, env):
+    door = {"name": f"cloud-door-{env}", "subnet": "172.16.196.0/24"}
+    proc, facts = _gate(tmp_path, env, {**STARTER, "EXTRA_NETWORKS": [door]})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert facts["app_networks"][-1] == {**door, "driver": "overlay", "attachable": True}
+    assert len(facts["app_networks"]) == 4
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_sso_mode_without_the_middleware_fails_the_play(tmp_path, env):
+    proc, _ = _gate(tmp_path, env, {"DASHBOARD_AUTH_MODE": "sso"})
+    assert proc.returncode != 0
+    assert "SSO_MIDDLEWARE_ENABLED is not" in proc.stdout
+
+
+def test_sso_mode_with_a_custom_middleware_is_allowed(tmp_path):
+    proc, _ = _gate(tmp_path, "prod", {"DASHBOARD_AUTH_MODE": "sso",
+                                      "DASHBOARD_SSO_MIDDLEWARE": "authentik-admin@file"})
+    assert proc.returncode == 0, proc.stdout
+
+
+@pytest.mark.parametrize("skfence,needle", [
+    ({"DASHBOARD_AUTH_MODE": "open"}, "DASHBOARD_AUTH_MODE must be"),
+    ({"DROP_FORWARDED_HEADERS": "X-Forwarded-Host"}, "DROP_FORWARDED_HEADERS must be"),
+    ({"DROP_FORWARDED_HEADERS": ["X-Forwarded-Host: x"]}, "DROP_FORWARDED_HEADERS must be"),
+    ({"PRIVATE_CLIENT_CIDRS": "100.64.0.0/10"}, "PRIVATE_CLIENT_CIDRS must be"),
+    ({"DASHBOARD_CLIENT_CIDRS": ["not a cidr"]}, "DASHBOARD_CLIENT_CIDRS must be"),
+    ({"DASHBOARD_FALLBACK_ALLOW_CIDRS": [{"a": 1}]}, "DASHBOARD_FALLBACK_ALLOW_CIDRS must be"),
+    ({"SECURITY_HEADERS": ["x"]}, "SECURITY_HEADERS must be"),
+    ({"EXTRA_NETWORKS": [{"name": "cloud-door-prod"}]}, "EXTRA_NETWORKS must be"),
+    ({"EXTRA_NETWORKS": [{"name": "bad name", "subnet": "172.16.196.0/24"}]}, "EXTRA_NETWORKS must be"),
+    ({"EXTRA_NETWORKS": [{"name": "cloud-public-prod", "subnet": "172.16.196.0/24"}]}, "EXTRA_NETWORKS must be"),
+    ({"EXTRA_NETWORKS": [{"name": "a", "subnet": "172.16.196.0/24"},
+                         {"name": "a", "subnet": "172.16.197.0/24"}]}, "EXTRA_NETWORKS must be"),
+    ({"EXTRA_NETWORKS": {"name": "a", "subnet": "172.16.196.0/24"}}, "EXTRA_NETWORKS must be"),
+])
+def test_bad_values_fail_the_play(tmp_path, skfence, needle):
+    proc, _ = _gate(tmp_path, "prod", skfence)
+    assert proc.returncode != 0
+    assert needle in proc.stdout, proc.stdout
+
+
+# --- SKAPP_ROUTES_ENABLED and extra_dynamic_reserved_prefixes ---------------
+
+def _extra_include(env):
+    play = next(p for p in _plays(env) if isinstance(p, dict) and p.get("pre_tasks"))
+    return next(t for t in play["tasks"]
+                if "render_extra_dynamic_files.yml" in str(t.get("include_tasks", "")))
+
+
+def _validate_tasks():
+    return [t for t in yaml.safe_load(SHARED.read_text()) if "assert" in t]
+
+
+def _extra(tmp, env, skfence, dest):
+    inc = _extra_include(env)
+    vars_ = {k: v for k, v in inc["vars"].items()}
+    vars_.update(env=env, app="skfence",
+                 skfence={**skfence, "EXTRA_DYNAMIC_FILES": [{"src": "x.yml.j2", "dest": dest}]})
+    return _run(tmp, _validate_tasks(), vars_)
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_skapp_routes_on_refuses_a_skapp_dest(tmp_path, env):
+    proc, _ = _extra(tmp_path, env, {"SKAPP_ROUTES_ENABLED": True}, "skapp-hello.yml")
+    assert proc.returncode != 0
+    assert "does not start with skapp-" in proc.stdout, proc.stdout
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_skapp_routes_on_allows_other_dests(tmp_path, env):
+    proc, _ = _extra(tmp_path, env, {"SKAPP_ROUTES_ENABLED": True}, "pve.yml")
+    assert proc.returncode == 0, proc.stdout
+
+
+@pytest.mark.parametrize("value", [None, False])
+def test_skapp_routes_off_allows_a_skapp_dest_as_today(tmp_path, value):
+    k = {} if value is None else {"SKAPP_ROUTES_ENABLED": value}
+    proc, _ = _extra(tmp_path, "prod", k, "skapp-hello.yml")
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_shared_task_without_the_input_behaves_as_before(tmp_path):
+    """skfenceha never passes extra_dynamic_reserved_prefixes."""
+    vars_ = {"extra_dynamic_files": [{"src": "x.yml.j2", "dest": "skapp-hello.yml"}],
+             "extra_dynamic_config_dir": "/nonexistent", "extra_dynamic_acme_supported": True,
+             "extra_dynamic_reserved": ["routers.yml"]}
+    proc, _ = _run(tmp_path, _validate_tasks(), vars_)
+    assert proc.returncode == 0, proc.stdout
+    vars_["extra_dynamic_files"] = [{"src": "x.yml.j2", "dest": "routers.yml"}]
+    proc, _ = _run(tmp_path, _validate_tasks(), vars_)
+    assert proc.returncode != 0 and "does not start with" not in proc.stdout
+
+
+def test_skfence_passes_the_prefix_only_from_the_knob():
+    for env in ENVS:
+        v = _extra_include(env)["vars"]["extra_dynamic_reserved_prefixes"]
+        assert "SKAPP_ROUTES_ENABLED" in v and "skapp-" in v
