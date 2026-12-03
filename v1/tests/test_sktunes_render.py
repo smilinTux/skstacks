@@ -126,6 +126,7 @@ def test_default_service_image_mounts_and_single_replica(base_out):
                              "/var/data/skfetch-prod/media/music:/music:ro",
                              "/var/data/sktunes-prod/backup:/backup"]
     assert nd["env_file"] == ["/var/data/config/sktunes-prod/sktunes.env"]
+    assert nd["user"] == "4533:4533"  # never root (Navidrome's security docs)
     assert nd["networks"] == ["sktunes-prod", "cloud-public-prod"]
     assert nd["healthcheck"]["test"] == ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4533/ping"]
     assert (nd["healthcheck"]["interval"], nd["healthcheck"]["timeout"], nd["healthcheck"]["retries"],
@@ -150,7 +151,7 @@ def test_default_routers_split_rest_from_the_ui_without_sso(base_out):
 
 def test_default_env_keeps_extauth_off_and_insights_off(base_out):
     assert env_file(base_out) == {
-        "ND_MUSICFOLDER": "/music", "ND_DATAFOLDER": "/data", "ND_PORT": "4533",
+        "ND_MUSICFOLDER": "/music", "ND_DATAFOLDER": "/data", "ND_PORT": "4533", "ND_ENFORCENONROOTUSER": "true",
         "ND_LOGLEVEL": "info", "ND_SCANNER_SCHEDULE": "@every 1h",
         "ND_ENABLEINSIGHTSCOLLECTOR": "false", "ND_ENABLESHARING": "false",
         "ND_BACKUP_PATH": "/backup", "ND_BACKUP_SCHEDULE": "0 3 * * *", "ND_BACKUP_COUNT": "7",
@@ -253,6 +254,7 @@ def test_set_pass_routers_chains_and_tls(set_out):
 def test_set_pass_pins_to_the_data_node_with_local_paths(set_out):
     nd = compose(set_out)["services"]["navidrome"]
     assert nd["image"] == SET["IMAGE"]
+    assert nd["user"] == "1000:1000"
     assert nd["deploy"]["placement"]["constraints"] == [
         "node.role == worker", "node.labels.sktunes == true", "node.hostname == render-node-1"]
     assert nd["volumes"] == ["/var/lib/sktunes-render/data:/data", "/srv/media/music:/music:ro",
@@ -319,6 +321,27 @@ def test_missing_or_unsafe_music_path_fails(tmp_path, path):
         vault["MUSIC_PATH"] = path
     log = fails(tmp_path, vault | {"DATA_NODE": "render-node-1"})
     assert "sktunes.MUSIC_PATH" in log
+
+
+@pytest.mark.parametrize("run_as", ["root", "1000", "navidrome:navidrome", "0:0:0"])
+def test_non_numeric_run_as_fails(tmp_path, run_as):
+    log = fails(tmp_path, BASE | {"RUN_AS": run_as})
+    assert "RUN_AS a numeric uid:gid" in log
+
+
+def test_run_as_root_turns_the_non_root_guard_off(tmp_path):
+    out = ok(tmp_path, BASE | {"RUN_AS": "0:0"})
+    assert compose(out)["services"]["navidrome"]["user"] == "0:0"
+    assert env_file(out)["ND_ENFORCENONROOTUSER"] == "false"
+
+
+def test_data_dirs_and_key_file_belong_to_run_as():
+    pb = (ROLE / "deploy_sktunes-prod.yml").read_text()
+    for name in ("data and backup directories on shared storage", "local data and backup directories",
+                 "Write the password encryption key"):
+        block = pb.split(name)[1].split("- name:")[0]
+        assert "owner: \"{{ skt_run_as.split(':')[0] }}\"" in block, name
+        assert "group: \"{{ skt_run_as.split(':')[1] }}\"" in block, name
 
 
 def test_unpinned_image_fails(tmp_path):

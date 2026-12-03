@@ -21,6 +21,8 @@ services:
   navidrome:
     # Default = skt_default_image in the playbook (a test keeps them equal).
     image: {{ sktunes.IMAGE | default('deluan/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4', true) }}
+    # RUN_AS (default 4533:4533): never root, as Navidrome's docs ask.
+    user: "{{ skt_run_as }}"
     env_file:
       - /var/data/config/sktunes-{{ env }}/sktunes.env
     volumes:

@@ -111,6 +111,10 @@
         skt_music_path: "{{ sktunes.MUSIC_PATH | string }}"
         skt_data_node: "{{ sktunes.DATA_NODE | default('', true) | string }}"
         skt_backup_enabled: "{{ sktunes.BACKUP_ENABLED | default(true) | bool }}"
+        # Navidrome's docs: never run it as root. The data and backup dirs and
+        # navidrome.toml belong to this uid:gid; the music folder must be
+        # readable by it.
+        skt_run_as: "{{ sktunes.RUN_AS | default('4533:4533', true) | string }}"
         # default-no-error-pages@file: skfenceha's error-pages middleware would
         # replace the JSON error bodies of Navidrome's own API, which the web
         # UI reads. TRAEFIK_MIDDLEWARES replaces the chain whole.
@@ -161,11 +165,13 @@
           - "'@sha256:' in skt_image"
           - skt_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
           - skt_extauth_user_header is match('^[A-Za-z0-9-]+$')
+          - skt_run_as is match('^[0-9]+:[0-9]+$')
         fail_msg: >-
           ERROR: sktunes.IMAGE must be pinned by digest (@sha256:), HOSTNAME (or
-          CLUSTERNAME/DOMAIN) must be a plain host name and EXTAUTH_USER_HEADER a
-          plain header name. IMAGE is {{ skt_image }}, host is {{ skt_host }},
-          header is {{ skt_extauth_user_header }}.
+          CLUSTERNAME/DOMAIN) must be a plain host name, EXTAUTH_USER_HEADER a
+          plain header name and RUN_AS a numeric uid:gid. IMAGE is {{ skt_image }},
+          host is {{ skt_host }}, header is {{ skt_extauth_user_header }}, RUN_AS
+          is {{ skt_run_as }}.
         quiet: true
       tags: [config]
 
@@ -263,27 +269,27 @@
         - /var/data/{{ app }}-{{ env }}
         - /var/data/config/{{ app }}-{{ env }}
 
-    - name: Create the {{ app }} data and backup directories on shared storage (not recursive, root only)
+    - name: Create the {{ app }} data and backup directories on shared storage (not recursive, RUN_AS only)
       # The data dir holds the database (encrypted user passwords) and the
-      # encryption key file; the image runs as root. 0700 keeps other
-      # accounts on the NFS clients out of it.
+      # encryption key file. Owned by RUN_AS (Navidrome runs as that uid),
+      # 0700 keeps other accounts on the NFS clients out of it.
       file:
         path: "{{ item }}"
         state: directory
-        owner: root
-        group: root
+        owner: "{{ skt_run_as.split(':')[0] }}"
+        group: "{{ skt_run_as.split(':')[1] }}"
         mode: '0700'
       loop:
         - "{{ skt_data_path }}"
         - "{{ skt_backup_path }}"
       when: item.startswith('/var/data/')
 
-    - name: Create the {{ app }} local data and backup directories on the data node (not recursive, root only)
+    - name: Create the {{ app }} local data and backup directories on the data node (not recursive, RUN_AS only)
       file:
         path: "{{ item }}"
         state: directory
-        owner: root
-        group: root
+        owner: "{{ skt_run_as.split(':')[0] }}"
+        group: "{{ skt_run_as.split(':')[1] }}"
         mode: '0700'
       loop:
         - "{{ skt_data_path }}"
@@ -313,7 +319,7 @@
       when: not (sktunes_music.stat.exists | default(false))
       tags: [config]
 
-    - name: Write the password encryption key into the data dir (root only)
+    - name: Write the password encryption key into the data dir (RUN_AS only)
       # Navidrome reads ND_CONFIGFILE (/data/navidrome.toml in the image) at
       # start. The key lives only here and in the vault: never in the env file
       # or the service spec. Every other setting comes from the env file.
@@ -322,8 +328,8 @@
           # Written by the sktunes deploy. Settings come from the env file.
           PasswordEncryptionKey = "{{ sktunes.PASSWORD_ENCRYPTION_KEY }}"
         dest: "{{ skt_data_path }}/navidrome.toml"
-        owner: root
-        group: root
+        owner: "{{ skt_run_as.split(':')[0] }}"
+        group: "{{ skt_run_as.split(':')[1] }}"
         mode: '0600'
       no_log: true
       register: sktunes_toml

@@ -4,6 +4,7 @@ sktunes:
   HOSTNAME: music.example.test
   IMAGE: "registry.example.test/navidrome:0.65.0@sha256:2222222222222222222222222222222222222222222222222222222222222222"
   DATA_NODE: render-node-1
+  RUN_AS: "1000:1000"
   DATA_PATH: /var/lib/sktunes-render/data
   BACKUP_PATH: /var/lib/sktunes-render/backup
   MUSIC_PATH: /srv/media/music
