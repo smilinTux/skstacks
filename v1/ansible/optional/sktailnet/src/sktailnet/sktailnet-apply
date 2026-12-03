@@ -1,0 +1,341 @@
+#!/usr/bin/python3
+# Copyright (C) 2025 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+"""sktailnet-apply: converge this host's Tailscale login and settings.
+
+Python standard library only. Reads /etc/sktailnet/config.json (no secret in
+it), drives the `tailscale` CLI by absolute path, writes the facts file.
+
+Commands:
+  sktailnet-apply state     print "running" or "login-needed" (changes nothing)
+  sktailnet-apply apply     log in or apply settings, write the facts file
+  sktailnet-apply remove    log out and remove the facts file
+  sktailnet-apply check-os  exit 0 on a supported OS (Ubuntu 24.04, Debian 13)
+
+Exit codes: 0 ok, 75 a human must sign in (stdout carries the one line
+`SKTAILNET_NEEDS_LOGIN url=<url>`), 1 failure (stderr says why).
+
+The auth key is read from a root-only file named in the config, handed to
+`tailscale up` as `--auth-key=file:<path>` (never as an argument value or an
+environment variable) and the file is removed as soon as the login is done.
+Everything the tool prints has the key value scrubbed out.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+DEFAULT_CONFIG = "/etc/sktailnet/config.json"
+DEFAULT_CONTROL = "https://controlplane.tailscale.com"
+NEEDS_LOGIN_EXIT = 75
+SUPPORTED_OS = {("ubuntu", "24.04"), ("debian", "13")}
+
+
+class Failure(Exception):
+    pass
+
+
+class Tool:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.bin = cfg.get("tailscale_bin", "/usr/bin/tailscale")
+        self.facts_path = cfg.get("facts_path", "/var/lib/sktailnet/facts.json")
+        self.key_file = cfg.get("auth_key_file", "")
+        self._secret = None
+
+    # -- helpers ----------------------------------------------------------
+
+    def secret(self):
+        if self._secret is None:
+            self._secret = ""
+            if self.key_file and os.path.isfile(self.key_file):
+                with open(self.key_file) as fh:
+                    self._secret = fh.read().strip()
+        return self._secret
+
+    def scrub(self, text):
+        secret = self.secret()
+        if secret:
+            text = text.replace(secret, "[redacted]")
+        return text
+
+    def run(self, args, timeout=120):
+        try:
+            res = subprocess.run([self.bin] + args, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Failure(self.scrub("tailscale %s: %s" % (args[0], exc)))
+        return res.returncode, self.scrub(res.stdout), self.scrub(res.stderr)
+
+    def status(self):
+        rc, out, _ = self.run(["status", "--json"], timeout=30)
+        try:
+            doc = json.loads(out)
+        except ValueError:
+            return {"BackendState": "Unknown"}
+        return doc if isinstance(doc, dict) else {"BackendState": "Unknown"}
+
+    def prefs(self):
+        rc, out, _ = self.run(["debug", "prefs"], timeout=30)
+        try:
+            doc = json.loads(out)
+        except ValueError:
+            return {}
+        return doc if isinstance(doc, dict) else {}
+
+    # -- desired state ----------------------------------------------------
+
+    def desired_server(self):
+        return (self.cfg.get("login_server") or DEFAULT_CONTROL).rstrip("/")
+
+    def current_server(self, prefs):
+        return (prefs.get("ControlURL") or DEFAULT_CONTROL).rstrip("/")
+
+    def setting_flags(self):
+        """The flags `up` and `set` share, as (name, value) pairs."""
+        flags = [
+            ("accept-dns", _bool(self.cfg.get("accept_dns", False))),
+            ("accept-routes", _bool(self.cfg.get("accept_routes", False))),
+            ("ssh", _bool(self.cfg.get("ssh", False))),
+        ]
+        if self.cfg.get("hostname"):
+            flags.append(("hostname", self.cfg["hostname"]))
+        tags = list(self.cfg.get("advertise_tags") or [])
+        flags.append(("advertise-tags", ",".join(tags)))
+        return flags
+
+    def settings_drift(self, prefs):
+        want_tags = sorted(self.cfg.get("advertise_tags") or [])
+        have_tags = sorted(prefs.get("AdvertiseTags") or [])
+        drift = (
+            bool(prefs.get("CorpDNS", False)) != bool(self.cfg.get("accept_dns", False))
+            or bool(prefs.get("RouteAll", False)) != bool(self.cfg.get("accept_routes", False))
+            or bool(prefs.get("RunSSH", False)) != bool(self.cfg.get("ssh", False))
+            or want_tags != have_tags
+        )
+        if self.cfg.get("hostname") and prefs.get("Hostname", "") != self.cfg["hostname"]:
+            drift = True
+        return drift
+
+    def login_state(self):
+        """running | login-needed | mismatch, from the daemon's own answer."""
+        status = self.status()
+        # right after the daemon starts it reports NoState or Starting for a moment
+        waited = 0
+        settle = int(self.cfg.get("settle_seconds", 10))
+        while status.get("BackendState") in ("NoState", "Starting") and waited < settle:
+            time.sleep(1)
+            waited += 1
+            status = self.status()
+        if status.get("BackendState") != "Running":
+            return "login-needed", status, {}
+        prefs = self.prefs()
+        if self.current_server(prefs) != self.desired_server():
+            return "mismatch", status, prefs
+        return "running", status, prefs
+
+    # -- actions ----------------------------------------------------------
+
+    def up(self, with_key, timeout):
+        args = ["up", "--reset", "--timeout=%ds" % timeout]
+        if self.cfg.get("login_server"):
+            args.append("--login-server=" + self.cfg["login_server"])
+        for name, value in self.setting_flags():
+            if name == "advertise-tags" and not value:
+                continue
+            args.append("--%s=%s" % (name, value))
+        if with_key:
+            args.append("--auth-key=file:" + self.key_file)
+        return self.run(args, timeout=timeout + 30)
+
+    def set_flags(self):
+        args = ["set"]
+        for name, value in self.setting_flags():
+            args.append("--%s=%s" % (name, value))
+        rc, out, err = self.run(args, timeout=60)
+        if rc != 0:
+            raise Failure("tailscale set failed: " + (err or out).strip())
+
+    def drop_key_file(self):
+        if self.key_file and os.path.exists(self.key_file):
+            os.remove(self.key_file)
+
+    def facts(self, status, prefs):
+        me = status.get("Self") or {}
+        ips = me.get("TailscaleIPs") or []
+        v4 = next((i for i in ips if ":" not in i), "")
+        v6 = next((i for i in ips if ":" in i), "")
+        server = self.current_server(prefs) if prefs else self.desired_server()
+        return {
+            "backend_state": status.get("BackendState") or "Unknown",
+            "ipv4": v4,
+            "ipv6": v6,
+            "dns_name": (me.get("DNSName") or "").rstrip("."),
+            "login_server": server,
+        }
+
+    def write_facts(self, facts):
+        """Atomic write, 0644. Returns True when the content changed."""
+        text = json.dumps(facts, indent=2, sort_keys=True) + "\n"
+        try:
+            with open(self.facts_path) as fh:
+                if fh.read() == text:
+                    return False
+        except OSError:
+            pass
+        directory = os.path.dirname(self.facts_path)
+        os.makedirs(directory, mode=0o755, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".facts-")
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, self.facts_path)
+        return True
+
+
+def _bool(value):
+    return "true" if value else "false"
+
+
+def cmd_state(tool):
+    state, _, _ = tool.login_state()
+    # a login-server change without RELOGIN is refused by `apply`, not fixed
+    if state == "mismatch" and not tool.cfg.get("relogin"):
+        state = "running"
+    print("login-needed" if state in ("login-needed", "mismatch") else "running")
+    return 0
+
+
+def cmd_apply(tool):
+    mode = tool.cfg.get("login_mode", "authkey")
+    changed = False
+    actions = []
+    state, status, prefs = tool.login_state()
+
+    if state == "mismatch":
+        if not tool.cfg.get("relogin"):
+            raise Failure(
+                "this host is logged in to %s but LOGIN_SERVER is %s; set RELOGIN: true to log out and "
+                "join the new server" % (tool.current_server(prefs), tool.desired_server()))
+        rc, out, err = tool.run(["logout"], timeout=60)
+        if rc != 0:
+            raise Failure("tailscale logout failed: " + (err or out).strip())
+        actions.append("logout")
+        changed = True
+        state = "login-needed"
+        status = tool.status()
+        prefs = {}
+
+    if state == "login-needed":
+        changed = True
+        if mode == "authkey":
+            if not tool.secret():
+                raise Failure("LOGIN_MODE authkey needs the auth key file %s (AUTH_KEY in the vault)" % tool.key_file)
+            try:
+                rc, out, err = tool.up(with_key=True, timeout=90)
+            finally:
+                tool.drop_key_file()
+            actions.append("up")
+            status = tool.status()
+            if status.get("BackendState") != "Running":
+                raise Failure("tailscale up did not reach Running (state %s): %s"
+                              % (status.get("BackendState"), (err or out).strip()))
+        else:
+            tool.up(with_key=False, timeout=10)
+            actions.append("up")
+            status = tool.status()
+            if status.get("BackendState") != "Running":
+                url = status.get("AuthURL") or ""
+                tool.write_facts(tool.facts(status, {}))
+                if not url:
+                    raise Failure("tailscale did not offer a login URL (state %s)" % status.get("BackendState"))
+                print("SKTAILNET_NEEDS_LOGIN url=%s" % url)
+                return NEEDS_LOGIN_EXIT
+        prefs = tool.prefs()
+    elif tool.settings_drift(prefs):
+        tool.set_flags()
+        actions.append("set")
+        changed = True
+        status = tool.status()
+        prefs = tool.prefs()
+
+    # a key file the playbook left behind is never needed once Running
+    tool.drop_key_file()
+    if tool.write_facts(tool.facts(status, prefs)):
+        changed = True
+        actions.append("facts")
+    print(json.dumps({"changed": changed, "actions": actions}))
+    return 0
+
+
+def cmd_remove(tool):
+    state, _, _ = tool.login_state()
+    changed = False
+    if state != "login-needed":
+        tool.run(["logout"], timeout=60)
+        changed = True
+    if os.path.exists(tool.facts_path):
+        os.remove(tool.facts_path)
+        changed = True
+    tool.drop_key_file()
+    print(json.dumps({"changed": changed}))
+    return 0
+
+
+def cmd_check_os(tool):
+    osr = {}
+    try:
+        with open(tool.cfg.get("os_release", "/etc/os-release")) as fh:
+            for line in fh:
+                key, _, value = line.strip().partition("=")
+                osr[key] = value.strip('"')
+    except OSError as exc:
+        raise Failure("cannot read os-release: %s" % exc)
+    arch = os.uname().machine if "arch" not in tool.cfg else tool.cfg["arch"]
+    if (osr.get("ID", ""), osr.get("VERSION_ID", "")) not in SUPPORTED_OS or arch not in ("x86_64", "aarch64"):
+        raise Failure("sktailnet supports Ubuntu 24.04 and Debian 13 on x86_64 or aarch64, not %s %s %s"
+                      % (osr.get("ID", "?"), osr.get("VERSION_ID", "?"), arch))
+    return 0
+
+
+COMMANDS = {"state": cmd_state, "apply": cmd_apply, "remove": cmd_remove, "check-os": cmd_check_os}
+
+
+def main(argv):
+    args = list(argv)
+    cfg_path = DEFAULT_CONFIG
+    if len(args) >= 2 and args[0] == "--config":
+        cfg_path = args[1]
+        args = args[2:]
+    if len(args) != 1 or args[0] not in COMMANDS:
+        sys.stderr.write(__doc__.split("Commands:")[1].split("Exit codes")[0])
+        return 2
+    try:
+        with open(cfg_path) as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("SKTAILNET_ERROR cannot read %s: %s\n" % (cfg_path, exc))
+        return 1
+    tool = Tool(cfg)
+    try:
+        return COMMANDS[args[0]](tool)
+    except Failure as exc:
+        sys.stderr.write("SKTAILNET_ERROR %s\n" % tool.scrub(str(exc)))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
