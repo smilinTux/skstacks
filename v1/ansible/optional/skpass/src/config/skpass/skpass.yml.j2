@@ -1,0 +1,164 @@
+version: '3.8'
+
+# skpass: Vaultwarden, upstream image pinned by digest (README.md).
+#   app     the server and the bundled web vault, SQLite in /data. Exactly
+#           one replica: one process owns the database file.
+#   backup  a consistent SQLite copy (`vaultwarden backup`, VACUUM INTO) plus
+#           attachments, sends, the RSA key and config.json, as one verified
+#           tar.gz on a schedule into BACKUP_PATH; same image, no extra pull.
+# Two routers on one service:
+#   <router>-api  the paths every Bitwarden client calls (browser extension,
+#                 desktop, mobile, CLI). NEVER behind forward auth: the apps
+#                 carry no SSO cookie. Vaultwarden authenticates every call.
+#   <router>      everything else (web vault, /admin); SSO_MIDDLEWARE, when
+#                 set, goes here only.
+{% set hc_interval = skpass.HEALTH_CHECK_INTERVAL | default('30s', true) %}
+{% set hc_timeout = skpass.HEALTH_CHECK_TIMEOUT | default('10s', true) %}
+{% set hc_retries = skpass.HEALTH_CHECK_RETRIES | default(3, true) | int %}
+{% set hc_start = skpass.HEALTH_CHECK_START_PERIOD | default('30s', true) %}
+{% set constraints = (skpass.PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true)) + (['node.hostname == ' + skv_data_node] if skv_data_node else []) %}
+{% set mw = skpass.TRAEFIK_MIDDLEWARES | default('default-no-error-pages@file', true) %}
+{% set sso = skpass.SSO_MIDDLEWARE | default('', true) %}
+{# The client router's chain: the main chain with each error-pages-bearing
+   chain swapped for its no-error-pages form (docs/v1-service-catalog.md "API
+   routers"), CrowdSec and custom middlewares kept, forward auth never added.
+   skpass.API_MIDDLEWARES replaces it. #}
+{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-error-pages@file', 'upload-chain@file': 'large-upload-buffering@file,default-security-headers@file', 'upload-chain-no-crowdsec@file': 'large-upload-buffering@file,default-security-headers@file', 'skai-chain@file': 'skai-headers@file,gzip@file', 'error-pages@file': '', 'error-pages-all@file': ''} %}
+{% set _api_mw = [] %}
+{% for _m in mw.split(',') %}
+{% set _s = _api_swap.get(_m | trim, _m | trim) %}
+{% for _p in _s.split(',') %}
+{% if _p and _p != sso %}
+{% set _ = _api_mw.append(_p) %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% set api_mw = skpass.API_MIDDLEWARES | default(_api_mw | unique | join(','), true) %}
+
+networks:
+  cloud-public-{{ env }}:
+    external: true
+  skpass-{{ env }}:
+    external: true
+
+services:
+  app:
+    # Default = skv_default_image in the playbook (a test keeps them equal).
+    image: {{ skpass.IMAGE | default('vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f', true) }}
+    environment:
+      # Read by Vaultwarden (dotenvy) and by the image's /healthcheck.sh.
+      # Single-quoted KEY='value' lines; root only on the host.
+      ENV_FILE: /run/skpass/skpass.env
+    volumes:
+      - {{ skv_data_path }}:/data
+      - /var/data/config/skpass-{{ env }}/skpass.env:/run/skpass/skpass.env:ro
+    # The image's own script: GET /alive on ROCKET_PORT under DOMAIN's path.
+    healthcheck:
+      test: ["CMD", "/healthcheck.sh"]
+      interval: {{ hc_interval }}
+      timeout: {{ hc_timeout }}
+      retries: {{ hc_retries }}
+      start_period: {{ hc_start }}
+    networks:
+      - skpass-{{ env }}
+      - cloud-public-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skpass.CPUS | default("0.50", true) }}'
+          memory: {{ skpass.MEMORY_LIMIT | default("256M", true) }}
+        reservations:
+          memory: {{ skpass.MEMORY_RESERVATION | default("32M", true) }}
+      # stop-first (the default): two servers on one SQLite file must never
+      # overlap.
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skpass"
+        - "com.skt.env={{ env }}"
+        - "traefik.enable=true"
+        - "traefik.swarm.network=cloud-public-{{ env }}"
+        - "traefik.http.routers.{{ skv_router }}-api.rule=Host(`{{ skv_host }}`) && (PathPrefix(`/api/`) || PathPrefix(`/identity/`) || PathPrefix(`/notifications/`) || PathPrefix(`/events/`) || PathPrefix(`/icons/`) || PathPrefix(`/attachments/`) || Path(`/alive`) || Path(`/app-id.json`) || PathPrefix(`/.well-known/`))"
+        - "traefik.http.routers.{{ skv_router }}-api.entrypoints=websecure"
+        - "traefik.http.routers.{{ skv_router }}-api.tls=true"
+        - "traefik.http.routers.{{ skv_router }}-api.tls.certresolver=main"
+{% if skv_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skv_router }}-api.tls.options={{ skv_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skv_router }}-api.priority=150"
+        - "traefik.http.routers.{{ skv_router }}-api.middlewares={{ api_mw }}"
+        - "traefik.http.routers.{{ skv_router }}-api.service={{ skv_router }}"
+        - "traefik.http.routers.{{ skv_router }}.rule=Host(`{{ skv_host }}`)"
+        - "traefik.http.routers.{{ skv_router }}.entrypoints=websecure"
+        - "traefik.http.routers.{{ skv_router }}.tls=true"
+        - "traefik.http.routers.{{ skv_router }}.tls.certresolver=main"
+{% if skv_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skv_router }}.tls.options={{ skv_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skv_router }}.middlewares={{ mw }}{{ (',' ~ sso) if sso else '' }}"
+        - "traefik.http.routers.{{ skv_router }}.service={{ skv_router }}"
+        - "traefik.http.services.{{ skv_router }}.loadbalancer.server.port=80"
+        - "traefik.http.services.{{ skv_router }}.loadbalancer.healthcheck.path=/alive"
+        - "traefik.http.services.{{ skv_router }}.loadbalancer.healthcheck.interval=30s"
+        - "traefik.http.services.{{ skv_router }}.loadbalancer.healthcheck.timeout=10s"
+
+{% if skpass.BACKUP_ENABLED | default(true) | bool %}
+  backup:
+    image: {{ skpass.IMAGE | default('vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f', true) }}
+    entrypoint: ["/bin/sh", "/usr/local/bin/skpass-backup"]
+    command: ["loop"]
+    environment:
+      # `vaultwarden backup` reads only what it needs to find the database:
+      # the default DATABASE_URL under DATA_FOLDER. No secret here.
+      DATA_FOLDER: /data
+      ENABLE_DB_WAL: "{{ 'true' if skv_db_wal | bool else 'false' }}"
+      BACKUP_FREQUENCY: "{{ skpass.BACKUP_FREQUENCY | default(86400, true) | int }}"
+      BACKUP_KEEP_DAYS: "{{ skpass.BACKUP_KEEP_DAYS | default(7, true) | int }}"
+      BACKUP_START_DELAY: "{{ skpass.BACKUP_START_DELAY | default(60) | int }}"
+    # Read-write: VACUUM INTO writes its copy next to the database (the
+    # script moves it out at once) and a reader of a WAL database needs the
+    # -shm file.
+    volumes:
+      - {{ skv_data_path }}:/data
+      - {{ skv_backup_path }}:/backup
+      - /var/data/skpass-{{ env }}/bin/skpass-backup:/usr/local/bin/skpass-backup:ro
+    # The image's HEALTHCHECK probes a server this container does not run.
+    healthcheck:
+      disable: true
+    networks:
+      - skpass-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 4m
+        max-file: "2"
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+        reservations:
+          memory: 16M
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skpass"
+        - "com.skt.env={{ env }}"
+{% endif %}

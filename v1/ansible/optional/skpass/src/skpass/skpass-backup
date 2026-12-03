@@ -1,0 +1,129 @@
+#!/bin/sh
+# skpass-backup: archive Vaultwarden's data (/data) into /backup.
+# Installed by the skpass deploy (copied verbatim) and run by the stack's
+# `backup` service, in the same vaultwarden/server image as the app (Debian:
+# GNU tar, gzip, find; no sqlite3 CLI, which is why the database copy comes
+# from the server binary itself).
+#
+#   skpass-backup loop   sleep BACKUP_START_DELAY, then one archive every
+#                        BACKUP_FREQUENCY seconds (the service's command)
+#   skpass-backup once   one archive now (manual use, skbackup hooks)
+#
+# What an archive holds (upstream wiki "Backing up your vault"):
+#   ./db.sqlite3     a consistent copy taken with `vaultwarden backup`
+#                    (SQLite VACUUM INTO on a read-only connection, safe
+#                    while the server runs), never a raw copy of a live file
+#   ./attachments/   file attachments (encrypted by the clients)
+#   ./sends/         Send files
+#   ./rsa_key*       the key that signs login tokens (losing it signs
+#                    everyone out, nothing else)
+#   ./config.json    settings saved on the admin page, when there are any
+# Not included: icon_cache/ and tmp/ (rebuilt on demand).
+#
+# Every archive gets its own name, is written to a hidden temp file, checked
+# (gzip and tar read it back, it holds ./db.sqlite3, and that file starts with
+# the SQLite header) and only then renamed into place, so a failed run never
+# replaces or removes a good archive. Archives older than BACKUP_KEEP_DAYS are
+# pruned only after a good one was written. The archives hold every encrypted
+# vault and the token signing key: umask 077, root only.
+set -u
+umask 077
+
+DATA=${SKPASS_BACKUP_DATA:-/data}
+OUT=${SKPASS_BACKUP_OUT:-/backup}
+VW=${SKPASS_VW_BIN:-/vaultwarden}
+KEEP_DAYS=${BACKUP_KEEP_DAYS:-7}
+FREQUENCY=${BACKUP_FREQUENCY:-86400}
+START_DELAY=${BACKUP_START_DELAY:-60}
+
+log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) skpass-backup: $*"; }
+
+backup_once() {
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    final="$OUT/skpass-$stamp.tar.gz"
+    tmp="$OUT/.skpass-$stamp.tar.gz.partial"
+    st="$OUT/.skpass-$stamp.status"
+    work="$OUT/.skpass-$stamp.d"
+    rm -rf "$tmp" "$st" "$work"
+    if ! mkdir "$work"; then
+        log "ERROR: cannot create $work, kept the previous archives"
+        return 1
+    fi
+
+    # The server binary writes the copy next to the database as
+    # db_<timestamp>.sqlite3 and prints its path. Take exactly that file, and
+    # only when it is inside the data dir, then move it out of /data at once.
+    msg=$(DATA_FOLDER="$DATA" "$VW" backup 2>&1)
+    rc=$?
+    copy=$(printf '%s\n' "$msg" | sed -n "s/^Backup to '\(.*\)' was successful$/\1/p" | tail -n 1)
+    case "$copy" in
+    "$DATA"/db_*.sqlite3) ;;
+    *) copy="" ;;
+    esac
+    if [ "$rc" != 0 ] || [ -z "$copy" ] || [ ! -s "$copy" ]; then
+        [ -n "$copy" ] && rm -f "$copy"
+        rm -rf "$work"
+        log "ERROR: vaultwarden backup failed (rc=$rc): $(printf '%s' "$msg" | tail -n 3 | tr '\n' ' ')"
+        log "ERROR: backup failed, kept the previous archives"
+        return 1
+    fi
+    if ! mv -f "$copy" "$work/db.sqlite3"; then
+        rm -f "$copy"
+        rm -rf "$work"
+        log "ERROR: backup failed (could not move the database copy), kept the previous archives"
+        return 1
+    fi
+
+    # Everything else is read straight from /data. Optional members are
+    # listed only when they exist.
+    set --
+    for m in attachments sends config.json; do
+        [ -e "$DATA/$m" ] && set -- "$@" "./$m"
+    done
+    for m in "$DATA"/rsa_key*; do
+        [ -e "$m" ] && set -- "$@" "./${m##*/}"
+    done
+
+    # tar | gzip as an explicit pipeline, not `tar -czf` (a forked gzip child
+    # can create the file after a failed tar and the cleanup ran). POSIX sh has
+    # no pipefail: tar's own exit status goes through a file.
+    { tar -cf - -C "$work" ./db.sqlite3 -C "$DATA" "$@"; echo $? >"$st"; } | gzip -c >"$tmp"
+    rc=$(cat "$st" 2>/dev/null || echo 1)
+    header=$(head -c 15 "$work/db.sqlite3" 2>/dev/null)
+    rm -f "$st"
+    rm -rf "$work"
+    if [ "$rc" = 0 ] \
+        && [ "$header" = "SQLite format 3" ] \
+        && [ -s "$tmp" ] \
+        && gzip -t "$tmp" \
+        && tar -tzf "$tmp" ./db.sqlite3 >/dev/null 2>&1; then
+        mv -f "$tmp" "$final"
+        log "wrote $final ($(wc -c <"$final") bytes)"
+        find "$OUT" -maxdepth 1 -type f -name 'skpass-*.tar.gz' -mtime +"$KEEP_DAYS" -exec rm -f {} \;
+        return 0
+    fi
+    rm -f "$tmp"
+    log "ERROR: backup failed, kept the previous archives"
+    return 1
+}
+
+case "${1:-loop}" in
+once)
+    backup_once
+    ;;
+loop)
+    trap 'exit 0' TERM INT
+    log "first archive in ${START_DELAY}s, then every ${FREQUENCY}s, keeping ${KEEP_DAYS} days"
+    sleep "$START_DELAY" &
+    wait $!
+    while :; do
+        backup_once || true
+        sleep "$FREQUENCY" &
+        wait $!
+    done
+    ;;
+*)
+    echo "usage: skpass-backup [loop|once]" >&2
+    exit 2
+    ;;
+esac

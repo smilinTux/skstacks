@@ -73,6 +73,9 @@ PLAYBOOK_FACTS = {
                    skp_pg_path="/var/data/runtime/skpods-prod/postgres",
                    skp_redis_path="/var/data/runtime/skpods-prod/redis", skp_admin_user="skpods-admin",
                    skp_first_install_wait=1200, skp_trusted_proxies="172.16.200.0/24"),
+    "skpass": dict(skv_router="skpass", skv_host="skpass.render.example.test", skv_tls_options="none",
+                   skv_data_path="/var/data/skpass-prod/data", skv_backup_path="/var/data/skpass-prod/backup",
+                   skv_data_node="", skv_db_wal=False),
 }
 # Templates the plain-jinja harness cannot render (they need Ansible-only
 # filters); none of them route an app through the shared chains.
@@ -98,11 +101,11 @@ def example_vars(app):
     return (yaml.safe_load(f.read_text()) or {}).get(app, {}) if f.exists() else {}
 
 
-FACT_KEY = re.compile(r"^(sf|ska|skp|skr)_")
+FACT_KEY = re.compile(r"^(sf|ska|skp|skr|skv)_")
 
 
 def render(app, env="prod", **over):
-    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_* override the playbook facts."""
+    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_*/skv_* override the playbook facts."""
     facts = {k: v for k, v in over.items() if FACT_KEY.match(k)}
     over = {k: v for k, v in over.items() if not FACT_KEY.match(k)}
     ctx = dict(example_vars(app), **over)
@@ -243,6 +246,10 @@ MACHINE_PATHS = {
               "/remote.php/dav/files/u/doc.txt", "/remote.php/webdav/doc.txt", "/remote.php/dav/calendars/u/x/",
               "/public.php/dav/files/token/x", "/status.php", "/.well-known/caldav", "/index.php/login/v2",
               "/index.php/apps/oauth2/api/v1/token", "/apps/notifications/api/v2/notifications"],
+    # Bitwarden clients (browser extension, desktop, mobile, CLI) against Vaultwarden
+    "skpass": ["/api/sync", "/api/config", "/identity/connect/token", "/identity/connect/oidc-signin",
+               "/notifications/hub", "/notifications/anonymous-hub", "/events/collect", "/icons/example.com/icon.png",
+               "/attachments/c1/f1", "/alive", "/app-id.json"],
 }
 
 
@@ -348,7 +355,7 @@ def _api_chain(app, **over):
 @pytest.mark.parametrize("app,knob", [
     ("skorch", "TRAEFIK_MIDDLEWARES"), ("skport", "TRAEFIK_MIDDLEWARES"), ("skpdf", "TRAEFIK_MIDDLEWARES"),
     ("skseek", "TRAEFIK_MIDDLEWARES"), ("skpeek", "TRAEFIK_MIDDLEWARES"), ("skboard", "TRAEFIK_MIDDLEWARES"),
-    ("skgallery", "TRAEFIK_MIDDLEWARES")])
+    ("skgallery", "TRAEFIK_MIDDLEWARES"), ("skpass", "TRAEFIK_MIDDLEWARES")])
 def test_derived_chain_keeps_crowdsec_and_custom_middlewares_and_drops_only_error_pages(app, knob):
     # skpdf/skseek/skpeek append SSO_MIDDLEWARE (#474) and the API router keeps it
     sso = ",authentik@file" if app in SSO_DEFAULT_APPS else ""
@@ -376,7 +383,7 @@ def test_skpdf_keeps_its_own_upload_buffering_middleware():
 
 
 @pytest.mark.parametrize("app", ["skorch", "skport", "skpdf", "skseek", "skpeek", "skboard", "skgallery", "skflow",
-                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub"])
+                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub", "skpass"])
 def test_api_middlewares_knob_replaces_the_derived_chain(app):
     over = {"API_MIDDLEWARES": "ipwhitelist@file,default-no-error-pages@file"}
     key = VAULT_CHAIN_KEY.get(app)
@@ -391,7 +398,7 @@ def test_api_middlewares_knob_replaces_the_derived_chain(app):
 
 
 @pytest.mark.parametrize("app", ["skorch", "skport", "skpdf", "skseek", "skpeek", "skboard", "skgallery", "skflow",
-                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub"])
+                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub", "skpass"])
 def test_api_router_is_a_sibling_of_the_main_router(app):
     """Same host, entrypoint, certresolver and service as the main router; priority above it."""
     over = {VAULT_CHAIN_KEY[app]: INSTANCE_CHAINS["no-crowdsec"]} if app in VAULT_CHAIN_KEY else {}

@@ -31,7 +31,7 @@ appears), **retired** (the role was removed; the record says why).
 | Remote device management | skrac | MeshCentral | | built | [skrac](./skrac.md) |
 | Remote desktop relay | skdesk | RustDesk server | | built | [skdesk](./skdesk.md) |
 | Browser jump host (SSH, RDP, VNC) | skjump | Apache Guacamole | | chosen, role pending | [skjump](./skjump.md) |
-| Password manager | skpass | Vaultwarden | | chosen, role pending | [skpass](./skpass.md) |
+| Password manager | skpass | Vaultwarden | Bitwarden lite | built | [skpass](./skpass.md) |
 
 ## Security operations
 
