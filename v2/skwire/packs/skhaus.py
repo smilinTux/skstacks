@@ -1,6 +1,6 @@
 """
 skhaus: Home Assistant + Frigate NVR + the Zigbee/Z-Wave radios, auto-wired around
-one Mosquitto MQTT spine (the single highest-leverage connection — everything talks
+one Mosquitto MQTT spine (the single highest-leverage connection: everything talks
 to the same broker). MQTT is REQUIRED for the HA↔Frigate integration.
 """
 from __future__ import annotations

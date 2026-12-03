@@ -1,5 +1,5 @@
 """
-skwire CLI — the `skwire` command the all-in-one installer wires up.
+skwire CLI: the `skwire` command the all-in-one installer wires up.
 
     skwire scan              # probe the env + tailored suggestions ("here or elsewhere?")
     skwire packs             # list discovered/registered packs
@@ -17,7 +17,7 @@ from typing import Optional
 
 def _force_utf8() -> None:
     """skwire prints emoji/✓/⭐. On Windows the default console is cp1252 and those
-    crash with UnicodeEncodeError — reconfigure stdio to UTF-8 (errors='replace' so
+    crash with UnicodeEncodeError: reconfigure stdio to UTF-8 (errors='replace' so
     it degrades instead of dying). No-op where stdout is already UTF-8."""
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -46,7 +46,7 @@ def _model(action: str) -> int:
         return 0 if s.ready else 1
     client = resolve_client()
     if client is None:
-        print("No chat model available — running in basic (keyword) mode.")
+        print("No chat model available; running in basic (keyword) mode.")
         print(f"Run `{active_branding().name.lower()} model setup` to grab the tiny default ({SMALL_MODEL}).")
         return 0
     print(f"Chat model: {client.name}")
@@ -54,7 +54,7 @@ def _model(action: str) -> int:
 
 
 def _print_next() -> None:
-    """Close every command with a few options — the default marked with ⭐."""
+    """Close every command with a few options; the default marked with ⭐."""
     steps = next_steps()
     print("\n👉 What next?")
     for s in steps:
@@ -78,14 +78,14 @@ def _scan() -> int:
 def _packs() -> int:
     names = list_packs()
     print("\n".join(names) if names else
-          "(no packs registered — `pip install` a project's pack, or register one in code)")
+          "(no packs registered: `pip install` a project's pack, or register one in code)")
     return 0
 
 
 def _plan() -> int:
     nodes = all_nodes()
     if not nodes:
-        print("No nodes to plan — install/register a pack first (`skwire packs`).")
+        print("No nodes to plan. Install/register a pack first (`skwire packs`).")
         return 1
     plan = build_plan(nodes)
     print(explain(plan))
@@ -97,17 +97,17 @@ def _plan() -> int:
 def _up() -> int:
     nodes = all_nodes()
     if not nodes:
-        print("No nodes — install/register a pack first (`skwire packs`)."); return 1
+        print("No nodes. Install/register a pack first (`skwire packs`)."); return 1
     plan = build_plan(nodes)
     print(explain(plan))
     for a in redundancy_advice(plan, nodes=nodes):
         print('  ' + a.text)
     if input("\n[heck yeah / n] > ").strip().lower() not in ("", "y", "yes", "heck yeah", "heck yeah!"):
-        print("No worries — nothing changed."); return 0
+        print("No worries, nothing changed."); return 0
     store, inj = RandomSecretStore(), RecordingInjector()
     res = execute(plan, approve(plan, "cli-user"), store=store, injector=inj)
     wired = sum(1 for r in res.injected if r["ok"])
-    print(f"Done — minted {len(res.minted)} secret(s), wired {wired} connection(s)." if res.ok
+    print(f"Done: minted {len(res.minted)} secret(s), wired {wired} connection(s)." if res.ok
           else f"Snag: {res.error}")
     offer = offer_rotation_schedule(nodes)
     if offer.schedule:
@@ -118,7 +118,7 @@ def _up() -> int:
 def _rotate(keys) -> int:
     nodes = all_nodes()
     if not nodes:
-        print("No nodes — nothing to rotate."); return 1
+        print("No nodes; nothing to rotate."); return 1
     plan = build_plan(nodes)
     res = rotate(plan, RandomSecretStore(), RecordingInjector(), keys=keys or None)
     print(f"Rotated {res.rotated} → re-injected across the vertical "
@@ -131,7 +131,7 @@ def _catalog(query) -> int:
     offs = recommend(" ".join(query)) if query else list_offerings()
     print("Here's what I can set up for you (all best-of-breed open source):\n")
     for o in offs:
-        print(f"  {o.icon} {o.name} — {o.title}")
+        print(f"  {o.icon} {o.name}: {o.title}")
         print(f"     {o.description}")
         if o.repo:
             print(f"     open source ({o.license}) · {o.repo} · fork it / contribute back")

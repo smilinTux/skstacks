@@ -1,5 +1,5 @@
 """
-The catalog — a browsable list of offerings (packs) a user can one-click add.
+The catalog: a browsable list of offerings (packs) a user can one-click add.
 First-party offerings ship built-in; anyone can register more, host their own
 catalog (a JSON file/URL), or just pip-install a pack. Take the engine + roll
 your own, or add to ours.
