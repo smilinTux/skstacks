@@ -1,0 +1,24 @@
+# Answers file for `sk-estate init --answers answers.yml`.
+# Secrets are never inline: each comes from a *_file path or an environment
+# variable. An inline secret key is refused (exit 64).
+domain: example.com
+cluster_name: estate
+profile: tunnel                    # tunnel | tailnet | direct
+hostnames: flat
+acme_email: admin@example.com
+sso:
+  admin_email: admin@example.com
+  admin_password_file: ""          # optional; else generated (reveal with sk-estate reveal)
+cloudflare:
+  api_token_file: /root/cf-token   # or env SK_ESTATE_CLOUDFLARE_API_TOKEN; tunnel, DNS, zone read
+  acme_token_file: /root/cf-acme   # or env SK_ESTATE_CLOUDFLARE_ACME_TOKEN; DNS edit on one zone only
+  tunnel_source: api
+  tunnel_token_file: ""            # token mode; or env SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN
+tailscale:
+  enabled: true
+  login: authkey
+  auth_key_file: /root/ts-key      # or env SK_ESTATE_TAILSCALE_AUTH_KEY
+  login_server: ""
+ssh: {tailnet_only: false}
+public_address: {ipv4: "", ipv6: ""}
+sample_app: true

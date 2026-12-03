@@ -1,0 +1,9 @@
+# Sample app: copy to apps/hello.yml (or let `sk-estate init` do it with
+# sample_app: true). One file is one app; unknown keys are refused.
+schema: 1
+name: hello                  # equals the file name
+kind: container
+image: traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44
+port: 80
+visibility: sso              # sso | public | private | private-sso
+hostname: hello              # one DNS label; hello.example.com in the flat scheme

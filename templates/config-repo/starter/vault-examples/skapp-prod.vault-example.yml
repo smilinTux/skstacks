@@ -1,0 +1,8 @@
+# Role vault skapp (optional). Placeholders only.
+skapp:
+  CLOUDFLARED: true
+  PRIVATE_CLIENT_CIDRS: [100.64.0.0/10, fd7a:115c:a1e0::/48]   # [] in direct without Tailscale
+  TAILNET_ONLY: false           # true in the tailnet profile
+  apps:
+    hello:
+      secrets: {}

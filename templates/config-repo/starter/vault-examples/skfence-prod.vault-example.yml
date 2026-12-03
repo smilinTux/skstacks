@@ -1,0 +1,17 @@
+# Role vault skfence (core), as `sk-estate up` renders it. Placeholders only.
+skfence:
+  ACME_ENABLED: true
+  CLOUDFLARE_EMAIL: admin@example.com
+  CLOUDFLARE_DNS_API_TOKEN: test-acme-token-not-real   # = cloudflare_acme_token, never the API token
+  CROWDSEC_ENABLED: false                              # true once the shield step is done
+  SSO_MIDDLEWARE_ENABLED: true
+  SHARED_CHAINS_ENABLED: true
+  DASHBOARD_AUTH_MODE: sso
+  DASHBOARD_HOST: traefik.example.com
+  DASHBOARD_CLIENT_CIDRS: [100.64.0.0/10, fd7a:115c:a1e0::/48]
+  PRIVATE_CLIENT_CIDRS: [100.64.0.0/10, fd7a:115c:a1e0::/48]
+  DROP_FORWARDED_HEADERS: [X-Forwarded-Host, X-Forwarded-Uri, X-Forwarded-Method, X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server, X-Real-Ip]
+  SKAPP_ROUTES_ENABLED: true
+  # tunnel profile only:
+  # TRUSTED_PROXIES: [<door subnet>]
+  # EXTRA_NETWORKS: [{name: cloud-door-prod, subnet: <door subnet>}]

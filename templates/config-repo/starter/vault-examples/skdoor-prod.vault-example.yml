@@ -1,0 +1,12 @@
+# Role vault skdoor (optional). Placeholders only.
+skdoor:
+  MODE: tunnel                  # tunnel | dns
+  TUNNEL_SOURCE: api            # api | token
+  CLOUDFLARE_API_TOKEN: test-token-not-real
+  TUNNEL_TOKEN: ""
+  HOSTS:
+    - {name: sso.example.com, visibility: public}
+    - {name: traefik.example.com, visibility: private-sso}
+    - {name: hello.example.com, visibility: sso}
+  PRIVATE_ADDRESS_V4: ""        # the tailnet address, filled in after the tailscale step
+  PUBLIC_ADDRESS_V4: ""         # direct profile: 192.0.2.10 style address

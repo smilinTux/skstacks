@@ -1,0 +1,6 @@
+# Role vault sksec (core). Placeholders only.
+sksec:
+  # sk-estate adds loopback and the private ranges of the host; shown trimmed.
+  ALLOWLIST_CIDRS: [127.0.0.0/8, 100.64.0.0/10, fd7a:115c:a1e0::/48]
+  # tunnel profile only:
+  # BOUNCER_TRUSTED_PROXIES: [<cloud-public subnet>, <sksec subnet>, <door subnet>]
