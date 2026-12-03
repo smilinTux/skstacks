@@ -39,7 +39,7 @@ tag yet.
 | [skfence](#skfence) | core | Single-node Traefik edge (reverse proxy/TLS) | Traefik `v3.7.19` | none | `:80`/`:443`, `:8082` ping, dashboard | `runtime/skfence-<env>/{acme,certs}`, `config/skfence-<env>` | `CLOUDFLARE_EMAIL`+token (if ACME on) | `ACME_ENABLED` (false) | pending |
 | [skfenceha](#skfenceha) | core | HA multi-manager Traefik edge | Traefik `v3.7.19` | none (alt. to skfence) | `:80`/`:443`/`:222`(ssh)/`:8082`, ACME host `:8080` | `runtime/skfenceha-<env>/{acme,certs}` | `CLOUDFLARE_EMAIL`+token (if ACME on) | `CROWDSEC_ENABLED` (false), `RATE_LIMIT_ENABLED` (true) | v2.19.0 |
 | [skha](#skha) | core | Keepalived VRRP floating VIP | keepalived (apt, unpinned) | none | VIP only, no container ports | none (host config) | `vip`, `auth_pass` | `health_checks` list | pending |
-| [sksec](#sksec) | core | CrowdSec agent + Traefik bouncer | crowdsec `v1.6.11` + bouncer `0.5.0` | skfence or skfenceha | forwardAuth middleware only, no public router | `config/sksec-<env>/` | `CROWDSEC_AGENT_HOST`, `COLLECTIONS` | `TRAEFIK_HA_MODE` (false) | v2.19.0 |
+| [sksec](#sksec) | core | CrowdSec agent + Traefik bouncer | crowdsec `v1.6.11` + Traefik plugin `v1.8.2` (vendored; old bouncer `0.5.0` only in `forwardauth` mode) | skfence or skfenceha | `crowdsec-bouncer@file` middleware only, no public router | `config/sksec-<env>/` | `CROWDSEC_AGENT_HOST`, `COLLECTIONS` | `TRAEFIK_HA_MODE` (false) | v2.19.0 |
 | [skaegis](#skaegis) | optional | Continuous CVE detection: the Detect step of the suite (Defend sksec, Detect skaegis, Remediate [skpatch](./skpatch-program.md)) | Wazuh `4.14.10` indexer + manager + dashboard (upstream, digest-pinned) | sksso for default `AUTH_MODE: oidc`; skfence or skfenceha | `skaegis[-env].<cluster>.<domain>` (agents on `:1514`/`:1515`) | `skaegis-<env>/{data,backup}` (indexer on local disk with `DATA_NODE`) | `INDEXER_PASSWORD`, `DASHBOARD_PASSWORD`, `API_PASSWORD`, `ENROLMENT_PASSWORD`, `CLUSTER_KEY`; `OIDC_ISSUER`, `OIDC_CLIENT_SECRET` (oidc) | `AUTH_MODE` (oidc), `DATA_NODE` (floating), `AGENT_PUBLISH` (true) | pending |
 | [skboard](#skboard) | optional | Vikunja task board (sqlite) | Vikunja `2.8.0` | none | `skboard[-env].<cluster>.<domain>` | `skboard-<env>/data` | `JWT_SECRET`, `CLUSTERNAME`, `DOMAIN` | mailer (off) | v2.19.0 |
 | [skbom](#skbom) | optional | OWASP Dependency-Track (SBOM store + CVE matching), the image-patching half of the skpatch program | Dependency-Track `4.14.7` apiserver + frontend, Postgres `17.7` (all digest-pinned) | skfence or skfenceha; sksso for the portal tile or `OIDC_ENABLED` | `skbom[-env].<cluster>.<domain>` | `skbom-<env>/apiserver-data`, `runtime/skbom-<env>/postgres`, `skbom-<env>/database-dump` | `DB_PASSWORD` | `OIDC_ENABLED` (false), `PLACEMENT_CONSTRAINTS` (`node.labels.skbom == true`, not a bare worker), `DATA_NODE` (floating) | pending |
@@ -276,9 +276,15 @@ automatically return once the higher-priority node recovers. See
 
 ### sksec
 
-CrowdSec agent plus a Traefik forwardAuth bouncer: behavioral intrusion
+CrowdSec agent plus a bouncer that runs inside Traefik: behavioral intrusion
 detection and automated blocking for every router that opts a
-`crowdsec-bouncer@file` middleware in.
+`crowdsec-bouncer@file` middleware in. Since v2.26.39 the bouncer is the
+CrowdSec hub's Traefik plugin, vendored and loaded as a Traefik local plugin
+by skfence/skfenceha (`sksec.BOUNCER_MODE: plugin`, the default); the old
+`fbonalair/traefik-crowdsec-bouncer` forwardAuth container is kept for one
+release as `BOUNCER_MODE: forwardauth`. **Deploy skfence/skfenceha before
+sksec** on an upgrade. Full detail, verification steps and rollback in the
+[sksec README](../v1/ansible/core/sksec/README.md).
 
 **Prerequisites**: skfence or skfenceha already deployed (sksec auto-detects
 which one is running from the live Docker services, falling back to
