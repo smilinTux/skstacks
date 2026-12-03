@@ -154,6 +154,6 @@ intent → **resolver** (Plan + plan_hash) → **explain** ("want me to just do 
 - ⏳ next: real `Injector` impls (env/file/api) per app + the resumable bootloader
   stage-runner + the 4 descriptor fields on `app.yaml`.
 
-**Design:** `docs/skhome-skmedia-design.md` (§3 `skos wire`) + `docs/skbloom-design-proposal.md`.
+**Design:** `docs/skhaus-skmedia-design.md` (§3 `skos wire`) + `docs/skbloom-design-proposal.md`.
 Embeddable: the core depends only on the stdlib; backends (secret store, signer,
 injectors) are injected, so any project can `import skwire` and plug in its own.

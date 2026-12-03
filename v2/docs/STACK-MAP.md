@@ -3,7 +3,7 @@
 A single map of everything: the validated best-of-breed stack, the AI-first
 installer (**skwire** + skbloom), and how all the components connect. Companion to
 `2026-06-11-skstacks-v2-stack-validation.md` (the best-of-breed audit) and
-`skbloom-design-proposal.md` / `skhome-skmedia-design.md` (the AI-installer + ports).
+`skbloom-design-proposal.md` / `skhaus-skmedia-design.md` (the AI-installer + ports).
 
 ---
 

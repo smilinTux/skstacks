@@ -90,6 +90,7 @@ def _apply_action(kind: str, target: str, message: str) -> dict:
     elif kind == "add_one" and target:
         res = install_offering(target)
         ok = bool(res.get("installed"))
+        target = res.get("name", target)   # a retired alias reports the canonical name
         out["added"] = [target] if ok else []
         out["questions"] = questions_for(get_pack(target)) if ok else []
         out["plan"] = api_plan()
@@ -174,7 +175,7 @@ def api_add(name: str) -> dict:
     res = install_offering(name)
     if res.get("installed"):
         try:
-            res["questions"] = questions_for(get_pack(name))   # the module's auto-generated flow
+            res["questions"] = questions_for(get_pack(res.get("name", name)))   # the module's auto-generated flow
         except Exception:
             res["questions"] = []
     return res

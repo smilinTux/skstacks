@@ -145,6 +145,7 @@ def _add(name) -> int:
         res = install_offering(name)
     except KeyError:
         print(f"No offering named {name!r}. Try `skwire catalog`."); return 1
+    name = res.get("name", name)          # a retired alias reports the canonical name
     if res.get("installed"):
         print(f"Added {name}. Run `skwire up` to wire it in.")
         try:

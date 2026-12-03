@@ -1,5 +1,5 @@
 """
-skhome — Home Assistant + Frigate NVR + the Zigbee/Z-Wave radios, auto-wired around
+skhaus: Home Assistant + Frigate NVR + the Zigbee/Z-Wave radios, auto-wired around
 one Mosquitto MQTT spine (the single highest-leverage connection — everything talks
 to the same broker). MQTT is REQUIRED for the HA↔Frigate integration.
 """
@@ -10,7 +10,7 @@ from skwire import Pack
 
 def pack() -> Pack:
     return Pack(
-        name="skhome",
+        name="skhaus",
         nodes=[
             {"name": "mosquitto", "provides": {"url": "mqtt://mosquitto:1883", "api_kind": "mqtt"},
              "secrets": [{"key": "mqtt_password", "rotation_days": 180}], "critical": True},

@@ -27,7 +27,7 @@ def test_builtin_catalog_has_offerings_with_descriptions():
     offs = list_offerings()
     assert offs and all(o.title and o.description and o.category for o in offs)
     names = {o.name for o in offs}
-    assert {"skmedia", "skhome"} <= names                 # first-party offerings
+    assert {"skmedia", "skhaus"} <= names                 # first-party offerings
 
 
 def test_list_offerings_filters_by_category():
@@ -55,7 +55,7 @@ def test_recommend_matches_user_intent_to_offerings():
     from skwire import recommend
     load_builtin_catalog()
     assert recommend("I want to watch movies and tv")[0].name == "skmedia"
-    assert recommend("home automation with cameras")[0].name == "skhome"
+    assert recommend("home automation with cameras")[0].name == "skhaus"
     assert recommend("install claude code and an ai agent")[0].name == "skdev"
 
 
@@ -63,7 +63,7 @@ def test_recommend_lists_everything_when_no_strong_match():
     from skwire import recommend
     load_builtin_catalog()
     out = recommend("what can I install?")
-    assert {o.name for o in out} >= {"skmedia", "skhome", "skdev", "skobserve"}
+    assert {o.name for o in out} >= {"skmedia", "skhaus", "skdev", "skobserve"}
 
 
 def test_anyone_can_host_a_catalog_file(tmp_path):
