@@ -74,7 +74,7 @@ if [[ "$DASHY_REPLICAS" == "1/1" ]]; then
 else
     echo -e "${RED}${STACK_NAME} dashy health check: ${DASHY_REPLICAS}${NC}"
     echo -e "${YELLOW}Recent logs:${NC}"
-    docker service logs --tail 20 "${STACK_NAME}_dashy"
+    docker service logs --tail 20 "${STACK_NAME}_dashy" || true
 fi
 
 echo -e "${GREEN}Deployment complete!${NC}"

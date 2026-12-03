@@ -153,7 +153,7 @@ if [[ "$SKSEEK_REPLICAS" == "1/1" ]]; then
 else
     echo -e "${RED}${STACK_NAME} health check issues:${NC}"
     echo -e "${YELLOW}skseek: ${SKSEEK_REPLICAS}${NC}"
-    docker service logs --tail 10 ${STACK_NAME}_skseek
+    docker service logs --tail 10 ${STACK_NAME}_skseek || true
 fi
 
 echo -e "${GREEN}Deployment complete!${NC}"

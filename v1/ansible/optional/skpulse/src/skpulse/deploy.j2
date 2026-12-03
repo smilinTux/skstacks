@@ -122,7 +122,7 @@ if [[ "$REPLICAS" == "1/1" ]]; then
 else
     echo -e "${RED}⚠️  ${STACK_NAME} SKPulse health check: ${REPLICAS}${NC}"
     echo -e "${YELLOW}📋 Recent logs:${NC}"
-    docker service logs --tail 20 ${STACK_NAME}_skpulse
+    docker service logs --tail 20 ${STACK_NAME}_skpulse || true
 fi
 
 echo -e "${GREEN}✨ Deployment complete!${NC}"

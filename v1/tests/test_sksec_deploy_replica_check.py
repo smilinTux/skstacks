@@ -47,3 +47,22 @@ def test_log_dumps_cannot_fail_the_script():
     for line in DEPLOY.read_text().splitlines():
         if "docker service logs" in line and not line.lstrip().startswith("echo"):
             assert line.rstrip().endswith("|| true"), line
+
+
+ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
+
+
+def test_no_deploy_template_lets_a_log_dump_fail_the_script():
+    bad = []
+    for f in ANSIBLE.rglob("deploy.j2"):
+        for i, line in enumerate(f.read_text().splitlines(), 1):
+            s = line.strip()
+            if s.startswith("docker service logs") and "||" not in s:
+                bad.append(f"{f.relative_to(ANSIBLE)}:{i}")
+    assert not bad, bad
+
+
+def test_skorch_postgres_check_is_exact_name():
+    s = (ANSIBLE / "optional/skorch/src/skorch/deploy.j2").read_text()
+    line = next(l for l in s.splitlines() if "POSTGRES_REPLICAS=$(" in l)
+    assert "awk" in line and '$1==n' in line

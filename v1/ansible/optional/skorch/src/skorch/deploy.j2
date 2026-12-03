@@ -162,7 +162,8 @@ docker service ls | grep "${STACK_NAME}"
 echo -e "${YELLOW}🏥 Checking service health...${NC}"
 for _ in $(seq 1 36); do
     N8N_REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_n8n" --format "{{ '{{.Replicas}}' }}")
-    POSTGRES_REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_postgres" --format "{{ '{{.Replicas}}' }}")
+    # name filter is a prefix match: _postgres also matches _postgres-backup
+    POSTGRES_REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_postgres" --format "{{ '{{.Name}} {{.Replicas}}' }}" | awk -v n="${STACK_NAME}_postgres" '$1==n {print $2}')
     REDIS_REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_redis" --format "{{ '{{.Replicas}}' }}")
     [[ "$N8N_REPLICAS" == "1/1" && "$POSTGRES_REPLICAS" == "1/1" && "$REDIS_REPLICAS" == "1/1" ]] && break
     sleep 5
@@ -181,9 +182,9 @@ else
     echo -e "${YELLOW}📋 PostgreSQL: ${POSTGRES_REPLICAS}${NC}"
     echo -e "${YELLOW}📋 Redis: ${REDIS_REPLICAS}${NC}"
     echo -e "${YELLOW}📋 Recent N8N logs:${NC}"
-    docker service logs --tail 10 ${STACK_NAME}_n8n
+    docker service logs --tail 10 ${STACK_NAME}_n8n || true
     echo -e "${YELLOW}📋 Recent PostgreSQL logs:${NC}"
-    docker service logs --tail 10 ${STACK_NAME}_postgres
+    docker service logs --tail 10 ${STACK_NAME}_postgres || true
 fi
 
 echo -e "${GREEN}✨ Deployment complete!${NC}"
