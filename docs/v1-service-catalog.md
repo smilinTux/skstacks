@@ -800,6 +800,33 @@ is in scope. The AI assistant has no vault knob (upstream: 100%
 admin-configured in-app); pointing it at skgateway, if wanted, is a
 post-deploy admin step. See the [README](../v1/ansible/optional/skhome/README.md).
 
+### skhostfw
+
+Host firewall in its own nftables table (`table inet skhostfw`), installed on every node:
+new connections from outside are dropped unless a port is listed, the tailnet interface is
+never trusted, and tailnet-range sources that arrive on any other interface are dropped
+(the anti-spoof rule `private` app visibility relies on). Hooks `input` and `forward` ahead
+of Docker's iptables chains, so it also closes published container ports (such as Traefik's
+8082); never edits `DOCKER-USER` or Docker's tables, never flushes the ruleset. Not a swarm
+stack, no container.
+
+**Prerequisites**: none (installs `nftables`). `SSH_ALLOW_FROM: tailnet` needs Tailscale
+running on the host.
+
+**Minimal vault snippet** (direct shape; `skhostfw: {}` leaves only SSH open):
+
+```yaml
+skhostfw:
+  PUBLIC_TCP_PORTS: [80, 443]
+```
+
+Keys: `PUBLIC_TCP_PORTS`, `SSH_PORT`, `SSH_ALLOW_FROM` (`any` or `tailnet`), `TAILNET_ENABLED`,
+`TAILNET_INTERFACE`, `TAILNET_CIDRS`, `TAILNET_TCP_PORTS`, `TRUSTED_INTERFACES`,
+`EXTRA_ALLOW`, `STATE`. Full reference, the Docker and UFW interaction and the multi-node
+note: `v1/ansible/optional/skhostfw/README.md`.
+
+**Playbook**: `deploy_skhostfw-prod.yml` (also `-dev`, `-staging`).
+
 ### skhub
 
 Nextcloud file sync/collaboration: Nextcloud, MariaDB, Redis, ClamAV,

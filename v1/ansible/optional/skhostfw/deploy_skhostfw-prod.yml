@@ -1,0 +1,290 @@
+# Copyright (C) 2025 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skhostfw: host firewall in its own nftables table (`table inet skhostfw`).
+# NOT a swarm stack and no container: this play installs nftables, one rules
+# file under /etc/skhostfw and one systemd unit on every node. It never edits
+# Docker's chains or DOCKER-USER and never flushes the ruleset. See README.md
+# for the keys, what it does and does not filter, and the Docker interaction.
+# skstacks: every-node - a node-local firewall (files under /etc only), installed on every swarm node
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+- hosts: "{{ skhostfw_hosts | default('swarm_managers:swarm_workers') }}"
+  become: true
+  gather_facts: false
+  vars:
+    app: skhostfw
+    env: prod
+    service_name: skhostfw
+    service_type: optional
+    skhostfw_nft_bin: /usr/sbin/nft
+    skhostfw_confdir: /etc/skhostfw
+    skhostfw_rules: /etc/skhostfw/skhostfw.nft
+    skhostfw_unit: /etc/systemd/system/skhostfw.service
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Load the skhostfw defaults
+      include_vars: "{{ playbook_dir }}/vars/defaults.yml"
+      tags: [config]
+
+    - name: Merge the instance vault over the defaults
+      set_fact:
+        fw: "{{ skhostfw_defaults | combine(skhostfw | default({}), recursive=True) }}"
+      tags: [config]
+
+    - name: Validate the state, the SSH port and the tailnet settings
+      assert:
+        that:
+          - fw.STATE in ['present', 'absent']
+          - fw.SSH_PORT is integer and fw.SSH_PORT | int >= 1 and fw.SSH_PORT | int <= 65535
+          - fw.SSH_ALLOW_FROM in ['any', 'tailnet']
+          - fw.TAILNET_INTERFACE is string and fw.TAILNET_INTERFACE is match('^[A-Za-z0-9_.:-]{1,15}$')
+          - fw.TAILNET_ENABLED is boolean
+          - fw.SSH_ALLOW_FROM != 'tailnet' or fw.TAILNET_ENABLED
+          - fw.TAILNET_CIDRS is sequence and fw.TAILNET_CIDRS is not string
+          - fw.TAILNET_CIDRS | reject('match', '^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}/(3[0-2]|[12]?[0-9])|[0-9A-Fa-f:]+:[0-9A-Fa-f:]*/(12[0-8]|1[01][0-9]|[1-9]?[0-9]))$') | list | length == 0
+        fail_msg: >-
+          ERROR: skhostfw.STATE is present or absent, SSH_PORT 1-65535,
+          SSH_ALLOW_FROM any or tailnet (tailnet needs TAILNET_ENABLED: true),
+          TAILNET_INTERFACE an interface name of at most 15 characters,
+          TAILNET_ENABLED a boolean and TAILNET_CIDRS a list of CIDRs.
+      when: fw.STATE | default('present') == 'present'
+      tags: [config]
+
+    - name: Validate the port lists
+      assert:
+        that:
+          - fw[item] is sequence and fw[item] is not string
+          - fw[item] | reject('integer') | list | length == 0
+          - fw[item] | select('integer') | reject('ge', 1) | list | length == 0
+          - fw[item] | select('integer') | reject('le', 65535) | list | length == 0
+        fail_msg: "ERROR: skhostfw.{{ item }} must be a list of integers from 1 to 65535."
+      loop: [PUBLIC_TCP_PORTS, TAILNET_TCP_PORTS]
+      when: fw.STATE | default('present') == 'present'
+      tags: [config]
+
+    - name: Validate the trusted interfaces
+      assert:
+        that:
+          - fw.TRUSTED_INTERFACES is sequence and fw.TRUSTED_INTERFACES is not string
+          - item is string and item is match('^[A-Za-z0-9_.:-]*[*]?$') and item | length >= 1 and item | length <= 16
+        fail_msg: >-
+          ERROR: skhostfw.TRUSTED_INTERFACES entries are interface names with an
+          optional trailing * (got {{ item }}).
+      loop: "{{ fw.TRUSTED_INTERFACES }}"
+      when: fw.STATE | default('present') == 'present'
+      tags: [config]
+
+    - name: Refuse the tailnet interface as a trusted interface
+      assert:
+        that:
+          - not (item == fw.TAILNET_INTERFACE or (item.endswith('*') and fw.TAILNET_INTERFACE.startswith(item[:-1])))
+        fail_msg: >-
+          ERROR: skhostfw.TRUSTED_INTERFACES entry '{{ item }}' covers the tailnet
+          interface '{{ fw.TAILNET_INTERFACE }}'. A tailnet includes devices shared
+          in from other tailnets and can carry traffic forwarded by any node, so
+          it is never trusted wholesale. Open ports on it with TAILNET_TCP_PORTS or
+          EXTRA_ALLOW (from: tailnet) instead.
+      loop: "{{ fw.TRUSTED_INTERFACES }}"
+      when: fw.STATE | default('present') == 'present' and fw.TRUSTED_INTERFACES is sequence and fw.TRUSTED_INTERFACES is not string
+      tags: [config]
+
+    - name: Validate EXTRA_ALLOW
+      assert:
+        that:
+          - fw.EXTRA_ALLOW is sequence and fw.EXTRA_ALLOW is not string
+          - item is mapping
+          - item.proto | default('') in ['tcp', 'udp']
+          - item.port | default('') is integer and item.port | int >= 1 and item.port | int <= 65535
+          - item.from | default('') is string
+          - item.from | default('') in ['any', 'tailnet'] or item.from | default('') is match('^((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}/(3[0-2]|[12]?[0-9])|[0-9A-Fa-f:]+:[0-9A-Fa-f:]*/(12[0-8]|1[01][0-9]|[1-9]?[0-9]))$')
+          - item.from | default('') != 'tailnet' or fw.TAILNET_ENABLED
+        fail_msg: >-
+          ERROR: skhostfw.EXTRA_ALLOW entries are {proto: tcp|udp, port: 1-65535,
+          from: any|tailnet|<cidr>} and from: tailnet needs TAILNET_ENABLED: true
+          (got {{ item }}).
+      loop: "{{ fw.EXTRA_ALLOW }}"
+      when: fw.STATE | default('present') == 'present'
+      tags: [config]
+
+    - name: Read the Tailscale state (only when SSH is limited to the tailnet)
+      command: tailscale status --json
+      register: skhostfw_tailscale_status
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
+      tags: [config]
+
+    - name: Refuse tailnet-only SSH unless Tailscale is Running
+      assert:
+        that:
+          - skhostfw_tailscale_status.stdout | default('') | regex_search('"BackendState":[ ]*"Running"') | default('', true) | length > 0
+        fail_msg: >-
+          ERROR: skhostfw.SSH_ALLOW_FROM is tailnet but Tailscale on this host does
+          not report Running. Applying it would lock SSH out. Bring the tailnet up
+          first (optional/sktailnet), then rerun.
+      when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
+      tags: [config]
+
+  tasks:
+    - name: Install nftables
+      apt:
+        name: nftables
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when: fw.STATE == 'present'
+      tags: [packages]
+
+    - name: Create the config directory
+      file:
+        path: "{{ skhostfw_confdir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      when: fw.STATE == 'present'
+
+    - name: Render the ruleset (syntax-checked by nft before it replaces the file)
+      template:
+        src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.nft.j2"
+        dest: "{{ skhostfw_rules }}"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: "{{ skhostfw_nft_bin }} -c -f %s"
+      register: skhostfw_ruleset
+      when: fw.STATE == 'present'
+      tags: [config]
+
+    - name: Render the systemd unit
+      template:
+        src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.service.j2"
+        dest: "{{ skhostfw_unit }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: skhostfw_unit_file
+      when: fw.STATE == 'present'
+      tags: [units]
+
+    - name: Enable and start the firewall unit
+      systemd:
+        name: skhostfw.service
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: fw.STATE == 'present'
+      tags: [units]
+
+    - name: Reload the ruleset (atomic, no gap) when it or the unit changed
+      systemd:
+        name: skhostfw.service
+        state: reloaded
+      when: fw.STATE == 'present' and (skhostfw_ruleset.changed | default(false) or skhostfw_unit_file.changed | default(false))
+      tags: [units]
+
+    - name: Check the table is loaded
+      command: "{{ skhostfw_nft_bin }} list table inet skhostfw"
+      register: skhostfw_table
+      changed_when: false
+      when: fw.STATE == 'present'
+      tags: [post-deploy]
+
+    - name: Read whether nftables.service is enabled
+      command: systemctl is-enabled nftables.service
+      register: skhostfw_nftables_enabled
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present'
+      tags: [post-deploy]
+
+    - name: Count flush ruleset lines in /etc/nftables.conf
+      command: grep -scE '^[[:space:]]*flush[[:space:]]+ruleset' /etc/nftables.conf
+      register: skhostfw_flush_count
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present'
+      tags: [post-deploy]
+
+    - name: Warn when nftables.service would flush this table at boot
+      debug:
+        msg: >-
+          WARNING: nftables.service is enabled and /etc/nftables.conf has
+          'flush ruleset'. If it starts after skhostfw.service it deletes this
+          table. Remove the flush line or disable nftables.service.
+      when: >-
+        fw.STATE == 'present'
+        and skhostfw_nftables_enabled.stdout | default('') | trim == 'enabled'
+        and (skhostfw_flush_count.stdout | default('0') | trim | int(0)) > 0
+      tags: [post-deploy]
+
+    - name: Read the UFW state
+      command: ufw status
+      register: skhostfw_ufw
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present'
+      tags: [post-deploy]
+
+    - name: Warn when UFW is active
+      debug:
+        msg: >-
+          WARNING: UFW is active on this host. skhostfw does not manage it and
+          the two do not see the same packets (README, "Docker and UFW"): a UFW
+          allow does not open a port skhostfw drops, and UFW rules never filter
+          published container ports. Prefer one firewall.
+      when: fw.STATE == 'present' and skhostfw_ufw.stdout | default('') is search('Status:[ ]+active')
+      tags: [post-deploy]
+
+    - name: Stop and disable the firewall unit (STATE is absent)
+      systemd:
+        name: skhostfw.service
+        enabled: false
+        state: stopped
+      failed_when: false
+      when: fw.STATE == 'absent'
+      tags: [units]
+
+    - name: Delete the table if it is still loaded (STATE is absent)
+      command: "{{ skhostfw_nft_bin }} delete table inet skhostfw"
+      register: skhostfw_delete
+      changed_when: skhostfw_delete.rc == 0
+      failed_when: false
+      when: fw.STATE == 'absent'
+      tags: [units]
+
+    - name: Remove the unit and the rules file (STATE is absent)
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ skhostfw_unit }}"
+        - "{{ skhostfw_rules }}"
+      when: fw.STATE == 'absent'
+      tags: [units]
+
+    - name: Reload systemd after removing the unit
+      systemd:
+        daemon_reload: true
+      when: fw.STATE == 'absent'
+      tags: [units]

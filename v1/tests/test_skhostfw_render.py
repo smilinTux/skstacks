@@ -1,0 +1,294 @@
+"""optional/skhostfw (host firewall) rendered through REAL Ansible (the render
+gate's rewriter) for the direct, tunnel and tailnet shapes: the exact rules,
+what the play refuses, and that the role stays inert for everything else.
+
+The ruleset is syntax-checked with `nft -c` (check mode: it never loads
+anything). That needs netlink privileges, so it runs unprivileged only inside
+a user namespace; otherwise set SKHOSTFW_NFT_SUDO=1 to use `sudo -n nft -c`.
+The check is skipped, with that reason, only when none of these work.
+"""
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from role_render_support import fails, ok
+import role_render_support as rrs
+
+rp = rrs.rp
+ROLE = rp.ANSIBLE / "optional" / "skhostfw"
+RULES = "etc/skhostfw/skhostfw.nft"
+UNIT = "etc/systemd/system/skhostfw.service"
+TRUSTED = '"lo", "docker0", "docker_gwbridge", "br-*"'
+
+pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason="ansible-playbook not installed")
+
+
+def chains(text: str) -> dict[str, list[str]]:
+    """chain name -> its rule lines (the type/hook line excluded)."""
+    out, cur = {}, None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("chain "):
+            cur = s.split()[1]
+            out[cur] = []
+        elif cur and s == "}":
+            cur = None
+        elif cur and s and not s.startswith("#") and not s.startswith("type "):
+            out[cur].append(s)
+    return out
+
+
+def _nft_check_cmds(path: Path):
+    if shutil.which("nft") is None:
+        return None, "nft is not installed"
+    for cmd in (["nft"], ["unshare", "-rn", "nft"]):
+        if cmd[0] != "nft" and shutil.which(cmd[0]) is None:
+            continue
+        r = subprocess.run(cmd + ["-c", "-f", str(path)], capture_output=True, text=True)
+        if r.returncode == 0:
+            return r, ""
+        if "Operation not permitted" not in r.stderr and "write failed" not in r.stderr:
+            return r, ""
+    if os.environ.get("SKHOSTFW_NFT_SUDO") == "1":
+        return subprocess.run(["sudo", "-n", "nft", "-c", "-f", str(path)], capture_output=True, text=True), ""
+    return None, "nft -c needs netlink privileges here (no user namespace); set SKHOSTFW_NFT_SUDO=1 to use sudo -n"
+
+
+def assert_nft_accepts(path: Path):
+    r, why = _nft_check_cmds(path)
+    if r is None:
+        pytest.skip(why)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.fixture(scope="module")
+def shapes(tmp_path_factory):
+    """Render each shape once: {name: out_dir}."""
+    base = tmp_path_factory.mktemp("skhostfw")
+    vaults = {
+        "tunnel": {},
+        "direct": {"PUBLIC_TCP_PORTS": [80, 443]},
+        "tailnet": {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet"},
+        "tailnet_public": {"TAILNET_ENABLED": True, "PUBLIC_TCP_PORTS": [80, 443], "SSH_PORT": 2222,
+                           "TAILNET_INTERFACE": "ts0", "TAILNET_TCP_PORTS": [443, 8443],
+                           "TRUSTED_INTERFACES": ["lo", "docker0"]},
+        "extra": {"TAILNET_ENABLED": True, "EXTRA_ALLOW": [
+            {"proto": "tcp", "port": 9100, "from": "tailnet"},
+            {"proto": "udp", "port": 514, "from": "192.0.2.0/24"},
+            {"proto": "tcp", "port": 5432, "from": "2001:db8::/32"},
+            {"proto": "tcp", "port": 25, "from": "any"}]},
+        "absent": {"STATE": "absent"},
+    }
+    out = {}
+    for i, (name, vault) in enumerate(vaults.items()):
+        out[name] = ok(base / str(i), "skhostfw", vault)
+    return out
+
+
+def test_tunnel_shape_opens_only_ssh(shapes):
+    text = (shapes["tunnel"] / RULES).read_text()
+    c = chains(text)
+    assert c["prerouting"] == []
+    assert c["input"] == [
+        "ct state invalid drop",
+        "ct state { established, related } accept",
+        f"iifname {{ {TRUSTED} }} accept",
+        "meta l4proto { icmp, ipv6-icmp } accept",
+        "meta nfproto ipv4 udp sport 67 udp dport 68 accept",
+        "ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept",
+        "tcp dport 22 accept",
+        "ct state new drop",
+    ]
+    assert c["forward"] == [
+        "ct state invalid drop",
+        "ct state { established, related } accept",
+        f"iifname {{ {TRUSTED} }} accept",
+        "meta l4proto { icmp, ipv6-icmp } accept",
+        "ct state new drop",
+    ]
+    assert "tailscale" not in text and "41641" not in text
+
+
+def test_direct_shape_adds_public_ports_to_input_and_forward(shapes):
+    c = chains((shapes["direct"] / RULES).read_text())
+    assert "tcp dport { 80, 443 } accept" in c["input"]
+    assert "meta l4proto tcp ct original proto-dst { 80, 443 } accept" in c["forward"]
+    assert c["prerouting"] == []
+    # the public rules sit between SSH and the final drop, so nothing else opens
+    i = c["input"]
+    assert i.index("tcp dport 22 accept") < i.index("tcp dport { 80, 443 } accept") < i.index("ct state new drop")
+    assert i[-1] == c["forward"][-1] == "ct state new drop"
+
+
+def test_tailnet_shape_ssh_only_on_the_tailnet_and_anti_spoof(shapes):
+    text = (shapes["tailnet"] / RULES).read_text()
+    c = chains(text)
+    assert c["prerouting"] == [
+        'iifname != { "tailscale0", "lo" } ip saddr { 100.64.0.0/10 } drop',
+        'iifname != { "tailscale0", "lo" } ip6 saddr { fd7a:115c:a1e0::/48 } drop',
+    ]
+    assert c["input"][6:] == [
+        'iifname "tailscale0" tcp dport 22 accept',
+        "udp dport 41641 accept",
+        'iifname "tailscale0" tcp dport { 80, 443 } accept',
+        "ct state new drop",
+    ]
+    assert "tcp dport 22 accept" not in [r for r in c["input"] if not r.startswith("iifname")]
+    assert c["forward"][4:] == [
+        'iifname "tailscale0" meta l4proto tcp ct original proto-dst { 80, 443 } accept',
+        "ct state new drop",
+    ]
+
+
+def test_tailnet_interface_is_never_trusted_and_swarm_ports_stay_closed(shapes):
+    for name in ("tailnet", "tailnet_public", "extra", "direct", "tunnel"):
+        text = (shapes[name] / RULES).read_text()
+        c = chains(text)
+        iface = "ts0" if name == "tailnet_public" else "tailscale0"
+        for chain in ("input", "forward"):
+            for rule in c[chain]:
+                if rule.startswith("iifname {"):
+                    assert iface not in rule, (name, rule)
+            # an unconditional accept of the tailnet interface would end in "accept" with no port
+            assert f'iifname "{iface}" accept' not in c[chain]
+        for port in ("2377", "7946", "4789", "8082"):
+            assert not re.search(rf"\b{port}\b", re.sub(r"#.*", "", text)), (name, port)
+
+
+def test_tailnet_with_public_ports_custom_interface_and_ssh_port(shapes):
+    c = chains((shapes["tailnet_public"] / RULES).read_text())
+    assert c["prerouting"][0] == 'iifname != { "ts0", "lo" } ip saddr { 100.64.0.0/10 } drop'
+    assert "iifname { \"lo\", \"docker0\" } accept" in c["input"]
+    assert "tcp dport 2222 accept" in c["input"]
+    assert 'iifname "ts0" tcp dport { 443, 8443 } accept' in c["input"]
+    assert "tcp dport { 80, 443 } accept" in c["input"]
+    assert 'iifname "ts0" meta l4proto tcp ct original proto-dst { 443, 8443 } accept' in c["forward"]
+
+
+def test_extra_allow_by_source_kind(shapes):
+    c = chains((shapes["extra"] / RULES).read_text())
+    assert c["input"][-5:-1] == [
+        'iifname "tailscale0" tcp dport 9100 accept',
+        "ip saddr 192.0.2.0/24 udp dport 514 accept",
+        "ip6 saddr 2001:db8::/32 tcp dport 5432 accept",
+        "tcp dport 25 accept",
+    ]
+    assert c["forward"][-5:-1] == [
+        'iifname "tailscale0" meta l4proto tcp ct original proto-dst 9100 accept',
+        "ip saddr 192.0.2.0/24 meta l4proto udp ct original proto-dst 514 accept",
+        "ip6 saddr 2001:db8::/32 meta l4proto tcp ct original proto-dst 5432 accept",
+        "meta l4proto tcp ct original proto-dst 25 accept",
+    ]
+
+
+def test_ruleset_is_its_own_atomic_table_and_never_flushes_or_touches_docker(shapes):
+    for name in ("tunnel", "direct", "tailnet", "tailnet_public", "extra"):
+        text = (shapes[name] / RULES).read_text()
+        code = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
+        assert code[:2] == ["table inet skhostfw", "delete table inet skhostfw"]
+        assert code[2] == "table inet skhostfw {"
+        body = "\n".join(code)
+        assert "flush" not in body and "DOCKER" not in body and "table ip " not in body
+        assert body.count("hook ") == 3
+        assert "hook prerouting priority raw;" in body
+        assert "hook input priority filter - 10;" in body
+        assert "hook forward priority filter - 10;" in body
+
+
+@pytest.mark.parametrize("name", ["tunnel", "direct", "tailnet", "tailnet_public", "extra"])
+def test_rendered_ruleset_passes_nft_check(shapes, name):
+    assert_nft_accepts(shapes[name] / RULES)
+
+
+def test_unit_orders_before_the_network_and_removes_only_its_table(shapes):
+    unit = (shapes["tunnel"] / UNIT).read_text()
+    assert "Type=oneshot" in unit and "RemainAfterExit=yes" in unit
+    assert "Before=network-pre.target" in unit
+    assert "ExecStart=/usr/sbin/nft -f /etc/skhostfw/skhostfw.nft" in unit
+    assert "ExecStop=-/usr/sbin/nft delete table inet skhostfw" in unit
+    assert "flush" not in unit
+    assert "WantedBy=multi-user.target" in unit
+
+
+def test_state_absent_renders_nothing(shapes):
+    assert not (shapes["absent"] / RULES).exists()
+    assert not (shapes["absent"] / UNIT).exists()
+
+
+def test_play_source_modes_and_markers():
+    for env in ("dev", "staging", "prod"):
+        play = (ROLE / f"deploy_skhostfw-{env}.yml").read_text()
+        assert "# skstacks: every-node" in play
+        assert f"env: {env}" in play
+    plays = [yaml.safe_load((ROLE / f"deploy_skhostfw-{e}.yml").read_text()) for e in ("dev", "staging", "prod")]
+    for p in plays:
+        tasks = p[1]["tasks"]
+        rules = next(t for t in tasks if t["name"].startswith("Render the ruleset"))
+        assert rules["template"]["mode"] == "0600"
+        assert rules["template"]["validate"] == "{{ skhostfw_nft_bin }} -c -f %s"
+    text = (ROLE / "deploy_skhostfw-prod.yml").read_text()
+    assert "DOCKER-USER" not in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    # the play only READS /etc/nftables.conf for a flush line (to warn); it never runs one
+    assert not re.search(r"nft\b[^\n]*\bflush\b", text)
+
+
+# ---- what the play refuses ------------------------------------------------
+
+@pytest.mark.parametrize("vault, needle", [
+    ({"TAILNET_ENABLED": True, "TRUSTED_INTERFACES": ["lo", "tailscale0"]}, "covers the tailnet interface"),
+    ({"TAILNET_ENABLED": True, "TRUSTED_INTERFACES": ["lo", "tailscale*"]}, "covers the tailnet interface"),
+    ({"TRUSTED_INTERFACES": ["*"]}, "covers the tailnet interface"),
+    ({"TAILNET_INTERFACE": "ts0", "TRUSTED_INTERFACES": ["lo", "ts*"]}, "covers the tailnet interface"),
+    ({"SSH_ALLOW_FROM": "tailnet"}, "needs TAILNET_ENABLED"),
+    ({"EXTRA_ALLOW": [{"proto": "tcp", "port": 9100, "from": "tailnet"}]}, "from: tailnet needs TAILNET_ENABLED"),
+    ({"PUBLIC_TCP_PORTS": [80, 70000]}, "PUBLIC_TCP_PORTS must be a list of integers"),
+    ({"PUBLIC_TCP_PORTS": ["80"]}, "PUBLIC_TCP_PORTS must be a list of integers"),
+    ({"EXTRA_ALLOW": [{"proto": "icmp", "port": 1, "from": "any"}]}, "EXTRA_ALLOW entries are"),
+    ({"EXTRA_ALLOW": [{"proto": "tcp", "port": 80, "from": "10.0.0.0/33"}]}, "EXTRA_ALLOW entries are"),
+    ({"SSH_ALLOW_FROM": "everyone"}, "SSH_ALLOW_FROM any or tailnet"),
+    ({"TAILNET_INTERFACE": "tailscale0; drop"}, "TAILNET_INTERFACE"),
+    ({"TAILNET_CIDRS": ["100.64.0.0/10", "not-a-cidr"]}, "TAILNET_CIDRS"),
+])
+def test_play_refuses(tmp_path, vault, needle):
+    assert needle in fails(tmp_path, "skhostfw", vault)
+
+
+def test_tailnet_ssh_is_refused_when_tailscale_is_not_running(tmp_path, monkeypatch):
+    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_tailscale_status", '{"BackendState": "Stopped"}')
+    log = fails(tmp_path, "skhostfw", {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet"})
+    assert "does not report Running" in log
+
+
+def test_tailnet_ssh_is_accepted_when_tailscale_runs(tmp_path):
+    # the gate's stand-in answers Running
+    out = ok(tmp_path, "skhostfw", {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet", "SSH_PORT": 2200})
+    assert 'iifname "tailscale0" tcp dport 2200 accept' in (out / RULES).read_text()
+
+
+# ---- rule 8: nothing changes unless the role is run -----------------------
+
+def test_no_other_role_or_template_references_skhostfw():
+    hits = []
+    for p in sorted(rp.ANSIBLE.rglob("*")):
+        if not p.is_file() or ROLE in p.parents:
+            continue
+        try:
+            if "skhostfw" in p.read_text():
+                hits.append(str(p.relative_to(rp.ANSIBLE)))
+        except UnicodeDecodeError:
+            pass
+    assert hits == []
+
+
+def test_readme_documents_every_key_and_the_docker_interaction():
+    readme = (ROLE / "README.md").read_text()
+    defaults = yaml.safe_load((ROLE / "vars/defaults.yml").read_text())["skhostfw_defaults"]
+    for key in defaults:
+        assert f"`{key}`" in readme, key
+    for must in ("DOCKER-USER", "DNAT", "ct original proto-dst", "UFW"):
+        assert must in readme, must

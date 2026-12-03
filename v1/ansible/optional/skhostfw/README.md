@@ -1,0 +1,189 @@
+# skhostfw
+
+A host firewall in its own nftables table, `table inet skhostfw`. It is a node-local
+baseline: new connections from outside are dropped unless a port is listed, and the
+tailnet interface is never trusted. It is not a swarm stack and runs no container: the
+play installs `nftables`, one rules file and one systemd unit on every node.
+
+It does three things the other host tooling does not:
+
+- It closes ports that Docker publishes (Traefik's metrics port 8082, any later published
+  port) as well as host listeners, which UFW alone does not (see "Docker, nftables and UFW").
+- It never edits Docker's chains or `DOCKER-USER`, never runs `flush ruleset`, and survives
+  Docker restarts, because Docker never touches a table that is not its own.
+- It adds the tailnet anti-spoof rule that the `private` app visibility depends on: a packet
+  with a tailnet source address that arrives on any other interface is dropped before
+  Traefik can see it.
+
+Nothing changes for an instance that does not run this play: no other role, template or
+playbook references it.
+
+## Deployment
+
+```bash
+ansible-playbook -i envs/prod/inventory.ini \
+  framework/v1/ansible/optional/skhostfw/deploy_skhostfw-prod.yml \
+  --vault-password-file ~/.vault_pass_env/.<instance>_prod_vault_pass
+```
+
+The play targets `swarm_managers:swarm_workers` (every node). Override with
+`-e skhostfw_hosts=<group or pattern>`. Running it enables the firewall: with an empty or
+absent vault map you get the defaults below (SSH from anywhere, nothing else open to the
+outside). Vault: `optional/group_vars/<env>/skhostfw-<env>_vault.yml`, map `skhostfw:`. Every
+key is optional.
+
+On each host it installs:
+
+| Path | Mode | What |
+|---|---|---|
+| `/etc/skhostfw/skhostfw.nft` | 0600 | the whole ruleset; checked with `nft -c` before it replaces the file |
+| `/etc/systemd/system/skhostfw.service` | 0644 | oneshot, `RemainAfterExit`, `Before=network-pre.target`; `ExecStop` deletes only this table |
+
+The rules file starts with `table inet skhostfw` and `delete table inet skhostfw`, then
+defines the table afresh, so `nft -f` replaces it atomically and can be rerun at any time.
+A change is applied with `systemctl reload`, so there is no moment without rules.
+
+## Keys
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `PUBLIC_TCP_PORTS` | list of int | `[]` | Open to everyone: host processes (input hook) and published container ports (forward hook, matched on `ct original proto-dst`). The starter sets `[80, 443]` in the `direct` shape only. |
+| `SSH_PORT` | int | `22` | The SSH port. |
+| `SSH_ALLOW_FROM` | `any`, `tailnet` | `any` | `tailnet`: SSH only on the tailnet interface. Needs `TAILNET_ENABLED: true`, and the play refuses unless `tailscale status --json` reports `Running` on the host. |
+| `TAILNET_ENABLED` | bool | `false` | Renders the anti-spoof rules, UDP 41641 (Tailscale direct) and the tailnet port rules. It is a switch, not a probe: the unit runs before `tailscale0` exists, and `iifname` is a string match that needs no interface. |
+| `TAILNET_INTERFACE` | string | `tailscale0` | The tailnet interface name (a Headscale tailnet is the same). No wildcard. |
+| `TAILNET_CIDRS` | list | `[100.64.0.0/10, fd7a:115c:a1e0::/48]` | Anti-spoof: a packet from one of these ranges that arrives on any interface other than `TAILNET_INTERFACE` (and `lo`) is dropped in `prerouting` at priority `raw`. |
+| `TAILNET_TCP_PORTS` | list of int | `[80, 443]` | The only new TCP connections accepted on the tailnet interface (input, and forward by `ct original proto-dst`), besides SSH and `EXTRA_ALLOW`. |
+| `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | New connections arriving on these are accepted. A trailing `*` is a wildcard. **Never the tailnet interface**: the play refuses any entry that covers it, wildcards included. |
+| `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | `proto` is `tcp` or `udp`, `port` 1 to 65535, `from` is `any`, `tailnet` (the tailnet interface only, needs `TAILNET_ENABLED`) or a CIDR (IPv4 or IPv6). |
+| `STATE` | `present`, `absent` | `present` | `absent` stops and disables the unit, deletes the table and removes both files. |
+
+### Shapes
+
+Direct (a machine with a public address; the starter's `direct` profile):
+
+```yaml
+skhostfw:
+  PUBLIC_TCP_PORTS: [80, 443]
+```
+
+Tunnel (traffic reaches the host only through an outbound tunnel connector; nothing is open
+to the outside except SSH, which you can also take away with the next shape):
+
+```yaml
+skhostfw: {}
+```
+
+Tailnet (nothing public; SSH, 80 and 443 only from tailnet peers):
+
+```yaml
+skhostfw:
+  TAILNET_ENABLED: true
+  SSH_ALLOW_FROM: tailnet
+```
+
+Direct plus tailnet, with one extra rule per source kind:
+
+```yaml
+skhostfw:
+  PUBLIC_TCP_PORTS: [80, 443]
+  TAILNET_ENABLED: true
+  EXTRA_ALLOW:
+    - {proto: tcp, port: 9100, from: tailnet}
+    - {proto: udp, port: 514, from: 192.0.2.0/24}
+```
+
+## What the ruleset does
+
+Three base chains in `table inet skhostfw` (IPv4 and IPv6 together):
+
+| Chain | Hook and priority | Rules, in order |
+|---|---|---|
+| `prerouting` | `prerouting`, `raw` | only when `TAILNET_ENABLED`: drop tailnet-range sources that did not arrive on the tailnet interface or `lo` |
+| `input` | `input`, `filter - 10` | drop invalid; accept established and related; accept `TRUSTED_INTERFACES`; accept ICMP and ICMPv6; accept DHCP replies (`udp sport 67 udp dport 68`, and `ip6 saddr fe80::/10 udp sport 547 udp dport 546`); SSH per `SSH_ALLOW_FROM`; UDP 41641 (when `TAILNET_ENABLED`); `PUBLIC_TCP_PORTS`; `TAILNET_TCP_PORTS` on the tailnet interface; `EXTRA_ALLOW`; **drop every other new connection** |
+| `forward` | `forward`, `filter - 10` | the same shape without SSH, DHCP and 41641: published container ports are matched on `ct original proto-dst`, the port the client dialled before Docker translated it |
+
+The DHCP accepts are explicit because the reply to a broadcast or multicast request is not
+reliably matched by conntrack as related, so "established, related" alone would let a lease
+lapse. `lo` is exempt from the anti-spoof drop because the host reaches its own tailnet
+address over loopback.
+
+What is closed to the outside and to tailnet peers: Traefik's metrics and ping port 8082,
+the Swarm ports (2377, 7946, 4789), any host application bound to `0.0.0.0` and any
+container port published later. What stays open is exactly what you list, plus SSH and the
+trusted interfaces.
+
+## Docker, nftables and UFW
+
+**Why UFW alone does not work.** Docker publishes a port with a DNAT rule in the `nat`
+table (`prerouting`, the `DOCKER` chain). By the time the packet reaches the filter hooks
+its destination is the container's address, not the host's, so the kernel routes it to the
+`forward` hook and it never visits `input`. UFW's `allow` and `deny` rules live in the
+`input` path (and, for routed traffic, in a forward chain Docker's own rules sit ahead of),
+so `ufw deny 8082` does not stop a published 8082. The widely copied `DOCKER-USER` chain is
+the iptables answer, but it belongs to Docker's ruleset and is rewritten when Docker
+restarts.
+
+**What this role does instead.** It hooks `forward` (and `input`) in its own table at
+priority `filter - 10`, ahead of the iptables-nft `FORWARD` chain Docker and UFW use at
+priority `filter`. Within one hook a `drop` in any base chain is final, while an `accept`
+only ends that chain, so the later Docker and UFW chains still run on what this role
+accepts and can never undo what it drops. Because the table is not Docker's, Docker
+restarts and Swarm redeploys leave it alone and nothing in this role needs `DOCKER-USER`.
+It is loaded at boot by its own unit, before the network comes up.
+
+**Published ports are matched on the published port.** `ct original proto-dst` is the
+destination port before DNAT. Port 8082 published to a container's 8080 is matched as 8082,
+and `PUBLIC_TCP_PORTS` lists the ports clients dial, not the container ports.
+
+**Host-mode and ingress publishing.** skfence publishes 80 and 443 in Swarm host mode.
+Docker realises a host-mode port as an ordinary port mapping on the task's container
+(DNAT in the `nat` table, plus `docker-proxy` for connections from the host itself), which
+is the same path as `docker run -p`, so it is filtered by `forward` as described. A port
+published through the routing mesh (ingress mode) is DNATed to the ingress namespace on
+`docker_gwbridge` and is also filtered by `forward`. This is how Docker's networking is
+expected to behave and is what the lab check below exercises; no unit test can prove it.
+
+**What it does not filter.**
+
+- Anything arriving on a trusted interface: container to host, container to container
+  across bridges and every outbound connection from a container. Trust is by interface
+  name, so a host with another bridge technology (libvirt, LXC) needs that bridge in
+  `TRUSTED_INTERFACES` or its guests are cut off from the network through this host.
+- Established and related traffic, and ICMP.
+- Layer 7. An open port is as exposed as the application behind it.
+- Docker with `iptables: false` or a Docker that publishes with its own nftables backend:
+  there is then no iptables DNAT to the container, and the `forward` rules still apply to
+  whatever Docker forwards, but verify with the lab check.
+- Traffic that another node forwards through this host on the tailnet (a subnet router or
+  exit node): it arrives on the tailnet interface, which is not trusted, so it is dropped
+  unless `EXTRA_ALLOW` opens it.
+
+**UFW.** It may stay installed. The play warns when UFW is active: a UFW allow does not
+open a port this role drops, and UFW never filters published container ports, so keeping
+both only makes the picture harder to read. The play also warns when `nftables.service` is
+enabled and `/etc/nftables.conf` contains `flush ruleset`, which would delete this table
+at boot if it ran after `skhostfw.service`.
+
+**Several nodes.** A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
+between nodes, which this role closes. Add them to `EXTRA_ALLOW` with the other nodes'
+CIDR as `from`, or do not run the role on a multi-node cluster until you have. The
+single-node starter needs none of them.
+
+## Safety
+
+- The ruleset is checked with `nft -c` (as the template `validate`) before it replaces the
+  file, so a syntax error leaves the running firewall as it was.
+- SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
+  unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
+  one has to come over the tailnet: run the play from a tailnet peer or the console.
+- `STATE: absent` removes the table, the unit and the rules file; nothing else is touched.
+
+## Verification
+
+Unit tests (`v1/tests/test_skhostfw_render.py`) render the direct, tunnel and tailnet shapes
+through real Ansible and assert the exact rules, check each ruleset with `nft -c` where
+that is permitted, and cover what the play refuses (the tailnet interface in
+`TRUSTED_INTERFACES`, tailnet SSH with no running Tailscale, bad ports, CIDRs and
+protocols). What only a host can prove (the drop reaching published ports, surviving a
+Docker restart and a reboot, lease renewal) is a lab check.

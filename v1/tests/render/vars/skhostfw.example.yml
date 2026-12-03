@@ -1,0 +1,4 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). Minimal: every key at its default
+# (SSH from anywhere, no public ports, no tailnet).
+skhostfw: {}

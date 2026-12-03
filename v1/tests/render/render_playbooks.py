@@ -120,6 +120,8 @@ FAKE_STDOUT = {
     "actual_cert_dir": "/var/data/runtime/skfenceha-dev/certs/mail.example.test",
     "skfenceha_logrotate_nodes": "render-node-1",
     "skfence_logrotate_nodes": "render-node-1",
+    # skhostfw: the tailnet-only SSH guard reads a running Tailscale
+    "skhostfw_tailscale_status": '{"BackendState": "Running"}',
     # DATA_NODE, plus the gate's own inventory host (tasks/agent_guards.yml: a swarm host's
     # inventory name must be a Swarm hostname).
     "skmon_node_ls": "node-1.render.example.test\nlocalhost",
