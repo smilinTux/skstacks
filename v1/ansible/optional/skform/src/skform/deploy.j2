@@ -101,7 +101,7 @@ if [[ "$REPLICAS" == "1/1" ]]; then
 else
     echo -e "${RED}${STACK_NAME} health check: ${REPLICAS}${NC}"
     echo -e "${YELLOW}Recent logs:${NC}"
-    docker service logs --tail 20 ${STACK_NAME}_opentofu
+    docker service logs --tail 20 ${STACK_NAME}_opentofu || true
 fi
 
 echo -e "${GREEN}Deployment complete!${NC}"

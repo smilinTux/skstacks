@@ -79,31 +79,38 @@ docker service ls | grep "${STACK_NAME}"
 
 # Health check
 echo -e "${YELLOW}🏥 Checking service health...${NC}"
+# Converged = running equals desired and desired > 0. Never compare to a
+# literal "1/1": the bouncer runs N replicas with "max N per node", and
+# docker prints that as "2/2 (max 1 per node)".
+replicas_converged() {
+    local r="${1%% *}"
+    [[ "$r" =~ ^([0-9]+)/([0-9]+)$ ]] && (( BASH_REMATCH[2] > 0 )) && [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]]
+}
 for _ in $(seq 1 36); do
     REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_crowdsec" --format "{{ '{{.Replicas}}' }}")
-    [[ "$REPLICAS" == "1/1" ]] && break
+    replicas_converged "$REPLICAS" && break
     sleep 5
 done
-if [[ "$REPLICAS" == "1/1" ]]; then
+if replicas_converged "$REPLICAS"; then
     echo -e "${GREEN}✅ ${STACK_NAME} CrowdSec is healthy and running!${NC}"
 else
     echo -e "${RED}⚠️  ${STACK_NAME} CrowdSec health check: ${REPLICAS}${NC}"
     echo -e "${YELLOW}📋 Recent logs:${NC}"
-    docker service logs --tail 20 ${STACK_NAME}_crowdsec
+    docker service logs --tail 20 ${STACK_NAME}_crowdsec || true
 fi
 
 # Check bouncer status
 for _ in $(seq 1 36); do
     BOUNCER_REPLICAS=$(docker service ls --filter "name=${STACK_NAME}_bouncer-traefik" --format "{{ '{{.Replicas}}' }}")
-    [[ "$BOUNCER_REPLICAS" == "1/1" ]] && break
+    replicas_converged "$BOUNCER_REPLICAS" && break
     sleep 5
 done
-if [[ "$BOUNCER_REPLICAS" == "1/1" ]]; then
+if replicas_converged "$BOUNCER_REPLICAS"; then
     echo -e "${GREEN}✅ ${STACK_NAME} Bouncer is healthy and running!${NC}"
 else
     echo -e "${RED}⚠️  ${STACK_NAME} Bouncer health check: ${BOUNCER_REPLICAS}${NC}"
     echo -e "${YELLOW}📋 Recent logs:${NC}"
-    docker service logs --tail 20 ${STACK_NAME}_bouncer-traefik
+    docker service logs --tail 20 ${STACK_NAME}_bouncer-traefik || true
 fi
 
 echo -e "${GREEN}✨ Deployment complete!${NC}"

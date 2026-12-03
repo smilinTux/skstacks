@@ -46,7 +46,14 @@ FAKE_DOCKER = r"""#!/bin/bash
 case "$*" in
   "service ls"*)
     n=$(cat "$STATE" 2>/dev/null || echo 0); echo $((n+1)) > "$STATE"
-    if [ "$n" -ge 3 ]; then echo "1/1"; else echo "0/1"; fi ;;
+    if [ "$n" -ge 3 ]; then r="1/1"; else r="0/1"; fi
+    # A block that asks for {{.Name}} (to match a service exactly, since the
+    # name filter is a prefix match) gets "<name> <replicas>".
+    if [[ "$*" == *"{{.Name}}"* && "$*" =~ name=([^[:space:]]+) ]]; then
+      echo "${BASH_REMATCH[1]} $r"
+    else
+      echo "$r"
+    fi ;;
   "service logs"*)
     echo called >> "$FAILLOG" ;;
   *) : ;;
@@ -88,12 +95,19 @@ def _extract_blocks(text: str) -> list:
     return blocks
 
 
+# Shell helpers a block may call but that are defined once, above the
+# loops (e.g. sksec's replicas_converged); prepended to that file's blocks.
+HELPER_RE = re.compile(r"^replicas_converged\(\) \{\n.*?^\}\n", re.M | re.S)
+
+
 def _discover_cases():
     cases = []
     for path in DEPLOY_FILES:
         rel = path.relative_to(V1_DIR)
-        for i, block in enumerate(_extract_blocks(_render(path))):
-            cases.append(pytest.param(block, id=f"{rel}[{i}]"))
+        text = _render(path)
+        helpers = "".join(HELPER_RE.findall(text))
+        for i, block in enumerate(_extract_blocks(text)):
+            cases.append(pytest.param(helpers + block, id=f"{rel}[{i}]"))
     return cases
 
 
