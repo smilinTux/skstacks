@@ -16,7 +16,7 @@
 ---
 # skcorpus: a read-only OpenAPI tool server (FastAPI, our code in app/) that
 # searches configured corpora: chunks in Qdrant collections (skvector) and an
-# optional FalkorDB graph (skgraph), with query embeddings from skembed. skai
+# optional bring-your-own FalkorDB graph, with query embeddings from skembed. skai
 # registers it as a tool server. Internal only: no Traefik router, reached on
 # the skcorpus-<env> overlay with a bearer token. The app file is checked
 # against its pinned sha256 on the controller, copied to shared storage and
@@ -62,7 +62,7 @@
         skc_image: "{{ skcorpus.IMAGE | default(skc_default_image, true) }}"
         skc_corpora: "{{ skcorpus.CORPORA | default([], true) }}"
         skc_qdrant_url: "{{ skcorpus.QDRANT_URL | default('http://skvector-' + env + '_qdrant:6333', true) | string }}"
-        skc_falkordb_host: "{{ skcorpus.FALKORDB_HOST | default('skgraph-' + env + '_falkordb', true) | string }}"
+        skc_falkordb_host: "{{ skcorpus.FALKORDB_HOST | default('', true) | string }}"
         skc_falkordb_port: "{{ skcorpus.FALKORDB_PORT | default(6379, true) | string }}"
         skc_embed_url: "{{ skcorpus.EMBED_URL | default('http://skembed-' + env + '_skembed:8080/v1', true) | string }}"
         skc_max_k: "{{ skcorpus.MAX_K | default(20, true) | string }}"
@@ -102,7 +102,7 @@
           - (skcorpus.API_TOKEN | default('') | string | length) >= 32
           - skc_qdrant_url is match('^https?://[A-Za-z0-9._-]+(:[0-9]+)?(/.*)?$')
           - skc_embed_url is match('^https?://[A-Za-z0-9._-]+(:[0-9]+)?(/.*)?$')
-          - skc_falkordb_host is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+          - skc_falkordb_host == '' or skc_falkordb_host is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
           - skc_falkordb_port is match('^[0-9]+$')
           - skc_max_k is match('^[0-9]+$') and skc_max_window is match('^[0-9]+$')
           - skc_max_graph_rows is match('^[0-9]+$') and skc_max_text_chars is match('^[0-9]+$')
@@ -113,8 +113,9 @@
         fail_msg: >-
           ERROR: skcorpus needs API_TOKEN (32+ chars, openssl rand -hex 32, the
           same value as skai.CORPUS_TOKEN), QDRANT_URL and EMBED_URL http(s)
-          URLs, FALKORDB_HOST a host name, FALKORDB_PORT and the MAX_* limits
-          integers, COHERENCE_SAMPLE and COHERENCE_INTERVAL_SECONDS integers,
+          URLs, FALKORDB_HOST empty or a host name, FALKORDB_PORT and the
+          MAX_* limits integers, COHERENCE_SAMPLE and
+          COHERENCE_INTERVAL_SECONDS integers,
           COHERENCE_MIN_COSINE and COHERENCE_THRESHOLD numbers from 0 to 1,
           PG_STATEMENT_TIMEOUT_MS an integer.
         quiet: true
@@ -206,14 +207,14 @@
 
     - name: Define network variables from vault (idempotent network creation)
       # Subnets: skcorpus-prod 172.16.123.0/24, -staging .124, -dev .125. The
-      # service also joins skvector, skgraph and (unless EMBED_URL points at an
+      # service also joins skvector and (unless EMBED_URL points at an
       # existing endpoint) skembed; their subnets must match those roles' own
-      # playbooks.
+      # playbooks. A bring-your-own FalkorDB is reached through
+      # CONNECT_NETWORKS, which the instance sets and whose networks it owns.
       set_fact:
         app_networks: "{{ skcorpus.networks | default([
           { 'name': 'skcorpus-dev', 'subnet': '172.16.125.0/24', 'driver': 'overlay', 'attachable': true },
-          { 'name': 'skvector-dev', 'subnet': '172.16.100.0/24', 'driver': 'overlay', 'attachable': true },
-          { 'name': 'skgraph-dev', 'subnet': '172.16.174.0/24', 'driver': 'overlay', 'attachable': true }
+          { 'name': 'skvector-dev', 'subnet': '172.16.100.0/24', 'driver': 'overlay', 'attachable': true }
         ] + ([] if skc_embed_external | bool else [
           { 'name': 'skembed-dev', 'subnet': '172.16.128.0/24', 'driver': 'overlay', 'attachable': true }
         ])) }}"

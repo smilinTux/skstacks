@@ -52,13 +52,13 @@ def test_base_render(tmp_path, env):
     out = rs.ok(tmp_path, "skcorpus", BASE, env)
     doc = compose(out, env)
     svc = doc["services"]["skcorpus"]
-    assert set(doc["networks"]) == {f"skcorpus-{env}", f"skembed-{env}", f"skvector-{env}", f"skgraph-{env}"}
+    assert set(doc["networks"]) == {f"skcorpus-{env}", f"skembed-{env}", f"skvector-{env}"}
     assert f"/var/data/skcorpus-{env}/app/skcorpus.py:/skcorpus.py:ro" in svc["volumes"]
     assert svc["read_only"] is True and "traefik.enable=true" not in svc["deploy"]["labels"]
     assert json.loads((out / f"var/data/config/skcorpus-{env}/corpora.json").read_text()) == []
     e = rs.env_file(out / f"var/data/config/skcorpus-{env}/skcorpus.env")
     assert e["QDRANT_URL"] == f"http://skvector-{env}_qdrant:6333"
-    assert e["FALKORDB_HOST"] == f"skgraph-{env}_falkordb"
+    assert e["FALKORDB_HOST"] == ""
     assert e["EMBED_URL"] == f"http://skembed-{env}_skembed:8080/v1"
     assert e["GLOBAL_ROUTES"] == "false" and e["COHERENCE_THRESHOLD"] == "0.9"
     assert e["COHERENCE_SAMPLE"] == "32" and e["COHERENCE_INTERVAL_SECONDS"] == "3600"
@@ -94,8 +94,33 @@ def test_set_render_corpora_accepted_by_the_app(tmp_path):
 
 def test_existing_embed_endpoint_means_no_skembed_network(tmp_path):
     out = rs.ok(tmp_path, "skcorpus", {**BASE, "EMBED_URL": "http://embed.example.test:8090/v1"})
-    assert set(compose(out)["networks"]) == {"skcorpus-prod", "skvector-prod", "skgraph-prod"}
+    assert set(compose(out)["networks"]) == {"skcorpus-prod", "skvector-prod"}
     assert rs.env_file(out / "var/data/config/skcorpus-prod/skcorpus.env")["EMBED_URL"] == "http://embed.example.test:8090/v1"
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_no_graph_network_by_default(tmp_path, env):
+    # skgraph is retired: with CONNECT_NETWORKS unset, nothing joins, creates
+    # or points at a skgraph-<env> network, and the graph reader is off.
+    res, out = rs.render(tmp_path, "skcorpus", BASE, env)
+    assert res["status"] == "PASS", (res["findings"], res["log"][-3000:])
+    rendered = "\n".join(f.read_text() for f in (out / f"var/data/config/skcorpus-{env}").iterdir())
+    assert "skgraph" not in rendered
+    assert "skgraph-" not in res["log"]
+    assert rs.env_file(out / f"var/data/config/skcorpus-{env}/skcorpus.env")["FALKORDB_HOST"] == ""
+
+
+def test_bring_your_own_falkordb_still_renders(tmp_path):
+    # An instance that keeps a graph names the host and the network itself.
+    vault = {**BASE, "FALKORDB_HOST": "graph.example.test", "FALKORDB_PORT": 16379,
+             "FALKORDB_PASSWORD": "example-graph-password-not-a-secret",
+             "CONNECT_NETWORKS": ["skembed-prod", "skvector-prod", "example-graph-net"]}
+    out = rs.ok(tmp_path, "skcorpus", vault)
+    assert set(compose(out)["networks"]) == {"skcorpus-prod", "skembed-prod", "skvector-prod", "example-graph-net"}
+    assert compose(out)["services"]["skcorpus"]["networks"].count("example-graph-net") == 1
+    e = rs.env_file(out / "var/data/config/skcorpus-prod/skcorpus.env")
+    assert e["FALKORDB_HOST"] == "graph.example.test" and e["FALKORDB_PORT"] == "16379"
+    assert e["FALKORDB_PASSWORD"] == vault["FALKORDB_PASSWORD"]
 
 
 PG_WIKI = {"name": "example-wiki", "backend": "pgvector", "pg_dsn_env": "EXAMPLE_WIKI_DSN",
@@ -122,6 +147,7 @@ def test_pgvector_corpus_without_qdrant_collections_renders(tmp_path):
     ({"CORPORA": [{"name": "x", "collections": ["a"], "embed_model": "m", "embed_url": "ftp://x"}]}, "CORPORA must be a list"),
     ({"CORPORA": [{"name": "x", "collections": ["a"], "embed_model": "m", "allowed_groups": "g"}]}, "CORPORA must be a list"),
     ({"COHERENCE_THRESHOLD": 1.5}, "COHERENCE_THRESHOLD numbers"),
+    ({"FALKORDB_HOST": "graph host; rm"}, "FALKORDB_HOST empty or a host name"),
     ({"CORPORA": [{"name": "x", "backend": "chroma", "collections": ["a"], "embed_model": "m"}]}, "CORPORA must be a list"),
     ({"CORPORA": [{"name": "x", "backend": "qdrant", "embed_model": "m"}]}, "CORPORA must be a list"),
     ({**PG_OK, "PG_DSNS": {}}, "backend pgvector corpus needs pg_dsn_env"),
