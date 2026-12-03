@@ -574,10 +574,10 @@ skfence must not let `EXTRA_DYNAMIC_FILES` overwrite a host app's route: SE-01 a
 `extra_dynamic_reserved_prefixes` input to
 `v1/ansible/shared/tasks/render_extra_dynamic_files.yml` (default `[]`, so
 skfenceha's rendering and checks are unchanged), and skfence's plays pass
-`[skapp-]`, so a dest named `skapp-*.yml` is refused. That is the one edge for existing skfence
-estates: an instance that already ships an `EXTRA_DYNAMIC_FILES` dest starting with
-`skapp-` fails the play until it renames it. SE-01's CHANGELOG entry carries that as
-its **Instance action**; no known instance uses the prefix (the role is new). Before deploying, the play checks
+`[skapp-]` only when the new knob `skfence.SKAPP_ROUTES_ENABLED` is true (default `false`;
+the starter template sets it). With the knob unset, skfence passes `[]` and an existing
+instance renders exactly as today, so there is no behaviour change for existing estates
+(rule 8). With it set, a dest named `skapp-*.yml` is refused. Before deploying, the play checks
 that skfence's rendered `middlewares.yml` defines every middleware the router names
 and refuses otherwise. Sample app: `templates/config-repo/starter/apps/hello.yml.example`,
 `image: traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44`
@@ -930,7 +930,7 @@ has no architecture. Docker and Tailscale publish arm64 apt packages for both di
 | Card | Owns (creates or is the only editor) |
 |---|---|
 | SE-00 | `docs/starter-estate/DESIGN.md` |
-| SE-01 | `v1/ansible/core/skfence/**`; the `extra_dynamic_reserved_prefixes` input in `v1/ansible/shared/tasks/render_extra_dynamic_files.yml` (default `[]`); `v1/tests/fixtures/skfence-legacy/**`; new `v1/tests/test_skfence_*` files; `v1/tests/render/vars/skfence.*.yml`; the `### skfence` section of the catalog |
+| SE-01 | `v1/ansible/core/skfence/**`; the `extra_dynamic_reserved_prefixes` input in `v1/ansible/shared/tasks/render_extra_dynamic_files.yml` (default `[]`) and the `SKAPP_ROUTES_ENABLED` knob that turns it on (default `false`); `v1/tests/fixtures/skfence-legacy/**`; new `v1/tests/test_skfence_*` files; `v1/tests/render/vars/skfence.*.yml`; the `### skfence` section of the catalog |
 | SE-02 | `v1/ansible/optional/skdoor/**`; `v1/tests/test_skdoor_*`; `v1/tests/fixtures/skdoor/**`; `v1/tests/render/vars/skdoor.*`; `v1/ansible/shared/networks` (regenerated for `cloud-door-*`); `### skdoor` catalog section |
 | SE-03 | `v1/ansible/optional/sktailnet/**`; its tests and render vars; `### sktailnet` |
 | SE-04 | `v1/ansible/optional/skhostfw/**`; its tests and render vars; `### skhostfw` |
