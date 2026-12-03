@@ -1,0 +1,460 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# sktunes: Navidrome (self-hosted music server with the Subsonic and
+# OpenSubsonic API, upstream github.com/navidrome/navidrome, GPL-3.0) behind
+# skfenceha. One upstream image pinned by tag and digest, exactly ONE replica
+# (SQLite in the data dir). The music folder is an instance-set host path,
+# mounted read-only. Navidrome's own scheduler writes consistent SQLite
+# backups (online backup API, in the process that owns the database) into
+# BACKUP_PATH and keeps BACKUP_COUNT of them. Opt-in: nothing renders unless
+# this playbook runs. See README.md and SOP.md.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: sktunes
+    env: dev
+    service_name: sktunes
+    service_type: optional
+    # Navidrome 0.65.0 (multi-arch index; the same digest is published as
+    # navidrome/navidrome:0.65.0). The compose template writes the same
+    # literal so v1/scripts/list_images.py sees the pin; test_sktunes_render.py
+    # keeps the two equal.
+    skt_default_image: "deluan/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4"
+    # Shared chains that end in error-pages, and their no-error-pages form
+    # (docs/v1-service-catalog.md "API routers"): the /rest/ router's default
+    # chain is the main chain with these swapped.
+    skt_api_swap:
+      "default@file": "default-no-error-pages@file"
+      "default-no-crowdsec@file": "default-no-error-pages@file"
+      "upload-chain@file": "large-upload-buffering@file,default-security-headers@file"
+      "upload-chain-no-crowdsec@file": "large-upload-buffering@file,default-security-headers@file"
+      "skai-chain@file": "skai-headers@file,gzip@file"
+      "error-pages@file": ""
+      "error-pages-all@file": ""
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Fail loudly when the sktunes vault block or its encryption key is missing
+      # PASSWORD_ENCRYPTION_KEY encrypts every user password Navidrome stores
+      # (it keeps them reversible for Subsonic token auth). Unset, Navidrome
+      # falls back to a key compiled into every copy of it. Changing it later
+      # locks every user out, so the vault is the source of truth. The deploy
+      # writes it into <DATA_PATH>/navidrome.toml, never into the service spec.
+      # The message never prints the value.
+      assert:
+        that:
+          - sktunes is defined and sktunes is mapping
+          - sktunes.PASSWORD_ENCRYPTION_KEY | default('', true) | string is match('^[A-Za-z0-9._~+/=-]{32,}$')
+        fail_msg: >-
+          ERROR: sktunes.PASSWORD_ENCRYPTION_KEY is required: at least 32
+          characters from A-Z a-z 0-9 . _ ~ + / = - (e.g. `openssl rand -hex 32`),
+          in the sktunes vault block. Never change it once users exist. See
+          README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Fail loudly when the music folder is missing or unsafe
+      # A bind-mount source: absolute, no spaces or colons (a colon would be
+      # read as the mount target).
+      assert:
+        that:
+          - sktunes.MUSIC_PATH | default('', true) | string is match('^/[A-Za-z0-9._@+/-]+$')
+          - (sktunes.MUSIC_PATH | string).rstrip('/') | length > 0
+        fail_msg: >-
+          ERROR: sktunes.MUSIC_PATH is required: the absolute host path of the
+          music library (for example skfetch's dataset,
+          /var/data/skfetch-<env>/media/music), with no spaces or colons. It
+          is mounted read-only. See README.md "Music folder".
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the sktunes settings
+      set_fact:
+        skt_base_domain: "{{ sktunes.DOMAIN | default(domain) if sktunes.CLOUDFLARED | default(false) | bool else (sktunes.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (sktunes.DOMAIN | default(domain)) }}"
+        skt_image: "{{ sktunes.IMAGE | default(skt_default_image, true) }}"
+        skt_data_path: "{{ sktunes.DATA_PATH | default('/var/data/' + app + '-' + env + '/data', true) }}"
+        skt_backup_path: "{{ sktunes.BACKUP_PATH | default('/var/data/' + app + '-' + env + '/backup', true) }}"
+        skt_music_path: "{{ sktunes.MUSIC_PATH | string }}"
+        skt_data_node: "{{ sktunes.DATA_NODE | default('', true) | string }}"
+        skt_backup_enabled: "{{ sktunes.BACKUP_ENABLED | default(true) | bool }}"
+        # default-no-error-pages@file: skfenceha's error-pages middleware would
+        # replace the JSON error bodies of Navidrome's own API, which the web
+        # UI reads. TRAEFIK_MIDDLEWARES replaces the chain whole.
+        skt_middlewares: "{{ sktunes.TRAEFIK_MIDDLEWARES | default('default-no-error-pages@file', true) }}"
+        # SSO_MIDDLEWARE: Authentik forward auth on the web UI. Default none.
+        skt_sso_middleware: "{{ sktunes.SSO_MIDDLEWARE | default('', true) | string }}"
+        skt_extauth_user_header: "{{ sktunes.EXTAUTH_USER_HEADER | default('X-authentik-username', true) | string }}"
+        skt_share: "{{ sktunes.ENABLE_SHARING | default(false) | bool }}"
+        skt_tls_options: "{{ sktunes.TLS_OPTIONS | default('none', true) }}"
+        skt_router: "sktunes{{ '' if env == 'prod' else '-' + env }}"
+      tags: [config]
+
+    - name: Resolve the public host, the external auth switch and the /rest/ chain
+      set_fact:
+        skt_host: "{{ sktunes.HOSTNAME | default('sktunes' + ('' if env == 'prod' else '-' + env) + '.' + skt_base_domain, true) }}"
+        # Navidrome trusts the user header only while the web UI sits behind
+        # forward auth; EXTAUTH: false keeps the gate without trusting it.
+        skt_extauth_on: "{{ (skt_sso_middleware | length > 0) and (sktunes.EXTAUTH | default(true) | bool) }}"
+        skt_strip_mw: "{{ skt_router }}-strip-user"
+        skt_api_derived: >-
+          {%- set out = [] -%}
+          {%- for m in skt_middlewares.split(',') | map('trim') | reject('equalto', '') -%}
+          {%- set s = skt_api_swap.get(m, m) -%}
+          {%- if s -%}{%- set _ = out.extend(s.split(',')) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ out | unique | join(',') }}
+      tags: [config]
+
+    - name: Resolve the router chains
+      # The strip middleware runs first on EVERY router when external auth is
+      # on: a client-sent copy of the user header is removed before anything
+      # else, and on the UI router forward auth then sets the real one. On
+      # /rest/ (no forward auth) a forged header would otherwise sign anyone
+      # in as anyone.
+      set_fact:
+        skt_api_middlewares: "{{ sktunes.API_MIDDLEWARES | default(skt_api_derived, true) | string }}"
+        skt_ui_chain: "{{ ([skt_strip_mw] if skt_extauth_on | bool else []) + [skt_middlewares] + ([skt_sso_middleware] if skt_sso_middleware | length > 0 else []) }}"
+      tags: [config]
+
+    - name: Resolve the /rest/ router chain
+      set_fact:
+        skt_api_chain: "{{ ([skt_strip_mw] if skt_extauth_on | bool else []) + [skt_api_middlewares] }}"
+      tags: [config]
+
+    - name: Validate the image pin, the public host and the user header name
+      assert:
+        that:
+          - "'@sha256:' in skt_image"
+          - skt_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+          - skt_extauth_user_header is match('^[A-Za-z0-9-]+$')
+        fail_msg: >-
+          ERROR: sktunes.IMAGE must be pinned by digest (@sha256:), HOSTNAME (or
+          CLUSTERNAME/DOMAIN) must be a plain host name and EXTAUTH_USER_HEADER a
+          plain header name. IMAGE is {{ skt_image }}, host is {{ skt_host }},
+          header is {{ skt_extauth_user_header }}.
+        quiet: true
+      tags: [config]
+
+    - name: Collect contradictory sign-in settings
+      # Only key NAMES and middleware names are collected, never a value
+      # from the secret side of the vault.
+      set_fact:
+        skt_auth_conflicts: >-
+          {{ (['TRAEFIK_MIDDLEWARES carries forward auth (' ~ skt_middlewares ~ '): the /rest/ router derives its chain from it, so every Subsonic phone app would be locked out; put the SSO middleware in SSO_MIDDLEWARE instead']
+                if ('authentik' in skt_middlewares | lower) or (skt_sso_middleware | length > 0 and skt_sso_middleware in skt_middlewares.split(',')) else [])
+             + (['API_MIDDLEWARES carries forward auth (' ~ skt_api_middlewares ~ '): the /rest/ router must never sit behind SSO (Subsonic phone apps cannot log in through it)']
+                if ('authentik' in skt_api_middlewares | lower) or (skt_sso_middleware | length > 0 and skt_sso_middleware in skt_api_middlewares.split(',')) else []) }}
+      tags: [config]
+
+    - name: Refuse contradictory sign-in settings
+      assert:
+        that:
+          - skt_auth_conflicts | length == 0
+        fail_msg: >-
+          ERROR: the sktunes vault block contradicts itself: {{ skt_auth_conflicts | join('; ') }}.
+          See README.md "Sign-in, SSO and phone apps".
+        quiet: true
+      tags: [config]
+
+    - name: Fail closed on a local path without a pinned data node
+      # A path outside /var/data is local disk on one node: without DATA_NODE
+      # swarm may reschedule Navidrome elsewhere onto an empty directory (a
+      # fresh database, or no music). Same rule as skgym/sksso/skhub.
+      assert:
+        that:
+          - >-
+            (skt_data_node | length > 0) or (skt_data_path.startswith('/var/data/')
+            and skt_backup_path.startswith('/var/data/') and skt_music_path.startswith('/var/data/'))
+        fail_msg: >-
+          sktunes.DATA_PATH / BACKUP_PATH / MUSIC_PATH point at local disk
+          ({{ skt_data_path }}, {{ skt_backup_path }}, {{ skt_music_path }}) but
+          sktunes.DATA_NODE is empty. Set DATA_NODE to the node holding them.
+        quiet: true
+      tags: [config]
+
+    - name: Define network variables from vault (idempotent network creation)
+      # Subnets: sktunes-prod 172.16.84.0/24, -staging .85, -dev .86
+      # (reserved for sktunes); cloud-public-<env> is shared. Override with the
+      # flat per-env sktunes_<env>_networks (catalog naming convention).
+      set_fact:
+        app_networks: "{{ sktunes_dev_networks | default([
+          { 'name': 'sktunes-dev', 'subnet': '172.16.86.0/24', 'driver': 'overlay', 'attachable': true },
+          { 'name': 'cloud-public-dev', 'subnet': '172.16.202.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+    - name: Resolve the sources Navidrome takes the user header from
+      # The Traefik network only (cloud-public-<env>): Traefik reaches the task
+      # from that overlay. Any container on that network could send the header
+      # too, which is why the README calls it a residual risk.
+      set_fact:
+        skt_trusted_sources: >-
+          {{ sktunes.EXTAUTH_TRUSTED_SOURCES | default(app_networks
+             | selectattr('name', 'equalto', 'cloud-public-' ~ env) | map(attribute='subnet') | first | default(''), true)
+             | string | replace(' ', '') }}
+      tags: [networks, config]
+
+    - name: Refuse a trusted-source list that trusts everybody
+      assert:
+        that:
+          - not (skt_extauth_on | bool) or (skt_trusted_sources | length > 0)
+          - >-
+            not (skt_extauth_on | bool) or (skt_trusted_sources.split(',')
+            | reject('match', '^[0-9A-Fa-f:.]+/[0-9]{1,3}$') | list | length == 0)
+          - >-
+            not (skt_extauth_on | bool) or (skt_trusted_sources.split(',')
+            | select('match', '^.*/0+$') | list | length == 0)
+        fail_msg: >-
+          ERROR: sktunes.EXTAUTH_TRUSTED_SOURCES must be a comma-separated list
+          of CIDR ranges (address/prefix), none of them a /0 (it is
+          '{{ skt_trusted_sources }}'). Navidrome signs in whoever a trusted
+          source names in the user header; trust the Traefik network only
+          (the default). See README.md "Sign-in, SSO and phone apps".
+        quiet: true
+      tags: [config]
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: Running SKStacks deploy {{ app }} scripts...
+
+    - name: Create the {{ app }} directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /var/data/{{ app }}-{{ env }}
+        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} data and backup directories on shared storage (not recursive, root only)
+      # The data dir holds the database (encrypted user passwords) and the
+      # encryption key file; the image runs as root. 0700 keeps other
+      # accounts on the NFS clients out of it.
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - "{{ skt_data_path }}"
+        - "{{ skt_backup_path }}"
+      when: item.startswith('/var/data/')
+
+    - name: Create the {{ app }} local data and backup directories on the data node (not recursive, root only)
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - "{{ skt_data_path }}"
+        - "{{ skt_backup_path }}"
+      when: not item.startswith('/var/data/')
+      # Ansible templates delegate_to before it evaluates when, so it must
+      # render with DATA_NODE unset too (the guard above requires DATA_NODE
+      # whenever this task actually runs).
+      delegate_to: "{{ sktunes.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Check the music folder exists where Navidrome runs
+      # Never created here: the library belongs to whatever fills it (skfetch's
+      # Lidarr, a sync job). Swarm refuses to start a task whose bind source is
+      # missing, so say so now instead of after the deploy.
+      stat:
+        path: "{{ skt_music_path }}"
+      register: sktunes_music
+      delegate_to: "{{ sktunes.DATA_NODE | default(inventory_hostname, true) if not skt_music_path.startswith('/var/data/') else inventory_hostname }}"
+      tags: [config]
+
+    - name: Warn when the music folder is missing
+      debug:
+        msg: >-
+          WARNING: sktunes.MUSIC_PATH {{ skt_music_path }} does not exist on
+          {{ skt_data_node if skt_data_node else inventory_hostname }}. Navidrome
+          will not start until it does (swarm refuses a missing bind source).
+      when: not (sktunes_music.stat.exists | default(false))
+      tags: [config]
+
+    - name: Write the password encryption key into the data dir (root only)
+      # Navidrome reads ND_CONFIGFILE (/data/navidrome.toml in the image) at
+      # start. The key lives only here and in the vault: never in the env file
+      # or the service spec. Every other setting comes from the env file.
+      copy:
+        content: |
+          # Written by the sktunes deploy. Settings come from the env file.
+          PasswordEncryptionKey = "{{ sktunes.PASSWORD_ENCRYPTION_KEY }}"
+        dest: "{{ skt_data_path }}/navidrome.toml"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      register: sktunes_toml
+      delegate_to: "{{ sktunes.DATA_NODE | default(inventory_hostname, true) if not skt_data_path.startswith('/var/data/') else inventory_hostname }}"
+      tags: [templates]
+
+    - name: Process {{ app }} env (root only)
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env"
+        owner: root
+        group: root
+        mode: '0600'
+      register: sktunes_env
+      tags: [templates]
+
+    - name: Process {{ app }} shell env
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.sh.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env"
+        owner: root
+        group: root
+        mode: '0640'
+      tags: [templates]
+
+    - name: Process {{ app }} Docker Compose template
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [compose]
+
+    - name: Create docker-compose.yml symlink
+      file:
+        src: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        dest: "/var/data/config/{{ app }}-{{ env }}/docker-compose.yml"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [compose]
+
+    - name: Process deploy script template
+      template:
+        src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+        dest: "/var/data/{{ app }}-{{ env }}/deploy"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [deploy-script]
+
+    - name: Create {{ app }} control script symlink
+      file:
+        src: "/var/data/{{ app }}-{{ env }}/deploy"
+        dest: "/var/data/deploy_{{ app }}-{{ env }}"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [deploy-script]
+
+    - name: Ensure overlay networks exist from app_networks variable
+      include_tasks: ../../shared/tasks/create_networks.yml
+      tags: [networks]
+
+    - name: Pre-pull the stack images (a registry refusal must not take a running service down)
+      include_tasks:
+        file: ../../shared/tasks/prepull_images.yml
+        apply:
+          tags:
+            - deploy
+            - prepull
+      tags:
+        - deploy
+        - prepull
+
+    - name: Deploy {{ app }} stack
+      # The env file and navidrome.toml are an env_file / a file in a bind
+      # mount: a changed file alone does not change the service spec, so the
+      # deploy script restarts Navidrome when the play changed one.
+      shell: |
+        cd /var/data/{{ app }}-{{ env }}
+        RESTART_NAVIDROME={{ '1' if (sktunes_env is changed or sktunes_toml is changed) else '0' }} ./deploy
+      register: deploy_output
+      tags: [deploy]
+
+    - name: Show deploy output
+      debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Report the sign-in mode
+      debug:
+        msg: >-
+          sktunes auth: {{ ('sso (' ~ skt_sso_middleware ~ ' on the web UI, /rest/ outside it; Navidrome trusts '
+          ~ skt_extauth_user_header ~ ' from ' ~ skt_trusted_sources ~ ')') if skt_extauth_on | bool
+          else ('sso gate only (' ~ skt_sso_middleware ~ ' on the web UI, Navidrome accounts)') if skt_sso_middleware | length > 0
+          else 'none (Navidrome accounts only)' }}.
+          {{ '' if skt_extauth_on | bool else 'On a fresh install the FIRST visitor of https://' ~ skt_host ~ '/ creates the admin account: open it now.' }}
+      tags: [config]
+
+    - name: Resolve the portal tile access (who sees the tile)
+      # The tile is a bookmark only: this decides who sees it in the portal.
+      # Default mode admin-only (skadmin); a family instance sets SSO_ACCESS
+      # (app-groups and its own provider). forward_auth is true when the web
+      # UI router carries the SSO middleware.
+      include_tasks: ../../shared/tasks/sso_access_resolve.yml
+      vars:
+        sso_access_slug: "{{ sktunes.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+        sso_access_cfg: "{{ sktunes }}"
+        sso_access_legacy_groups: "{{ [sktunes.AUTHENTIK_TILE_GROUP | default('', true)] }}"
+        sso_access_forward_auth: "{{ skt_sso_middleware | length > 0 }}"
+      tags:
+        - config
+        - authentik
+
+    - name: Create or update the sktunes portal tile in Authentik
+      # On by default (AUTHENTIK_TILE: true); opt out per instance with
+      # AUTHENTIK_TILE: false. See shared/tasks/authentik_portal_tile.yml.
+      include_tasks: ../../shared/tasks/authentik_portal_tile.yml
+      vars:
+        portal_tile:
+          enabled: "{{ sktunes.AUTHENTIK_TILE | default(true) | bool }}"
+          slug: "{{ sktunes.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+          name: "{{ sktunes.AUTHENTIK_TILE_NAME | default('SKTunes', true) }}"
+          launch_url: "https://{{ skt_host }}"
+          access: "{{ sso_access }}"
+          icon: "{{ sktunes.AUTHENTIK_TILE_ICON | default('fa://fa-music', true) }}"
+          open_in_new_tab: "{{ sktunes.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+          description: "{{ sktunes.AUTHENTIK_TILE_DESCRIPTION | default('', true) }}"
+      tags:
+        - config
+        - authentik

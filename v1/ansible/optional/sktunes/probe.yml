@@ -1,0 +1,23 @@
+# skstacks-deploy probe declaration. Format documented at the framework root, tools dir, deploy-tool docs.
+services: [navidrome]
+
+mode: swarm
+
+# Navidrome migrates its SQLite schema on start (goose migrations): an older
+# image may not read a newer database. Never auto-restore; restore a backup
+# by hand instead (SOP.md RB-SKTUNES-04).
+schema_changing: true
+
+# Checked against "<base_url><path>" (base_url comes from the instance's
+# skstacks-deploy.yml: services.sktunes.base_url).
+http_checks:
+  - name: ping
+    path: /ping
+    method: GET
+    expect_status: 200
+  - name: subsonic-ping
+    # Unauthenticated: answers 200 with a Subsonic error body, which proves
+    # /rest/ reaches Navidrome and not an SSO login page.
+    path: /rest/ping.view?f=json
+    method: GET
+    expect_status: 200

@@ -1,0 +1,35 @@
+# The "set" pass: every optional knob set, fake values only.
+sktunes:
+  CLOUDFLARED: true
+  HOSTNAME: music.example.test
+  IMAGE: "registry.example.test/navidrome:0.65.0@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  DATA_NODE: render-node-1
+  DATA_PATH: /var/lib/sktunes-render/data
+  BACKUP_PATH: /var/lib/sktunes-render/backup
+  MUSIC_PATH: /srv/media/music
+  PLACEMENT_CONSTRAINTS: ["node.role == worker", "node.labels.sktunes == true"]
+  TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default@file"
+  API_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"
+  SSO_MIDDLEWARE: "authentik@file"
+  EXTAUTH: true
+  EXTAUTH_USER_HEADER: "X-authentik-username"
+  EXTAUTH_TRUSTED_SOURCES: "172.16.200.0/24,10.0.9.0/24"
+  EXTAUTH_LOGOUT_URL: "https://sso.example.test/outpost.goauthentik.io/sign_out"
+  TLS_OPTIONS: "none"
+  ENABLE_SHARING: true
+  SCAN_SCHEDULE: "@every 30m"
+  INSIGHTS: true
+  LOG_LEVEL: debug
+  TZ: "Europe/Zurich"
+  HEALTH_CHECK_INTERVAL: "15s"
+  HEALTH_CHECK_TIMEOUT: "5s"
+  HEALTH_CHECK_RETRIES: 5
+  HEALTH_CHECK_START_PERIOD: "60s"
+  CPUS: "2.00"
+  MEMORY_LIMIT: "1G"
+  MEMORY_RESERVATION: "256M"
+  BACKUP_ENABLED: true
+  BACKUP_SCHEDULE: "30 4 * * *"
+  BACKUP_COUNT: 14
+  extra_env:
+    ND_DEFAULTTHEME: "Light"
