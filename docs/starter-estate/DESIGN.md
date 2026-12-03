@@ -176,8 +176,8 @@ gateway, whose address varies by host.
 
 What Traefik keeps from a trusted peer: with the door subnet in `TRUSTED_PROXIES`,
 Traefik keeps every `X-Forwarded-*` header the connector passes on, and the connector
-passes on what the visitor sent. Cloudflare overwrites `X-Forwarded-For` and
-`X-Forwarded-Proto`; it does not overwrite the others. The copied `authentik`
+passes on what the visitor sent. Cloudflare appends the visitor to `X-Forwarded-For` (the leftmost entries stay
+visitor-controlled) and overwrites `X-Forwarded-Proto`; it does not touch the others. The copied `authentik`
 middleware has `trustForwardHeader: true`, so a forged `X-Forwarded-Uri`,
 `-Method` or `-Host` would reach the outpost, and Authentik matches its skip-path
 rules on `X-Forwarded-Uri`. The starter therefore drops, at the `websecure`
@@ -272,6 +272,7 @@ map `skfence:`. SE-01 is the only card that edits skfence.
 | `SHARED_CHAINS_ENABLED` | bool | `false` | Renders `default-no-crowdsec`, `default-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain` as skfenceha does (rate limit always on, as skfence's `default`). |
 | `SECURITY_HEADERS` | map | unset | As skfenceha: replaces the `default-security-headers` options entirely. Unset keeps skfence's current options, including its CSP. |
 | `EXTRA_NETWORKS` | list of `{name, subnet}` | `[]` | Each is appended to `app_networks` (created idempotently by `create_networks.yml`) and to the `traefik` service's networks as external. |
+| `SKAPP_ROUTES_ENABLED` | bool | `false` | Passes `[skapp-]` as `extra_dynamic_reserved_prefixes`, so an `EXTRA_DYNAMIC_FILES` dest named `skapp-*.yml` is refused. Off: rendering and checks unchanged. |
 
 Not ported (not needed): `WHITELIST_IPS`, `RATE_LIMIT_ENABLED`, `CORS_ALLOWED_ORIGINS`,
 `GZIP_COMPRESS`, `ROUTER_CERT_RESOLVER`, `ACCESS_LOG_HEADERS`, `MAIL_ENTRYPOINTS`,
@@ -284,14 +285,14 @@ it changes, as they are on its base commit, to `v1/tests/fixtures/skfence-legacy
 a later PR that changes legacy rendering on purpose updates that copy in the same
 PR); `sso` mode without the middleware fails the play; `PRIVATE_CLIENT_CIDRS` renders
 no `ipStrategy`; `DROP_FORWARDED_HEADERS` renders on `websecure` before router
-middlewares; a dest named `skapp-*.yml` in `EXTRA_DYNAMIC_FILES` is refused. Render gate: extend
+middlewares; with `SKAPP_ROUTES_ENABLED` on, a dest named `skapp-*.yml` in `EXTRA_DYNAMIC_FILES` is refused, and with it off rendering is unchanged. Render gate: extend
 `v1/tests/render/vars/skfence.set.yml`. Lab: an `sso` route redirects to sign-in and
 passes after login; the Authentik login page renders under skfence's CSP (if it does
 not, document it and have the starter set `SECURITY_HEADERS`); with the door subnet
 trusted and the starter's drop list, a request with a forged `X-Forwarded-Uri` (and
 `-Method`, `-Host`) never reaches the outpost with the forged value (a recording
-stand-in for the outpost shows the real URI), and a forged `X-Forwarded-Proto: http`
-arrives at the app as `https`.
+stand-in for the outpost shows the real URI), and, in SE-09's live proof only (the lab stub is not Cloudflare and Traefik keeps the
+header from a trusted peer), a forged `X-Forwarded-Proto: http` arrives at the app as `https`.
 
 ### 4.2 SE-02: skdoor (Cloudflare door: tunnel and DNS)
 
@@ -533,7 +534,10 @@ Unknown keys are refused. `ports` is never accepted: apps are reached only throu
 sksec's `sksec.yml`): the router as above and a service `http://<HOST_GATEWAY>:<port>`.
 The process should listen on the `docker_gwbridge` gateway address (the
 `HOST_GATEWAY` the play read; `sk-estate app add --kind host` prints it). That address
-is reachable only from containers, so the edge and its gate are the only way in. A
+is reachable only from containers when skhostfw is on (Linux accepts a packet for any
+local address on any interface, so without the firewall a LAN neighbour with a route to
+that address can reach it), so then the edge and its gate are the only way in;
+`host_apps.bind` warns whenever a host app exists and the firewall is disabled. A
 process on `127.0.0.1` only is unreachable from the edge, and `doctor` says so
 (`host_apps.bind` fails). A process on `0.0.0.0` or `::` works but `host_apps.bind`
 warns: with skhostfw on it is closed to outside and tailnet peers, without skhostfw it
@@ -682,7 +686,7 @@ How settings become role keys (the generated vaults), main entries:
 
 | Role | Keys set by sk-estate |
 |---|---|
-| skfence | `ACME_ENABLED: true`, `CLOUDFLARE_EMAIL`, `CLOUDFLARE_DNS_API_TOKEN` (= `cloudflare_acme_token`, never the API token), `CROWDSEC_ENABLED` (false until the shield step is done), `SSO_MIDDLEWARE_ENABLED: true`, `SHARED_CHAINS_ENABLED: true`, `DASHBOARD_AUTH_MODE: sso`, `DASHBOARD_HOST`, `DASHBOARD_CLIENT_CIDRS` (= `private_client_cidrs` when Tailscale is on), `PRIVATE_CLIENT_CIDRS`, `DROP_FORWARDED_HEADERS` (the seven headers of D3); tunnel: `TRUSTED_PROXIES`, `EXTRA_NETWORKS` |
+| skfence | `ACME_ENABLED: true`, `CLOUDFLARE_EMAIL`, `CLOUDFLARE_DNS_API_TOKEN` (= `cloudflare_acme_token`, never the API token), `CROWDSEC_ENABLED` (false until the shield step is done), `SSO_MIDDLEWARE_ENABLED: true`, `SHARED_CHAINS_ENABLED: true`, `DASHBOARD_AUTH_MODE: sso`, `DASHBOARD_HOST`, `DASHBOARD_CLIENT_CIDRS` (= `private_client_cidrs` when Tailscale is on), `PRIVATE_CLIENT_CIDRS`, `DROP_FORWARDED_HEADERS` (the seven headers of D3), `SKAPP_ROUTES_ENABLED: true`; tunnel: `TRUSTED_PROXIES`, `EXTRA_NETWORKS` |
 | sksec | `ALLOWLIST_CIDRS`; tunnel: `BOUNCER_TRUSTED_PROXIES` |
 | sksso | `CLUSTERNAME`, `DOMAIN`, `CLOUDFLARED` (flat), `placement_use_worker_constraint: false`, `IMAGE`, `postgres_user`, `postgres_password`, `authentik_secret_key`, `router_middlewares: [default@file]`, `api_token`, `extra_env` (bootstrap email, password, token) |
 | skdoor | `MODE` (`tunnel` or `dns`), `TUNNEL_SOURCE`, `CLOUDFLARE_API_TOKEN` (= `cloudflare_api_token`), `TUNNEL_TOKEN`, `HOSTS`, `PRIVATE_ADDRESS_*`, `PUBLIC_ADDRESS_*` |
@@ -960,6 +964,11 @@ Shared files and how they merge:
 
 ## 7. Known limits (to document, not hide)
 
+- `X-Forwarded-For` behind the tunnel: Cloudflare appends the visitor, so the leftmost
+  entries are visitor-controlled. CrowdSec and the bouncer read the rightmost trusted
+  entry; an app that reads the leftmost entry can be fooled.
+- skapp secrets are versioned (`skapp-<name>-<env>-<var>-<hash>`); the play removes the
+  versions no service uses any more after a rotation, as skdoor does.
 - Cloudflare's free plan caps a proxied request body at 100 MB and times out an origin
   response after 100 seconds. Large uploads and long requests belong on `tailnet` or a
   `direct` server.
