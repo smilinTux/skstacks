@@ -29,7 +29,7 @@ Contents: 1 decisions, 2 verified facts and corrections, 3 decisions with reason
 | Tailscale on the host or as a container | Host package from the vendor apt repository, version pinned and held (new role `sktailnet`). |
 | Tunnel created by API or pasted token | API first (`skdoor.TUNNEL_SOURCE: api`), pasted dashboard token as fallback (`token`). Both run the same connector with `--token-file` from a Swarm secret. |
 | Names | `sk-estate` (tool), `skdoor` (Cloudflare door: tunnel and DNS), `skapp` (bring your own app). New: `sktailnet` (host Tailscale), `skhostfw` (host firewall). None collides with anything in the repo (`git grep` at `062b8b20`). |
-| Host firewall | nftables, own table `inet skhostfw`, hooked before Docker's chains. Never touches Docker's chains or `DOCKER-USER`, never `flush ruleset`. Applied in every starter profile. |
+| Host firewall | nftables, own table `inet skhostfw`, hooked before Docker's chains. Never touches Docker's chains or `DOCKER-USER`, never `flush ruleset`. Applied in every starter profile, mandatory in `tailnet`. The tailnet interface is not trusted: only 80, 443, SSH and explicit extras are open on it. |
 | Sample app | An skapp app file (`apps/hello.yml`, `traefik/whoami` by digest). The existing `skwhoami` role is not usable on the starter (section 2). |
 | Bootstrap path | `sk-estate` calls `ansible-playbook` directly with its own lock. It does not wrap `tools/skstacks-deploy` (needs `sk-lock`, which is not in this repo, and fails closed without a snapshot hook). It reuses `probe.yml` `http_checks` for verification. |
 | Supported hosts | Ubuntu 24.04 LTS and Debian 13, x86_64 and aarch64. Debian 12 is dropped (Python 3.11; the pinned controller needs 3.12). |
@@ -58,7 +58,7 @@ Facts the spec relies on, checked in the tree:
 
 Corrections to the spec (also written into the session `SPEC.md` as "Amended by SE-00"):
 
-- "`TRUSTED_PROXIES` set to exactly the connector's source address": Swarm has no static task addresses. The connector gets its own `/28` overlay network that only it and Traefik join, and the trusted range is that subnet (D3).
+- "`TRUSTED_PROXIES` set to exactly the connector's source address": Swarm has no static task addresses. The connector gets its own `/24` overlay network that only it and Traefik join, and the trusted range is that subnet (D3).
 - "one Cloudflare API token (DNS edit + Tunnel edit on one zone)": Tunnel permission is account-scoped. The token needs Account / Cloudflare Tunnel / Edit, Zone / DNS / Edit and Zone / Zone / Read, limited to one account and one zone.
 - "Uses ... `skstacks-deploy` where an app has a `probe.yml`": not used (fact 10, D10).
 - "Debian 12 or 13": Debian 13 only (fact 15).
@@ -132,13 +132,22 @@ What a tunnel visitor can do, and what stops it:
 - Forge `X-Forwarded-For: 100.64.1.1`. Traefik keeps it in the header (the connector
   is trusted), CrowdSec reads it for bans, but `ClientIP` and the allow list do not
   read it.
-- Forge `X-Forwarded-Host`. Dropped at the entrypoint (`DROP_FORWARDED_HEADERS`).
+- Forge `X-Forwarded-Host`, `-Uri`, `-Method`, `-Prefix`, `-Port`, `-Server` or
+  `X-Real-Ip`. Dropped at the entrypoint (`DROP_FORWARDED_HEADERS`, D3), so forwardAuth
+  and the app never see them.
 
 What a direct-profile attacker can do: send a packet with a `100.64.0.0/10` source to
 the public address. A TCP handshake needs the reply, which routes into `tailscale0`,
 so the connection never completes. The host firewall also drops any tailnet source
 address that arrives on an interface other than the tailnet one (`skhostfw`
 anti-spoof rule), before Docker's DNAT.
+
+What a tailnet peer can do: reach the node's tailnet address, which is every
+interface's listeners. skhostfw therefore does not trust the tailnet interface: on it
+only 80, 443, SSH (per `SSH_ALLOW_FROM`) and `EXTRA_ALLOW` entries are accepted, so
+8082, the Swarm ports (2377, 7946, 4789: VXLAN into unencrypted overlays) and host
+apps stay closed to tailnet peers. Host-kind apps listen on the `docker_gwbridge`
+gateway address, not `0.0.0.0`, so the edge (and its gate) is the only way in.
 
 Tailnet clients reach `https://<private host>/` on port 443 of the node's tailnet
 address. Host-mode publishing DNATs that to Traefik and keeps the source address, so
@@ -150,17 +159,35 @@ written into both `skfence.PRIVATE_CLIENT_CIDRS` and `skapp.PRIVATE_CLIENT_CIDRS
 A test in SE-03's lab proof sends forged `Host`, forged SNI and forged
 `X-Forwarded-For` through the tunnel stub and expects 404.
 
-### D3. The connector's source address: a dedicated `/28` overlay
+### D3. The connector's source address: a dedicated overlay
 
 The connector runs as a Swarm service on its own overlay network `cloud-door-<env>`,
 which Traefik also joins (`skfence.EXTRA_NETWORKS`). Its origin is the Traefik
 service by Swarm DNS (`https://skfence-<env>_traefik:443`). Inside an overlay the
 virtual IP load balancer rewrites only the destination, so Traefik sees the
 connector task's address on that network. The trusted range is the whole subnet:
-only the connector and Traefik are attached. Subnets (free in
-`v1/ansible/shared/networks`): `172.16.196.0/28` prod, `172.16.196.16/28` staging,
-`172.16.196.32/28` dev. Running the connector on the host network instead would make
-the source the `docker_gwbridge` gateway, whose address varies by host.
+only the connector and Traefik are attached. Subnets (free `/24`s in
+`v1/ansible/shared/networks`): `172.16.196.0/24` prod, `172.16.197.0/24` staging,
+`172.16.198.0/24` dev. A `/24` per env, not a `/28`: Swarm releases task addresses
+lazily and the network also holds a VIP, a load balancer endpoint and the `doctor`
+probe containers, so a `/28` (11 usable) runs out on a few redeploys. Running the
+connector on the host network instead would make the source the `docker_gwbridge`
+gateway, whose address varies by host.
+
+What Traefik keeps from a trusted peer: with the door subnet in `TRUSTED_PROXIES`,
+Traefik keeps every `X-Forwarded-*` header the connector passes on, and the connector
+passes on what the visitor sent. Cloudflare overwrites `X-Forwarded-For` and
+`X-Forwarded-Proto`; it does not overwrite the others. The copied `authentik`
+middleware has `trustForwardHeader: true`, so a forged `X-Forwarded-Uri`,
+`-Method` or `-Host` would reach the outpost, and Authentik matches its skip-path
+rules on `X-Forwarded-Uri`. The starter therefore drops, at the `websecure`
+entrypoint before any router middleware, `X-Forwarded-Host`, `X-Forwarded-Uri`,
+`X-Forwarded-Method`, `X-Forwarded-Prefix`, `X-Forwarded-Port`, `X-Forwarded-Server`
+and `X-Real-Ip`. forwardAuth then derives method, host and URI from the request
+itself. `X-Forwarded-Proto` is kept: Cloudflare sets it to the visitor's scheme and
+the tunnel only carries HTTPS, apps need it, and dropping it would also remove
+Traefik's own value. `X-Forwarded-For` is kept (it is the client address). The lab
+proves both (section 9).
 
 ### D4. Tunnel by API, token as fallback
 
@@ -251,12 +278,20 @@ Not ported (not needed): `WHITELIST_IPS`, `RATE_LIMIT_ENABLED`, `CORS_ALLOWED_OR
 worker tuning.
 
 Tests (new files, existing skfence tests untouched): every knob on and off in dev,
-staging and prod; with none set, every rendered file byte-identical to `062b8b20`
-(fixture captured from that commit); `sso` mode without the middleware fails the
-play; `PRIVATE_CLIENT_CIDRS` renders no `ipStrategy`. Render gate: extend
+staging and prod; with none set, every rendered file byte-identical to the
+pre-change templates rendered from the same vars at HEAD (SE-01 copies the templates
+it changes, as they are on its base commit, to `v1/tests/fixtures/skfence-legacy/`;
+a later PR that changes legacy rendering on purpose updates that copy in the same
+PR); `sso` mode without the middleware fails the play; `PRIVATE_CLIENT_CIDRS` renders
+no `ipStrategy`; `DROP_FORWARDED_HEADERS` renders on `websecure` before router
+middlewares; a dest named `skapp-*.yml` in `EXTRA_DYNAMIC_FILES` is refused. Render gate: extend
 `v1/tests/render/vars/skfence.set.yml`. Lab: an `sso` route redirects to sign-in and
 passes after login; the Authentik login page renders under skfence's CSP (if it does
-not, document it and have the starter set `SECURITY_HEADERS`).
+not, document it and have the starter set `SECURITY_HEADERS`); with the door subnet
+trusted and the starter's drop list, a request with a forged `X-Forwarded-Uri` (and
+`-Method`, `-Host`) never reaches the outpost with the forged value (a recording
+stand-in for the outpost shows the real URI), and a forged `X-Forwarded-Proto: http`
+arrives at the app as `https`.
 
 ### 4.2 SE-02: skdoor (Cloudflare door: tunnel and DNS)
 
@@ -270,7 +305,7 @@ New role `v1/ansible/optional/skdoor`: `deploy_skdoor-{dev,staging,prod}.yml`,
 |---|---|---|---|
 | `MODE` | `tunnel`, `dns` | `tunnel` | `tunnel`: connector, ingress, DNS. `dns`: DNS records only, no stack (direct and tailnet profiles). |
 | `TUNNEL_SOURCE` | `api`, `token` | `api` | D4. |
-| `CLOUDFLARE_API_TOKEN` | secret | required | Account Tunnel Edit (tunnel mode), Zone DNS Edit, Zone Read. |
+| `CLOUDFLARE_API_TOKEN` | secret | required | Account Tunnel Edit (tunnel mode only), Zone DNS Edit, Zone Read. Never given to skfence: the ACME token is a separate, DNS-only one (section 4.6). |
 | `TUNNEL_TOKEN` | secret | required with `token` | The dashboard token. |
 | `TUNNEL_NAME` | string | `skdoor-<cluster_name>-<env>` | Idempotency key for the tunnel. |
 | `ZONE` | string | `DOMAIN` | Zone name. |
@@ -364,7 +399,9 @@ render tests (ingress never contains a private or private-sso host and ends with
 
 TRUSTED_PROXIES wiring (written by `sk-estate`, documented in the skdoor README for
 hand-built estates): `skfence.TRUSTED_PROXIES: [<door subnet>]`,
-`skfence.DROP_FORWARDED_HEADERS: [X-Forwarded-Host]`,
+`skfence.DROP_FORWARDED_HEADERS: [X-Forwarded-Host, X-Forwarded-Uri,
+X-Forwarded-Method, X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server,
+X-Real-Ip]` (D3; the starter sets this list in every profile),
 `skfence.EXTRA_NETWORKS: [{name: cloud-door-<env>, subnet: <door subnet>}]`,
 `sksec.BOUNCER_TRUSTED_PROXIES: [<cloud-public subnet>, <sksec subnet>, <door subnet>]`,
 `sksec.ALLOWLIST_CIDRS`: loopback, RFC 1918, `100.64.0.0/10`, `fd7a:115c:a1e0::/48`.
@@ -413,9 +450,11 @@ New role `v1/ansible/optional/skhostfw`, triad with `# skstacks: every-node`. Va
 | `SSH_PORT` | int | `22` | |
 | `SSH_ALLOW_FROM` | `any`, `tailnet` | `any` | `tailnet`: SSH only on the tailnet interface. The play refuses unless sktailnet's facts say `Running`. |
 | `TAILNET_INTERFACE` | string | `tailscale0` | |
-| `TAILNET_CIDRS` | list | `[100.64.0.0/10, fd7a:115c:a1e0::/48]` | Anti-spoof: dropped in prerouting (priority raw) when they arrive on any other interface, only when the tailnet interface exists. |
-| `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | Plus the tailnet interface. New connections from these are accepted. |
-| `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | |
+| `TAILNET_ENABLED` | bool | `false` | `sk-estate` sets it to `tailscale.enabled`. True: the anti-spoof rules and the tailnet port rules are rendered. They are rendered whenever this is true, not when the interface exists: the unit runs before `tailscale0` does, and `iifname` is a string match that needs no interface. |
+| `TAILNET_CIDRS` | list | `[100.64.0.0/10, fd7a:115c:a1e0::/48]` | Anti-spoof: dropped in prerouting (priority raw) when they arrive with `iifname != TAILNET_INTERFACE`. |
+| `TAILNET_TCP_PORTS` | list of int | `[80, 443]` | The only new TCP connections accepted on the tailnet interface (input, and forward by `ct original proto-dst`), besides SSH and `EXTRA_ALLOW`. |
+| `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | New connections from these are accepted. Never the tailnet interface (the play refuses it): a tailnet includes shared-in devices and can carry traffic forwarded by any node. |
+| `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | `from`: `any`, `tailnet` (the tailnet interface only) or a CIDR. |
 | `STATE` | `present`, `absent` | `present` | `absent` deletes the table and the unit. |
 
 Files: `/etc/skhostfw/skhostfw.nft` (root 0600, starts with `table inet skhostfw`,
@@ -423,10 +462,15 @@ Files: `/etc/skhostfw/skhostfw.nft` (root 0600, starts with `table inet skhostfw
 re-runnable) and `/etc/systemd/system/skhostfw.service` (oneshot, `RemainAfterExit`,
 `Before=network-pre.target`, `ExecStop` deletes the table). Chains: `prerouting`
 (raw, anti-spoof), `input` and `forward` at `filter - 10`: established and related
-accepted, trusted interfaces accepted, ICMP and ICMPv6 accepted, SSH per
-`SSH_ALLOW_FROM`, UDP 41641 (Tailscale direct) accepted, `PUBLIC_TCP_PORTS` accepted,
-every other new connection dropped. This closes 8082, the Swarm ports (2377, 7946,
-4789) and any later published port to the outside. Never edits Docker's chains or
+accepted, trusted interfaces accepted, ICMP and ICMPv6 accepted, DHCP replies accepted
+explicitly (`udp sport 67 udp dport 68`, and `ip6 saddr fe80::/10 udp sport 547 udp
+dport 546`: a reply from a server to a broadcast or multicast request is not reliably
+matched by conntrack as related, so established and related alone is not enough),
+SSH per `SSH_ALLOW_FROM`, UDP 41641 (Tailscale direct) accepted, `PUBLIC_TCP_PORTS`
+accepted, on the tailnet interface `TAILNET_TCP_PORTS` accepted, `EXTRA_ALLOW` per
+its `from`, every other new connection dropped. This closes 8082, the Swarm ports
+(2377, 7946, 4789), host apps and any later published port to the outside and to
+tailnet peers. Never edits Docker's chains or
 `DOCKER-USER`, never `flush ruleset`; the play warns when `nftables.service` is enabled
 with a `flush ruleset` config, and when UFW is active.
 
@@ -469,7 +513,8 @@ means valid):
 | `hostname` | string | `name` | one DNS label; the FQDN follows D1 |
 | `health` | string | none | a path starting with `/`; becomes the Traefik load balancer health check and a `doctor` probe |
 | `env` | map string to string | `{}` | keys `^[A-Z_][A-Z0-9_]*$`; a key that looks like a secret (`password`, `secret`, `token`, `key`) is refused: use `secrets` |
-| `secrets` | list of string | `[]` | names; values from `skapp.apps.<name>.secrets` in the vault, delivered through a root 0600 env file |
+| `secrets` | list of string | `[]` | container only; names; values from `skapp.apps.<name>.secrets` in the vault. Each becomes a Swarm secret `skapp-<name>-<env>-<var>-<hash>` mounted at `/run/secrets/<VAR>`, and the service gets `<VAR>_FILE=/run/secrets/<VAR>` (the `_FILE` convention many images follow), so no value appears in `docker service inspect`. |
+| `secret_env` | bool | `false` | container only; opt-in for an image without `_FILE` support: the values are also set as plain `<VAR>` environment entries, which `docker service inspect` shows (section 7). |
 | `volumes` | list of string | `[]` | `<subdir>:<container path>[:ro]`; host side always `/var/data/skapp-<env>/<name>/<subdir>`; `subdir` `^[a-z0-9][a-z0-9._-]*$`; container only |
 | `command` | list of string | none | container only; must not contain a secret value |
 | `replicas` | int | `1` | 0 to 3, container only |
@@ -486,9 +531,13 @@ Unknown keys are refused. `ports` is never accepted: apps are reached only throu
 `host` wiring: no Swarm service. The play writes
 `/var/data/config/skfence-<env>/dynamic/skapp-<name>.yml` (file provider, same dir as
 sksec's `sksec.yml`): the router as above and a service `http://<HOST_GATEWAY>:<port>`.
-The process must listen on `0.0.0.0`, `::` or the `docker_gwbridge` gateway; a process
-on `127.0.0.1` only is unreachable from the edge, and `doctor` says so. With
-skhostfw on, a `0.0.0.0` listener is not reachable from outside.
+The process should listen on the `docker_gwbridge` gateway address (the
+`HOST_GATEWAY` the play read; `sk-estate app add --kind host` prints it). That address
+is reachable only from containers, so the edge and its gate are the only way in. A
+process on `127.0.0.1` only is unreachable from the edge, and `doctor` says so
+(`host_apps.bind` fails). A process on `0.0.0.0` or `::` works but `host_apps.bind`
+warns: with skhostfw on it is closed to outside and tailnet peers, without skhostfw it
+is open to them and bypasses the gate.
 
 Visibility mapping:
 
@@ -500,11 +549,35 @@ Visibility mapping:
 | `private-sso` | as `private` | `private-allowlist@file`, `default@file`, `authentik@file` | never | tailnet address |
 
 Effective visibility, decided in the play from its own vault so the app file never
-changes: with `TAILNET_ONLY: true` (set by `sk-estate` in the `tailnet` profile), `sso`
+changes, by one function both the play and `sk-estate` call:
+`app_schema.effective_visibility(visibility, tailnet_only, private_cidrs) -> (str | None, str | None)`,
+returning `(effective, None)` or `(None, error)`. The rules: with `TAILNET_ONLY: true` (set by `sk-estate` in the `tailnet` profile), `sso`
 becomes `private-sso`, `private` stays, and `public` is refused; with
 `PRIVATE_CLIENT_CIDRS: []` (set by `sk-estate` in `direct` without Tailscale),
-`private` and `private-sso` are refused. `sk-estate` applies the same mapping when it
-writes `skdoor.HOSTS`, so DNS and ingress always match the router. Before deploying, the play checks
+`private` and `private-sso` are refused. `sk-estate` (SE-06b) imports the same
+function when it writes `skdoor.HOSTS`, so DNS and ingress always match the router;
+there is no second copy of the rules.
+
+How `tools/sk_estate` imports a module from `v1/ansible/optional/skapp/`: it is not a
+package path, so `sk_estate/framework.py` (SE-06a) resolves the framework root as
+`Path(os.environ.get("SK_ESTATE_FRAMEWORK_ROOT", Path(__file__).resolve().parents[2]))`
+(the same pattern as `FRAMEWORK_ROOT` in `tools/skstacks_deploy.py`) and loads
+`<root>/v1/ansible/optional/skapp/app_schema.py` with
+`importlib.util.spec_from_file_location("skstacks_app_schema", path)`. In an instance
+`sk-estate` runs from `<instance>/framework/tools/`, so the root is the
+`framework/` submodule at `framework_ref`, the same tree the play runs. In tests
+(`tools/test_sk_estate_*.py`, CI `tools-tests`, a full checkout) the root is the
+repo checkout itself; tests that need a fake schema set `SK_ESTATE_FRAMEWORK_ROOT`.
+The play runs the same file as `python3 {{ playbook_dir }}/app_schema.py`.
+
+skfence must not let `EXTRA_DYNAMIC_FILES` overwrite a host app's route: SE-01 adds an
+`extra_dynamic_reserved_prefixes` input to
+`v1/ansible/shared/tasks/render_extra_dynamic_files.yml` (default `[]`, so
+skfenceha's rendering and checks are unchanged), and skfence's plays pass
+`[skapp-]`, so a dest named `skapp-*.yml` is refused. That is the one edge for existing skfence
+estates: an instance that already ships an `EXTRA_DYNAMIC_FILES` dest starting with
+`skapp-` fails the play until it renames it. SE-01's CHANGELOG entry carries that as
+its **Instance action**; no known instance uses the prefix (the role is new). Before deploying, the play checks
 that skfence's rendered `middlewares.yml` defines every middleware the router names
 and refuses otherwise. Sample app: `templates/config-repo/starter/apps/hello.yml.example`,
 `image: traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44`
@@ -591,13 +664,16 @@ cluster_name=<cluster_name>
 | `tailscale.hostname` | string | `""` | |
 | `tailscale.accept_dns` | bool | `false` | |
 | `ssh.tailnet_only` | bool | `false` | requires `tailscale.enabled` |
-| `firewall.enabled` | bool | `true` | |
+| `firewall.enabled` | bool | `true` | must be `true` in `tailnet` (exit 65 otherwise): there `sso.<domain>` is private by DNS and the firewall only, because the sksso router has no `ClientIP` rule |
 | `public_address.ipv4` / `.ipv6` | string | `""` | direct: required, or `auto` (the default route's address) |
 | `private_client_cidrs` | list | `[100.64.0.0/10, fd7a:115c:a1e0::/48]` | |
+| `swarm.default_addr_pool` | CIDR | `""` (Docker's `10.0.0.0/8`) | passed to `docker swarm init --default-addr-pool`; required when a host address or route is inside `10.0.0.0/8` (preflight `net.subnets`) |
 | `dashboard.label` | string | `traefik` | one label |
 | `overrides` | map role to map | `{}` | non-secret role keys merged last (advanced) |
 
-`secrets.vault.yml` keys: `cloudflare_api_token`, `cloudflare_tunnel_token` (token
+`secrets.vault.yml` keys: `cloudflare_api_token` (skdoor and the tool only: Tunnel
+Edit in tunnel mode, Zone DNS Edit, Zone Read), `cloudflare_acme_token` (skfence only:
+Zone DNS Edit on the one zone, nothing else), `cloudflare_tunnel_token` (token
 mode), `tailscale_auth_key` (authkey mode), `sksso_postgres_password`,
 `sksso_secret_key`, `sksso_bootstrap_password`, `sksso_bootstrap_token`,
 `skapp: {<app>: {<VAR>: <value>}}`. Never regenerated once present.
@@ -606,16 +682,27 @@ How settings become role keys (the generated vaults), main entries:
 
 | Role | Keys set by sk-estate |
 |---|---|
-| skfence | `ACME_ENABLED: true`, `CLOUDFLARE_EMAIL`, `CLOUDFLARE_DNS_API_TOKEN`, `CROWDSEC_ENABLED` (false until the shield step is done), `SSO_MIDDLEWARE_ENABLED: true`, `SHARED_CHAINS_ENABLED: true`, `DASHBOARD_AUTH_MODE: sso`, `DASHBOARD_HOST`, `DASHBOARD_CLIENT_CIDRS` (= `private_client_cidrs` when Tailscale is on), `PRIVATE_CLIENT_CIDRS`, `DROP_FORWARDED_HEADERS: [X-Forwarded-Host]`; tunnel: `TRUSTED_PROXIES`, `EXTRA_NETWORKS` |
+| skfence | `ACME_ENABLED: true`, `CLOUDFLARE_EMAIL`, `CLOUDFLARE_DNS_API_TOKEN` (= `cloudflare_acme_token`, never the API token), `CROWDSEC_ENABLED` (false until the shield step is done), `SSO_MIDDLEWARE_ENABLED: true`, `SHARED_CHAINS_ENABLED: true`, `DASHBOARD_AUTH_MODE: sso`, `DASHBOARD_HOST`, `DASHBOARD_CLIENT_CIDRS` (= `private_client_cidrs` when Tailscale is on), `PRIVATE_CLIENT_CIDRS`, `DROP_FORWARDED_HEADERS` (the seven headers of D3); tunnel: `TRUSTED_PROXIES`, `EXTRA_NETWORKS` |
 | sksec | `ALLOWLIST_CIDRS`; tunnel: `BOUNCER_TRUSTED_PROXIES` |
 | sksso | `CLUSTERNAME`, `DOMAIN`, `CLOUDFLARED` (flat), `placement_use_worker_constraint: false`, `IMAGE`, `postgres_user`, `postgres_password`, `authentik_secret_key`, `router_middlewares: [default@file]`, `api_token`, `extra_env` (bootstrap email, password, token) |
-| skdoor | `MODE` (`tunnel` or `dns`), `TUNNEL_SOURCE`, `CLOUDFLARE_API_TOKEN`, `TUNNEL_TOKEN`, `HOSTS`, `PRIVATE_ADDRESS_*`, `PUBLIC_ADDRESS_*` |
+| skdoor | `MODE` (`tunnel` or `dns`), `TUNNEL_SOURCE`, `CLOUDFLARE_API_TOKEN` (= `cloudflare_api_token`), `TUNNEL_TOKEN`, `HOSTS`, `PRIVATE_ADDRESS_*`, `PUBLIC_ADDRESS_*` |
 | sktailnet | `LOGIN_MODE`, `AUTH_KEY`, `LOGIN_SERVER`, `HOSTNAME`, `ACCEPT_DNS` |
-| skhostfw | `PUBLIC_TCP_PORTS`, `SSH_ALLOW_FROM` |
+| skhostfw | `PUBLIC_TCP_PORTS`, `SSH_ALLOW_FROM`, `TAILNET_ENABLED` (= `tailscale.enabled`) |
 | skapp | `CLOUDFLARED`, `PRIVATE_CLIENT_CIDRS` (`[]` in direct without Tailscale), `TAILNET_ONLY` (tailnet), `apps.<name>.secrets` |
 
+Why the token split: skfence's socket proxy runs with `SERVICES: 1` and `SECRETS: 1`,
+so anything that reaches it can read the environment in service specs, including
+`CLOUDFLARE_DNS_API_TOKEN`. The internet-facing edge therefore only ever holds a token
+that can edit DNS in one zone; the token that can create and change tunnels stays in
+skdoor's stack and the tool.
+
 Framework hosts in `skdoor.HOSTS`: `sso.<domain>` is `public` in `tunnel` and `direct`
-(Authentik guards its own pages) and `private` in `tailnet`; the dashboard host is
+(Authentik guards its own pages) and `private` in `tailnet`. In `tailnet` that label
+means private by DNS and firewall only: the sksso router (`sksso.yml.j2`) has no
+`ClientIP` rule, so `firewall.enabled` is mandatory there (skhostfw with
+`PUBLIC_TCP_PORTS: []` leaves 443 open only on the tailnet interface). A later card
+may add `sksso.ROUTER_CLIENT_CIDRS` (default `[]`, rendering unchanged, so no rule-8
+impact) as defence in depth; worth doing, not needed for the starter; the dashboard host is
 `private-sso` when Tailscale is on, `sso` otherwise; then every app with its effective
 visibility.
 
@@ -659,8 +746,9 @@ zero-subprocess dry run on purpose: a plan without reading the host would be gue
 
 Every command requires root (exit 77): the instance is root 0700 and the vault
 password file lives in `/etc/sk-estate/`.
-`init` needs `git` and `python3 -m venv`; when missing it exits 69 naming
-`apt-get install -y git python3-venv`. `init` creates the controller venv (ansible-vault
+`init` needs `git`, `python3 -m venv` and PyYAML on the system Python (the tool reads
+YAML before any venv exists); when missing it exits 69 naming
+`apt-get install -y git python3-venv python3-yaml`. `init` creates the controller venv (ansible-vault
 is needed to encrypt), from `tools/sk_estate/requirements/` (pinned
 `ansible-core==2.21.3`, PyYAML, the Docker SDK, `requests`, the packages in
 `v1/ansible/requirements-controller.txt`, and a pinned `community.docker` and
@@ -679,7 +767,8 @@ sso:
   admin_email: admin@example.com
   admin_password_file: ""          # optional; else generated (reveal with sk-estate reveal)
 cloudflare:
-  api_token_file: /root/cf-token   # or env SK_ESTATE_CLOUDFLARE_API_TOKEN
+  api_token_file: /root/cf-token   # or env SK_ESTATE_CLOUDFLARE_API_TOKEN; tunnel, DNS, zone read
+  acme_token_file: /root/cf-acme   # or env SK_ESTATE_CLOUDFLARE_ACME_TOKEN; DNS edit, one zone
   tunnel_source: api
   tunnel_token_file: ""            # token mode; or env SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN
 tailscale:
@@ -735,17 +824,17 @@ ever appears in JSON or logs.
 | Id | Action | Verified means |
 |---|---|---|
 | `preflight` | the preflight checks | no `fail` |
-| `host.packages` | apt: `ca-certificates curl gnupg git python3-venv nftables logrotate` | `dpkg -s` each |
+| `host.packages` | apt: `ca-certificates curl gnupg git python3-venv python3-yaml nftables logrotate` | `dpkg -s` each |
 | `controller` | venv and collections | `ansible-playbook --version` equals the pin; collections listed |
 | `render` | inventory and role vaults from settings, apps, secrets | decrypt round trip equals intent; `ansible-inventory --list` parses |
 | `docker` | vendor apt repo, `docker-ce`, enabled | `docker info` server 25.0 or later |
-| `swarm` | `docker swarm init --advertise-addr <default route IPv4>` if inactive | one node, manager, active |
+| `swarm` | `docker swarm init --advertise-addr <default route IPv4>` (plus `--default-addr-pool` when `swarm.default_addr_pool` is set) if inactive | one node, manager, active |
 | `datadir` | `/var/data/{config,runtime,logs}` root 0755 | present |
 | `tailnet` | sktailnet (when enabled) | `Running`, address in `private_client_cidrs`; exit 75 on a pending login |
 | `firewall` | skhostfw (when enabled) | table present and equal to the rendered file; the SSH rule covers the current session |
 | `edge` | skfence (`CROWDSEC_ENABLED: false` on first install) | `skfence-prod_traefik` 1/1; `:8082/ping` OK; HTTPS on 127.0.0.1 answers |
 | `shield` | sksec | crowdsec 1/1; the Traefik bouncer pulled within two intervals |
-| `gate` | sksso | server, worker, postgres, redis running; `https://sso.<domain>/-/health/live/` 200 through the edge |
+| `gate` | sksso | server, worker, postgres, redis running; `curl -k --resolve sso.<domain>:443:127.0.0.1 https://sso.<domain>/-/health/live/` gives 200 through the edge (DNS does not exist yet at this step; `-k` because certificates are `doctor`'s `tls.certs`) |
 | `gate.admin` | add the bootstrap admin to `skadmin` (D11) | membership query true |
 | `edge.final` | skfence with `CROWDSEC_ENABLED: true` (and its portal tile) | `default` chain names the bouncer; a `default@file` route answers, not 403 |
 | `door` | skdoor (`tunnel` or `dns`) | connector 1/1 and `ready`; API status healthy; ingress and DNS equal the plan |
@@ -772,9 +861,17 @@ killed run is resumed by running `up --execute` again. Lock: `fcntl.flock` on
 `host.root`, `cpu.count`, `ram.total`, `disk.free`, `ports.free` (80, 443, 8082),
 `time.sync`, `net.outbound` (Docker Hub, ghcr.io, download.docker.com, github.com,
 api.cloudflare.com, the ACME directory, the Tailscale package repo and control or
-login server), `net.subnets` (no host route overlaps `172.16.0.0/16` or the
-`docker_gwbridge` range), `docker.existing` (absent, or 25.0 or later and not part of a
-multi-node swarm), `firewall.ufw` (warn when active), `cf.token`, `cf.zone`,
+login server), `net.subnets` (fail when: a host route or address overlaps
+`172.16.0.0/16` or the `docker_gwbridge` range; a host route or address overlaps
+`10.0.0.0/8`, the Swarm default pool that holds the ingress network `10.0.0.0/24`,
+and `swarm.default_addr_pool` is unset, or overlaps that pool when set; any address or
+route on an interface other than the tailnet one lies inside `private_client_cidrs`,
+as on a carrier-grade NAT ISP or with NetBird, since such a peer would pass the private
+rule), `net.tun` (`/dev/net/tun` exists, when Tailscale is enabled; fails in an LXC
+without it), `docker.existing` (absent, or 25.0 or later and not part of a
+multi-node swarm), `firewall.ufw` (warn when active), `cf.api_token` (active, has the
+scopes the profile needs), `cf.acme_token` (active, can list DNS records in the zone;
+fails when it equals the API token), `cf.zone`,
 `cf.tunnel_access` (tunnel and api), `cf.dns_access`, `dns.conflicts` (planned names
 that already have a record the kit does not own), `tailscale.control`.
 Thresholds for `ram.total`, `cpu.count` and `disk.free` come from SE-08's
@@ -782,7 +879,9 @@ measurements; until then: warn below 4 GiB RAM, fail below 3 GiB; warn below 4
 CPUs, fail below 2; warn below 20 GiB free, fail below 10 GiB.
 
 `doctor` checks: `swarm.single_node`, `services.replicas`, `images.pinned` (a running
-image with a floating tag fails), `pins.framework` (submodule at `framework_ref`),
+image with a floating tag fails; images the framework builds locally,
+`skfence-<env>-error-pages:latest` and the other `-error-pages` sidecars, are exempt
+with the same predicate as `v1/tests/test_no_latest_images.py`), `pins.framework` (submodule at `framework_ref`),
 `tls.certs` (every host serves a valid, non-self-signed certificate for its name,
 more than 14 days left), `edge.dashboard_private`, `gate.sso_up`, `gate.closed` (an
 unauthenticated request to every `sso` app gets a redirect to `sso.<domain>`),
@@ -796,8 +895,9 @@ with that address in `X-Forwarded-For`, expect 403, delete the decision, expect 
 normal answer; direct: the same from the public address; tailnet: skip),
 `shield.real_ip` (the access log records the forwarded address), `ports.listening`
 (no unexpected listener off loopback), `firewall.active`, `ssh.exposure`,
-`host_apps.bind`, `secrets.files` (vault password file 0600, vaults encrypted, rendered
-env files not world readable), `time.sync`, `disk.free`, `backups.status` (warns with
+`host_apps.bind` (fail on loopback only, warn on `0.0.0.0` or `::`),
+`secrets.files` (vault password file 0600, vaults encrypted, rendered env files not
+world readable; lists apps with `secret_env: true`), `time.sync`, `disk.free`, `backups.status` (warns with
 what is not backed up). Probe containers reuse the pinned Traefik image (it has
 `wget`); no new image.
 
@@ -830,13 +930,13 @@ has no architecture. Docker and Tailscale publish arm64 apt packages for both di
 | Card | Owns (creates or is the only editor) |
 |---|---|
 | SE-00 | `docs/starter-estate/DESIGN.md` |
-| SE-01 | `v1/ansible/core/skfence/**`; new `v1/tests/test_skfence_*` files; `v1/tests/render/vars/skfence.*.yml`; the `### skfence` section of the catalog |
+| SE-01 | `v1/ansible/core/skfence/**`; the `extra_dynamic_reserved_prefixes` input in `v1/ansible/shared/tasks/render_extra_dynamic_files.yml` (default `[]`); `v1/tests/fixtures/skfence-legacy/**`; new `v1/tests/test_skfence_*` files; `v1/tests/render/vars/skfence.*.yml`; the `### skfence` section of the catalog |
 | SE-02 | `v1/ansible/optional/skdoor/**`; `v1/tests/test_skdoor_*`; `v1/tests/fixtures/skdoor/**`; `v1/tests/render/vars/skdoor.*`; `v1/ansible/shared/networks` (regenerated for `cloud-door-*`); `### skdoor` catalog section |
 | SE-03 | `v1/ansible/optional/sktailnet/**`; its tests and render vars; `### sktailnet` |
 | SE-04 | `v1/ansible/optional/skhostfw/**`; its tests and render vars; `### skhostfw` |
 | SE-05 | `v1/ansible/optional/skapp/**` (including `app_schema.py`); its tests, render vars and fixtures; `### skapp` |
 | SE-07 | `templates/config-repo/starter/**`; the new starter section of `templates/config-repo/README.md`; a test that the examples validate (`scripts/tests/`) |
-| SE-06a | `tools/sk-estate`; `tools/sk_estate/{__init__,cli,answers,settings,secrets,vault,instance,preflight,cloudflare_ro}.py`; `tools/sk_estate/requirements/`; their tests; the `## sk-estate` section skeleton in `tools/README.md` |
+| SE-06a | `tools/sk-estate`; `tools/sk_estate/{__init__,cli,answers,settings,secrets,vault,instance,preflight,cloudflare_ro,framework}.py`; `tools/sk_estate/requirements/`; their tests; the `## sk-estate` section skeleton in `tools/README.md` |
 | SE-06b | `tools/sk_estate/{up,state}.py`, `steps/`, `authentik/`; their tests |
 | SE-06c | `tools/sk_estate/{doctor,status,apps_cmd,down}.py`; their tests |
 | SE-10 | `docs/starter-estate/QUICKSTART.md`; the agent runbook in `AGENTS.md`; README pointers; the catalog's "At a glance" table and intro list; the service list in `v1/README.md` |
@@ -875,6 +975,16 @@ Shared files and how they merge:
   `skfence.SECURITY_HEADERS` is set.
 - One node: no high availability; a reboot or Docker upgrade is downtime.
 - Backups: only sksso's local database dump; nothing leaves the machine until SE-11.
+- `private` trusts the whole tailnet. That includes devices shared into it from other
+  tailnets and anything another node forwards: a node with Funnel or `tailscale serve`
+  proxying to this host makes internet traffic arrive from a tailnet address and pass
+  the private rule. Restrict who may reach this host's 80 and 443 with tailnet access
+  rules, and do not share this node out.
+- An app with `secret_env: true` has its secret values in its service spec, readable
+  with `docker service inspect` by anyone with Docker access on the host.
+- skfence's socket proxy can read service specs, so the ACME token (DNS edit on one
+  zone) is readable by anything that reaches it. That is why it is separate from the
+  tunnel token.
 - Add-on roles without `CLOUDFLARED` cannot use flat hostnames on the starter.
 - Port 8082 (Traefik metrics and ping) is published on every interface; skhostfw
   closes it to the outside.
@@ -902,7 +1012,14 @@ Each is a done criterion for the named card:
   with `trustedIPs` set (SE-03: forged `Host`, SNI and `X-Forwarded-For` through the
   tunnel stub all get 404).
 - The connector's address seen by Traefik is on `cloud-door-<env>` (SE-02: the access
-  log `ClientHost` through the tunnel equals the forwarded client).
+  log `ClientAddr`, the connection's remote address, is inside the door subnet for a
+  request through the tunnel. `ClientHost` comes from `X-Forwarded-For` and only
+  proves the header is trusted, so it is not the check).
+- Forged forwarded headers through the tunnel are dropped or overwritten (SE-01: the
+  `X-Forwarded-Uri` and `X-Forwarded-Proto` tests in section 4.1).
+- skhostfw on the tailnet interface: from a tailnet peer, 80 and 443 open and 8082,
+  2377, 7946, 4789 and a `0.0.0.0` host listener closed; DHCPv4 and DHCPv6 leases renew
+  with the table loaded (SE-04).
 - A tailnet client's address survives host-mode DNAT (SE-03).
 - The Authentik login renders under skfence's CSP (SE-01).
 - skhostfw's drop of a published port wins over Docker's accept, before and after a
