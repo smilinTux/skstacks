@@ -281,7 +281,8 @@ The play creates `DATA_PATH` and `BACKUP_PATH` owned by `RUN_AS` but never chown
 | KE-SKTUNES-3 | Phone app refused with SSO on | ExtAuth-created account has a random password | Set a Navidrome password | RB-SKTUNES-03 |
 
 <!-- docs-evidence
-     Run from the repository root. Hermetic: repo-local, no network, no live host.
+     Executed by the docs-check gate (DOCS_FRESHNESS_STANDARD §1.3).
+     Hermetic: repo-local, no network, no live host.
 verified: 2026-12-03
 checks:
   - name: all three deploy playbooks exist
@@ -295,5 +296,5 @@ checks:
   - name: SOP has the nine required sections and a mermaid diagram
     run: f=v1/ansible/optional/sktunes/SOP.md; test "$(grep -c '^## [1-9]\. ' $f)" = 9 && grep -q 'mermaid' $f
   - name: no em or en dashes in these docs
-    run: ! grep -q $'\xe2\x80\x94\|\xe2\x80\x93' v1/ansible/optional/sktunes/README.md v1/ansible/optional/sktunes/SOP.md
+    run: if grep -q $'\xe2\x80\x94\|\xe2\x80\x93' v1/ansible/optional/sktunes/README.md v1/ansible/optional/sktunes/SOP.md docs/decisions/sktunes.md; then exit 1; fi
 -->
