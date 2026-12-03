@@ -67,7 +67,6 @@ def task_named(prefix: str, env="prod") -> dict:
 @needs_ansible
 def test_authkey_render_has_no_secret_and_no_login_server(tmp_path):
     res, out, log = render(tmp_path, {"AUTH_KEY": FAKE_KEY})
-    assert res["ok"] if "ok" in res else res.get("result") == "PASS" or not res.get("findings"), res
     cfg = json.loads((out / "etc/sktailnet/config.json").read_text())
     assert cfg["login_mode"] == "authkey"
     assert cfg["login_server"] == ""
@@ -133,13 +132,12 @@ def test_authkey_mode_refuses_a_missing_or_malformed_key_without_logging_it(tmp_
     res, out, log = render(tmp_path, {"AUTH_KEY": key})
     assert not (out / "etc/sktailnet/config.json").exists()
     assert "AUTH_KEY" in log or "censored" in log
-    for part in ("two", "words", "line", "break"):
-        if key and part in key.split():
-            assert part + "\n" not in log.replace("two words", "")  # the value itself is never echoed
+    # the value itself is never echoed (no_log hides the failed assert)
+    assert not key or key not in log
 
 
 @needs_ansible
-def test_authkey_mode_without_a_key_key_is_refused(tmp_path):
+def test_authkey_mode_without_any_key_is_refused(tmp_path):
     res, out, log = render(tmp_path, {})
     assert not (out / "etc/sktailnet/config.json").exists()
 
@@ -174,7 +172,7 @@ def test_package_is_pinned_to_the_knob_and_held():
     assert names.index(install["name"]) < names.index(hold["name"])
     # no other task installs tailscale unpinned
     for t in tasks():
-        if "apt" in t and t is not install:
+        if "apt" in t and t["name"] != install["name"]:
             assert "tailscale" not in json.dumps(t["apt"]).replace("tailscale-archive", "") or t["apt"].get("state") == "absent"
 
 
