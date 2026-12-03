@@ -112,7 +112,6 @@ def test_long_running_services_restart_on_any_exit_where_the_budget_was():
         ("optional/skgallery/src/config/skgallery/skgallery.yml.j2", "immich-machine-learning"),
         ("optional/skgallery/src/config/skgallery/skgallery.yml.j2", "redis"),
         ("optional/skgallery/src/config/skgallery/skgallery.yml.j2", "database"),
-        ("optional/skgraph/src/config/skgraph/skgraph.yml.j2", "falkordb"),
         ("optional/skmail/src/config/skmail/skmail.yml.j2", "mail-web"),
         ("optional/skmail/src/config/skmail/skmail.yml.j2", "skmail"),
         ("optional/skorch/src/config/skorch/skorch.yml.j2", "postgres"),

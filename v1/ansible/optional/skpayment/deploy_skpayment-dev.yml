@@ -189,7 +189,7 @@
     - name: Fail closed on a local data path without a pinned data node
       # A path outside /var/data is local disk on one node: without DATA_NODE
       # swarm may reschedule the service elsewhere onto an empty directory
-      # (an empty customer database). Same rule as skgraph/skvector.
+      # (an empty customer database). Same rule as skvector.
       assert:
         that:
           - (skp_data_node | length > 0) or skp_data_path.startswith('/var/data/')

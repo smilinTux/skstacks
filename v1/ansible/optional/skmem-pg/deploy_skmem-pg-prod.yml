@@ -14,7 +14,7 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ---
-# skmem-pg swarm deploy (prod) — adapted from optional/skgraph SOP.
+# skmem-pg swarm deploy (prod).
 # TODO before deploy: register skmem-pg-prod overlay subnet in shared/networks (pick a free /24);
 # add skmem_pg_password to the SERVICE prod_vault; ensure image is pullable on swarm nodes.
 - import_playbook: ../../shared/meta/skstack-header.yml
@@ -42,7 +42,7 @@
     - name: Load vault file
       include_vars: "{{ vault_file_path }}"
       when: vault_file_path is defined
-    - name: Define network variables (⚠️ TODO register subnet in shared/networks — placeholder)
+    - name: Define network variables (⚠️ TODO register subnet in shared/networks, placeholder)
       set_fact:
         app_networks: "{{ skmem_pg.networks | default([
           { 'name': 'skmem-pg-prod', 'subnet': '172.16.115.0/24', 'driver': 'overlay', 'attachable': true },

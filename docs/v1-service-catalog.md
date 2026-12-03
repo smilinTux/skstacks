@@ -2,7 +2,7 @@
 
 v1 is the Docker Swarm + Ansible framework the current production clusters run
 on (see `v1/README.md` for the instance contract: inventory, vault layout,
-`/var/data` requirement). It grew from a handful of services to **31** across
+`/var/data` requirement). It grew from a handful of services to **38** across
 four tiers of work landing in quick succession, so this catalog is the single
 place to see what exists, what it needs, and how to deploy it.
 
@@ -50,7 +50,6 @@ tag yet.
 | [skform](#skform) | optional | OpenTofu CLI container (idle, `docker exec`-driven) | OpenTofu `1.10.7` | skstor (only if remote state) | none (no Traefik) | `skform-<env>/{state,workspaces,plugins}` | `STATE_BACKEND_TYPE`/`PATH`, `CLUSTERNAME`, `DOMAIN` | per-provider `PROVIDER_*_ENABLED` | v2.15.0 |
 | [skgallery](#skgallery) | optional | Immich photo/video management | Immich `v3.4.2` + pgvector/vectorchord Postgres | none | `skgallery[-env].<cluster>.<domain>` | `skgallery-<env>/{upload,thumbs,profile,model-cache}` | `DB_PASSWORD`, `CLUSTERNAME`, `DOMAIN` | `OAUTH_ENABLED`/`SMTP_ENABLED` (false) | pending |
 | [skgit](#skgit) | optional | Forgejo git + CI runners | Forgejo `17.0.2`, runner `11.1.2` | none | `skgit[-env].<cluster>.<domain>`, ssh `:222` | `skgit-<env>/{data,config}`, `runtime/skgit-<env>/{dind-data,runner-data}` | `POSTGRES_PASSWORD`, `SHARED_SECRET`, `SECRET_KEY`, `ADMIN_EMAIL`/`PASSWORD` | Actions runner only if `SKGIT_DIND_NODE` set | pending |
-| [skgraph](#skgraph) | optional | FalkorDB graph database (Redis protocol) | FalkorDB `v4.18.8` | none | `:16379` via ingress mesh (Redis protocol, no UI) | `skgraph-<env>/data` | `FALKORDB_PASSWORD`, `CLUSTERNAME`, `DOMAIN` | none notable | **v2.11.0** |
 | [skgym](#skgym) | optional | openGym gym and body-weight tracker (passkeys, PWA) | openGym `1.4.5` api + web (upstream, digest-pinned) | skfence or skfenceha | `skgym[-env].<cluster>.<domain>` | `skgym-<env>/{data,backup}` | `SESSION_SECRET` | `INVITE_ONLY` (false), `SSO_MIDDLEWARE` (none), `DATA_NODE` (floating), `BACKUP_ENABLED` (true) | pending |
 | [skhome](#skhome) | optional | HomeCenter home/property/vehicle/health manager | HomeCenter `3.3.0` app (upstream, digest-pinned) | skfence or skfenceha; sksso for default `AUTH_MODE: sso` | `skhome[-env].<cluster>.<domain>` | `skhome-<env>/{data,backup}` | `AUTH_SECRET` | `AUTH_MODE` (sso), `DATA_NODE` (floating), `BACKUP_ENABLED` (true), `first_install_wait_seconds` (120) | pending |
 | [skhub](#skhub) | optional | Nextcloud file sync/collaboration | Nextcloud `31.0.14`, MariaDB `10.11.7` | skstor (only if `storage_backend: skstor`) | `skhub[-env].<cluster>.<domain>` | `skhub-<env>/{data,html,config}` | `nextcloud_admin_user/_password`, `mysql_*`, `CLUSTERNAME`, `DOMAIN` | `storage_backend` (local), `enable_collabora`/`enable_talk_hpb` (false) | pending |
@@ -646,32 +645,6 @@ runners, `docker exec skgit-<env>-dind docker info`.
 DIND + runners; leaving it unset is a deliberate fail-safe skip, not a bug. A
 `dind-cleanup` sidecar prunes every 2h to keep DIND's node-local root
 filesystem from filling.
-
-### skgraph
-
-FalkorDB (Redis-protocol graph database). No web UI, no Traefik routing.
-
-**Prerequisites**: none.
-
-**Minimal vault snippet**:
-
-```yaml
-skgraph:
-  FALKORDB_PASSWORD: "changeme"
-  CLUSTERNAME: "<cluster>"
-  DOMAIN: "example.com"
-  APP_ENV: "prod"
-```
-
-**Deploy**: `deploy_skgraph-<env>.yml`, standard invocation.
-
-**Health check**: `redis-cli -a <password> -p 16379 ping` from any node (it
-is published via the Swarm ingress mesh, reachable at `<any-node-ip>:16379`).
-
-**Gotchas**: bind-mounts at the image's real data directory,
-`/var/lib/falkordb/data` (not `/data`). A documented trap in the template
-itself. The only access control is the Redis password; firewall the
-published port if it shouldn't be public.
 
 ### skgym
 
@@ -1406,7 +1379,9 @@ service.
 
 ### skvector
 
-Qdrant, a vector database for embeddings/similarity search.
+Qdrant, a vector database for embeddings/similarity search. Maintained for
+existing consumers (skcorpus's Qdrant corpora, instance projects); it is not
+the agent memory vector store, which lives in skmem-pg.
 
 **Prerequisites**: none.
 
@@ -1539,7 +1514,7 @@ backup pattern doc: tiers, B2 setup, app selection, restores, white-labelling).
 
 **Going forward**: a new service namespaces every vault var as the dotted
 `<svc>.<KEY>` (e.g. `skpeek.REDIS_VERSION`), the pattern the large majority
-of the 30 services above already use. A network override is the one
+of the services above already use. A network override is the one
 exception: use the flat, per-env `<svc>_<env>_networks`
 (`skpeek_prod_networks`), not a single `<svc>.networks` shared across all
 three envs - see the legacy exceptions below for why a shared var is a
@@ -1564,11 +1539,7 @@ on existing services only.
   other flat `skmem_pg_*` vars).
 - **Network override uses a single `<svc>.networks` for all three envs**
   instead of the flat per-env form: skbackup, skboard, skbook, skdash,
-  skform, skgallery, skgit, skhub, skmem-pg, skmon, skstor. skgraph and
-  skvector are split - dotted `<svc>.networks` in prod, flat
-  `<svc>_dev_networks` / `<svc>_staging_networks` in dev/staging - which
-  means copying one env's vault snippet to another silently gets the wrong
-  (framework-default) subnet instead of the one you meant to override.
+  skform, skgallery, skgit, skhub, skmem-pg, skmon, skstor, skvector.
 
 ## Inconsistencies found while researching this catalog
 
@@ -1603,9 +1574,7 @@ comparable knob elsewhere.
 **Network-override variable naming is inconsistent across services.** *Not
 renamed; see "Vault variable naming convention" above for the going-forward
 standard (flat, per-env).* skhub/skmon use a single dotted `<svc>.networks` var across all three envs.
-skgraph uses `skgraph.networks` in prod but flat `skgraph_dev_networks`/
-`skgraph_staging_networks` in dev/staging. skorch and skpeek use flat
-`<svc>_<env>_networks` in all three envs. An operator copying one service's
+skorch and skpeek use flat `<svc>_<env>_networks` in all three envs. An operator copying one service's
 vault pattern to another will silently get the wrong (default) subnet.
 
 **Deploy-command style diverges from `v1/README.md`'s own documented
@@ -1613,7 +1582,7 @@ pattern.** *Fixed in the v1 consistency pass*: skport's and skwhoami's
 READMEs now use the framework convention (`envs/<env>/inventory.ini` +
 `target_manager_group`), and skstor's README has a deploy-command example.
 This catalog already used the framework's convention consistently for all
-30 services above.
+the services above.
 
 **`target_manager_group` has no default in three playbooks**
 (skport, skpulse, skwhoami). It must always be passed explicitly with

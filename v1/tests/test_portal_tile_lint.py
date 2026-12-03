@@ -87,7 +87,7 @@ def test_detects_known_web_ui_roles():
 
 def test_does_not_flag_api_only_roles():
     found = {role for _, role in web_ui_roles()}
-    for cli_only in ("skdesk", "skform", "skbackup", "skgraph", "skreg"):
+    for cli_only in ("skdesk", "skform", "skbackup", "skreg"):
         assert cli_only not in found
 
 

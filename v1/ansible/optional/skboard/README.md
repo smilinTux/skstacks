@@ -2,7 +2,7 @@
 
 A self-hosted Kanban/task board (`vikunja/vikunja`) on Docker Swarm, single
 container, sqlite database, no standalone DB service. Deployed the same way
-as `skgraph`, `skpeek` and `skmail`: `deploy_skboard-{dev,staging,prod}.yml`
+as `skpeek` and `skmail`: `deploy_skboard-{dev,staging,prod}.yml`
 render a compose file and a `deploy` script onto the selected manager node,
 which then runs `docker stack deploy`.
 
@@ -127,7 +127,7 @@ breaking changes and how this role is affected:
 
 `skboard` gets its own dedicated overlay network (`skboard-<env>`), matching
 every other single-container optional service in this framework
-(`skgraph`, `skpeek`, `skgit`, ...) rather than relying on Swarm's
+(`skpeek`, `skgit`, ...) rather than relying on Swarm's
 stack-default internal network. It also attaches to `cloud-public-<env>`
 for Traefik routing. The live reference deployment's own internal network
 (`skboard-prod_skboard-internal`, a Swarm stack default) was never given a

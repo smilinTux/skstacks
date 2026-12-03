@@ -5,6 +5,12 @@ Traefik at `skvector.<cluster>.<domain>` (HTTP on 6333, gRPC on 6334).
 
 Deploy: `ansible-playbook deploy_skvector-<env>.yml` (dev, staging, prod).
 
+**Status:** maintained for existing consumers (skcorpus's Qdrant corpora and
+any instance project that reads Qdrant). It is not the agent memory vector
+store: agent memory keeps its vectors, BM25 index and graph in Postgres
+(skmem-pg). Image updates are paused in Renovate and bumped by hand when a
+consumer needs one.
+
 By default Qdrant's storage (`/qdrant/storage`) and snapshots
 (`/qdrant/snapshots`) are bind mounts of `/var/data/skvector-<env>/storage` and
 `/var/data/skvector-<env>/snapshots` (shared storage, NFS on a typical

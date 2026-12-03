@@ -19,7 +19,7 @@ flowchart LR
   W -->|tool server: corpus_*| C[skcorpus]
   C --> E
   C -->|search, scroll| Q[(skvector: Qdrant)]
-  C -->|GRAPH.RO_QUERY| F[(skgraph: FalkorDB)]
+  C -.->|GRAPH.RO_QUERY, optional| F[(FalkorDB: bring your own)]
 ```
 
 No Ollama and no local model runtime: model routing is the gateway's job.
@@ -322,8 +322,10 @@ here is in the harness yet; this is the plan for it.
    `POST /v1/embeddings {"model":"lab-embed","input":["hello"]}` returns 200
    with one vector of the model's dimension; a second call with two inputs
    returns two vectors.
-2. **skcorpus searches a fixture it seeds itself.** Deploy skvector (and
-   skgraph) if the lab does not already run them. The stage creates a Qdrant
+2. **skcorpus searches a fixture it seeds itself.** Deploy skvector if the
+   lab does not already run it, plus a throwaway FalkorDB container on an
+   attachable lab overlay (skcorpus `FALKORDB_HOST` and `CONNECT_NETWORKS`
+   point at it; the framework no longer ships a graph role). The stage creates a Qdrant
    collection `lab-fixture-v1` (cosine, the model's dimension) with three
    points whose payload carries `text`, `title`, `file_path`, `chunk_index`
    (two chunks of one file, one of another), embedding each text through

@@ -52,9 +52,6 @@ skpatch_patched_images:
   "docker:29.10.0-dind@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c":
     image: "ghcr.io/smilintux/skpatched:docker-29.10.0-dind-skp22fd581d1eb2@sha256:6d66fcb51a20fc7e1e74188fa8197d30036dd50f4eab1ce3d08e396ea5571f61"
     # critical/high fixable: 0/19 upstream, 0/10 patched
-  "falkordb/falkordb:v4.18.8@sha256:bbebe3dc3fd109f9a88a48fc97cd146bf4301410872d4dd5d4a755c2d71e37a7":
-    image: "ghcr.io/smilintux/skpatched:falkordb.falkordb-v4.18.8-skp6688126aac69@sha256:e7db8f57e52cb9fc3d16eb9dc5505b9d30da4dcf9fdadf8bd86d86b63d17cf21"
-    # critical/high fixable: 5/61 upstream, 5/9 patched
   "frooodle/s-pdf:3.5.0@sha256:f5a38801f2dd551c26d0089ee3ea48d86a565e3adb414cb31e974bc9562cb48a":
     image: "ghcr.io/smilintux/skpatched:frooodle.s-pdf-3.5.0-skp987ffbc0a153@sha256:a6dc33670f70c382d85461183a49938a1f5db0e60825cc4faef3347c6b1438a8"
     # critical/high fixable: 0/2 upstream, 0/0 patched

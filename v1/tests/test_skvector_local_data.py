@@ -1,11 +1,9 @@
-"""skgraph (FalkorDB) and skvector (Qdrant) data on local disk on one pinned node.
+"""skvector (Qdrant) data on local disk on one pinned node.
 
-Both bind their data under /var/data (NFS on a typical instance) and float on
-any node matching their placement. The knobs, same design as skhub's
+skvector binds its data under /var/data (NFS on a typical instance) and floats
+on any node matching its placement. The knobs, same design as skhub's
 DATA_NODE / DB_DATA_PATH (README "Local database on a pinned node"):
 
-  skgraph.DATA_NODE         pin falkordb to this node (hostname)
-  skgraph.DATA_PATH         default /var/data/skgraph-<env>/data
   skvector.DATA_NODE        pin qdrant to this node (hostname)
   skvector.STORAGE_PATH     default /var/data/skvector-<env>/storage
   skvector.SNAPSHOTS_PATH   default /var/data/skvector-<env>/snapshots
@@ -38,15 +36,8 @@ BASELINE = pathlib.Path(__file__).resolve().parent / "fixtures/local_data_baseli
 RENDER_VARS = pathlib.Path(__file__).resolve().parent / "render/vars"
 ENVS = ("dev", "staging", "prod")
 
+# Keyed by stack so another stateful role can join the same checks.
 STACKS = {
-    "skgraph": {
-        "service": "falkordb",
-        "mounts": {"DATA_PATH": "/var/lib/falkordb/data"},
-        "default": {"DATA_PATH": "/var/data/skgraph-{env}/data"},
-        "path_vars": {"DATA_PATH": "skgraph_data_path"},
-        "base_constraints": ["node.role == worker"],
-        "owner": "root", "group": "root", "mode": "0755",
-    },
     "skvector": {
         "service": "qdrant",
         "mounts": {"STORAGE_PATH": "/qdrant/storage", "SNAPSHOTS_PATH": "/qdrant/snapshots"},
@@ -58,7 +49,6 @@ STACKS = {
     },
 }
 LOCAL = {
-    "skgraph": {"DATA_NODE": "node-db", "DATA_PATH": "/var/lib/skgraph-prod/data"},
     "skvector": {"DATA_NODE": "node-db", "STORAGE_PATH": "/var/lib/skvector-prod/storage",
                  "SNAPSHOTS_PATH": "/var/lib/skvector-prod/snapshots"},
 }
@@ -160,10 +150,6 @@ def test_skvector_identical_constraint_is_not_duplicated():
     assert constraints(svc) == ["node.role == worker", PIN]
 
 
-def test_skgraph_data_node_follows_the_worker_constraint():
-    assert constraints(service("skgraph", **LOCAL["skgraph"])) == ["node.role == worker", PIN]
-
-
 @pytest.mark.parametrize("stack", STACKS)
 def test_only_data_mounts_and_placement_change(stack):
     a, b = service(stack), service(stack, **LOCAL[stack])
@@ -208,15 +194,6 @@ def _guard_passes(stack, env, **over):
 
 
 GUARD_CASES = {
-    "skgraph": [
-        ({}, True),
-        (LOCAL["skgraph"], True),
-        ({"DATA_PATH": "/var/lib/skgraph-prod/data"}, False),
-        ({"DATA_NODE": "", "DATA_PATH": "/var/lib/skgraph-prod/data"}, False),
-        ({"DATA_PATH": "/var/data/elsewhere/data"}, True),
-        ({"DATA_NODE": "node-db"}, True),
-        ({"DATA_PATH": ""}, True),
-    ],
     "skvector": [
         ({}, True),
         (LOCAL["skvector"], True),

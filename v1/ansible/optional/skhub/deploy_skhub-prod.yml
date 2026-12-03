@@ -706,7 +706,7 @@
     # Traefik routing is configured entirely via Docker labels (Docker
     # provider); there is no shared detect_traefik_setup.yml task in this
     # framework yet, so this service follows the same plain label pattern
-    # as optional/skmon and optional/skgraph.
+    # as optional/skmon.
     - name: Process {{ app }} deploy script template
       template:
         src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"

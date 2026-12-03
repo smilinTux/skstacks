@@ -2,9 +2,9 @@
 
 SKCorpus is a small, read-only OpenAPI tool server (FastAPI) that lets the
 skai answer engine search our own knowledge corpora: text chunks in Qdrant
-collections (skvector) and, optionally, an entity graph in FalkorDB
-(skgraph). A corpus can instead live in a Postgres table or view with
-pgvector (`backend: pgvector`, see "pgvector corpora"). skai registers it as
+collections (skvector) and, optionally, an entity graph in a FalkorDB the
+instance brings itself (see "Bring your own FalkorDB"). A corpus can instead
+live in a Postgres table or view with pgvector (`backend: pgvector`, see "pgvector corpora"). skai registers it as
 a tool server, so a model can call its operations as tools and cite what it
 found.
 
@@ -178,8 +178,8 @@ What the play does:
 2. Copies the app to `/var/data/skcorpus-<env>/app/skcorpus.py`, renders
    `skcorpus.env` (0600: token and backend credentials) and `corpora.json`
    into `/var/data/config/skcorpus-<env>/`.
-3. Ensures the overlays (`skcorpus-<env>`, plus `skembed-<env>`,
-   `skvector-<env>` and `skgraph-<env>` with those roles' subnets) and deploys
+3. Ensures the overlays (`skcorpus-<env>`, plus `skembed-<env>` and
+   `skvector-<env>` with those roles' subnets) and deploys
    stack `skcorpus-<env>`, service `skcorpus`, read-only root filesystem. A
    redeploy that changed the code, the corpora or the env restarts it.
 
@@ -205,7 +205,7 @@ skcorpus:
       vector_name: ""           # optional named vector in the collections (default: the unnamed vector)
   QDRANT_URL: ""                # default http://skvector-<env>_qdrant:6333
   QDRANT_API_KEY: ""            # a READ-ONLY key
-  FALKORDB_HOST: ""             # default skgraph-<env>_falkordb
+  FALKORDB_HOST: ""             # default empty: no graph; set it to a FalkorDB you run (see below)
   FALKORDB_PORT: 6379
   FALKORDB_USERNAME: ""         # an ACL user limited to GRAPH.RO_QUERY, if the instance uses ACLs
   FALKORDB_PASSWORD: ""
@@ -229,7 +229,7 @@ skcorpus:
   MEMORY_LIMIT: 512M
   MEMORY_RESERVATION: 64M
   PLACEMENT_CONSTRAINTS: []     # default ["node.role == worker"]
-  CONNECT_NETWORKS: []          # default [skembed-<env> (only when EMBED_URL is empty), skvector-<env>, skgraph-<env>]
+  CONNECT_NETWORKS: []          # default [skembed-<env> (only when EMBED_URL is empty), skvector-<env>]
   networks: []                  # override the overlays to create (subnet registry)
 ```
 
@@ -239,6 +239,7 @@ skcorpus:
 | `CORPORA` | `[]` | Configuration, not input: the model can only pick among these names. The payload of each chunk is expected to carry `text`, `title`, `file_path`, `chunk_index` (and optionally `category`). |
 | `embed_model` | none (required per corpus) | Must be the model that built the collections, or search returns noise. Check with one stored chunk: embed its text and compare with its stored vector (cosine near 1.0). |
 | `QDRANT_API_KEY` | none | Secret. Use Qdrant's read-only key (`read_only_api_key`), not the admin key. |
+| `FALKORDB_HOST` | empty | Empty means no graph reader (graph endpoints answer 503). Set it, with `CONNECT_NETWORKS`, to use a FalkorDB the instance runs. |
 | `FALKORDB_PASSWORD` | none | Secret. |
 | `PG_DSNS` | `{}` | Secret. One entry per `pg_dsn_env` of a pgvector corpus (key upper case ending in `_DSN`, value a one-line DSN of a read-only role). Rendered only into `skcorpus.env`. |
 | `PG_NETWORKS` | `[]` | Added to the networks skcorpus joins; they must already exist. |
@@ -246,19 +247,40 @@ skcorpus:
 | `IMAGE` | `smilintux/skpayment-runtime:py3.11-20261123@sha256:79bd0222...` | The published runtime with exactly the packages in `image/requirements.txt` (Python 3.11 slim, fastapi, uvicorn, httpx). Build `image/` and pin your own tag to replace it. |
 | `EMBED_URL` | skembed of the same env | Any OpenAI-compatible `/v1` base (`POST <url>/embeddings`). When set, skembed is optional: its overlay is neither joined nor created. A corpus's `embed_url` overrides it for that corpus. |
 | `COHERENCE_*` | 32, 3600, 0.99, 0.9 | See "Coherence check". |
-| `CONNECT_NETWORKS` | skembed (unless `EMBED_URL` is set), skvector, skgraph of the same env | Override when the backends live elsewhere (then set the URLs too). |
+| `CONNECT_NETWORKS` | skembed (unless `EMBED_URL` is set), skvector of the same env | Override when the backends live elsewhere (then set the URLs too). |
 
 ## Networks
 
 | Network | Subnet |
 |---|---|
 | `skcorpus-prod` / `-staging` / `-dev` | `172.16.123.0/24` / `172.16.124.0/24` / `172.16.125.0/24` |
-| joins | `skvector-<env>`, `skgraph-<env>`, and `skembed-<env>` unless `EMBED_URL` is set (subnets from those roles) |
+| joins | `skvector-<env>`, and `skembed-<env>` unless `EMBED_URL` is set (subnets from those roles). A set `CONNECT_NETWORKS` replaces this list. |
+
+## Bring your own FalkorDB
+
+The framework no longer ships a graph database role (skgraph was retired), so
+by default skcorpus has no graph reader: `FALKORDB_HOST` is empty, no graph
+network is joined, and a corpus with `graph:` answers 503 on its graph
+endpoints while its vector search keeps working. To use a graph, run FalkorDB
+yourself on an attachable overlay and set, in the instance vault:
+
+```yaml
+skcorpus:
+  FALKORDB_HOST: example-graph_falkordb        # service name on that overlay
+  FALKORDB_PORT: 6379
+  FALKORDB_USERNAME: ""                        # an ACL user limited to GRAPH.RO_QUERY, if used
+  FALKORDB_PASSWORD: ""                        # secret
+  CONNECT_NETWORKS: [skembed-<env>, skvector-<env>, example-graph-net]
+```
+
+`CONNECT_NETWORKS` replaces the default list, so name every network skcorpus
+needs. The play does not create networks listed only there: the instance owns
+them and they must exist before the deploy.
 
 ## Instance actions
 
 - Generate `API_TOKEN` and set the same value as `skai.CORPUS_TOKEN`.
-- Create a read-only Qdrant key and set `QDRANT_API_KEY`; set the FalkorDB password.
+- Create a read-only Qdrant key and set `QDRANT_API_KEY`; if a corpus uses a graph, set the FalkorDB host, network and password.
 - List the corpora, and check each corpus's `embed_model` against its collections (see the table).
 - Point each collection at an alias where the collection is rebuilt, and set
   `embed_url` per corpus when its model is served elsewhere (then skembed is

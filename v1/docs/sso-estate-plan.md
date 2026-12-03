@@ -38,7 +38,7 @@ Routers and middlewares were read from the Swarm service labels. "FA" = Authenti
 | skpayment | webhook router (`/webhook/stripe`, no auth) + UI router | app login | native OIDC if the app supports it, else FA on UI | webhook must stay open and signature-verified |
 | skgit (Forgejo), Grafana, Open WebUI, Portainer, Gitea-likes | per host | local | native OIDC | all support generic OIDC and group/role claims |
 | Uptime Kuma, Traefik dashboard, Syncthing GUI, similar admin-only tools | host rule | basic auth / none | FA, whole host except health/status pages | status page route bypassed explicitly |
-| skreg registry, skmem-pg, skgraph, crowdsec, cloudflared, hbbs/hbbr | no HTTP edge | n/a | none | not user-facing |
+| skreg registry, skmem-pg, crowdsec, cloudflared, hbbs/hbbr | no HTTP edge | n/a | none | not user-facing |
 
 ## Forward-auth recipe (only when needed)
 
