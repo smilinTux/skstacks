@@ -449,6 +449,7 @@ skapp:
   SSO_MIDDLEWARE: authentik@file
   PRIVATE_MIDDLEWARE: private-allowlist@file
   HOST_GATEWAY: ""              # default: the docker_gwbridge gateway, read at deploy time
+  TAILNET_ONLY: false           # true: sso -> private-sso, public refused (tailnet profile)
   apps:
     notes:
       secrets: {DB_PASSWORD: "..."}   # values for the app's `secrets` names
@@ -498,9 +499,12 @@ Visibility mapping:
 | `private` | `Host(x) && (ClientIP(c1) \|\| ...)` | `private-allowlist@file`, `default@file` | never | tailnet address |
 | `private-sso` | as `private` | `private-allowlist@file`, `default@file`, `authentik@file` | never | tailnet address |
 
-Effective visibility by profile (applied by `sk-estate`, enforced by the play): in
-`tailnet`, `sso` becomes `private-sso` and `public` is refused; in `direct` without
-Tailscale, `private` and `private-sso` are refused. Before deploying, the play checks
+Effective visibility, decided in the play from its own vault so the app file never
+changes: with `TAILNET_ONLY: true` (set by `sk-estate` in the `tailnet` profile), `sso`
+becomes `private-sso`, `private` stays, and `public` is refused; with
+`PRIVATE_CLIENT_CIDRS: []` (set by `sk-estate` in `direct` without Tailscale),
+`private` and `private-sso` are refused. `sk-estate` applies the same mapping when it
+writes `skdoor.HOSTS`, so DNS and ingress always match the router. Before deploying, the play checks
 that skfence's rendered `middlewares.yml` defines every middleware the router names
 and refuses otherwise. Sample app: `templates/config-repo/starter/apps/hello.yml.example`,
 `image: traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44`
@@ -608,7 +612,12 @@ How settings become role keys (the generated vaults), main entries:
 | skdoor | `MODE` (`tunnel` or `dns`), `TUNNEL_SOURCE`, `CLOUDFLARE_API_TOKEN`, `TUNNEL_TOKEN`, `HOSTS`, `PRIVATE_ADDRESS_*`, `PUBLIC_ADDRESS_*` |
 | sktailnet | `LOGIN_MODE`, `AUTH_KEY`, `LOGIN_SERVER`, `HOSTNAME`, `ACCEPT_DNS` |
 | skhostfw | `PUBLIC_TCP_PORTS`, `SSH_ALLOW_FROM` |
-| skapp | `CLOUDFLARED`, `PRIVATE_CLIENT_CIDRS`, `apps.<name>.secrets` |
+| skapp | `CLOUDFLARED`, `PRIVATE_CLIENT_CIDRS` (`[]` in direct without Tailscale), `TAILNET_ONLY` (tailnet), `apps.<name>.secrets` |
+
+Framework hosts in `skdoor.HOSTS`: `sso.<domain>` is `public` in `tunnel` and `direct`
+(Authentik guards its own pages) and `private` in `tailnet`; the dashboard host is
+`private-sso` when Tailscale is on, `sso` otherwise; then every app with its effective
+visibility.
 
 Swapping profiles is a settings change plus `up --execute`: the door step switches
 `MODE` (removes the connector stack, deletes the CNAMEs it created, writes A records),
@@ -648,7 +657,8 @@ Subcommands and flags (every subcommand takes `--instance DIR`, default
 show diffs; it writes nothing else. This differs from `skstacks-deploy`'s
 zero-subprocess dry run on purpose: a plan without reading the host would be guesswork.
 
-Every command except `init`, `app add`, `app list` and `status` requires root (exit 77).
+Every command requires root (exit 77): the instance is root 0700 and the vault
+password file lives in `/etc/sk-estate/`.
 `init` needs `git` and `python3 -m venv`; when missing it exits 69 naming
 `apt-get install -y git python3-venv`. `init` creates the controller venv (ansible-vault
 is needed to encrypt), from `tools/sk_estate/requirements/` (pinned
