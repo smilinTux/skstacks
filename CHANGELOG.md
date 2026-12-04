@@ -250,6 +250,22 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none; opt in by running `deploy_skhostfw-<env>.yml` (a multi-node Swarm
   must first list its peers in `EXTRA_ALLOW`, see the role README).
 
+### skapp: bring your own app (new optional role)
+
+- New optional role `v1/ansible/optional/skapp` (`deploy_skapp-{dev,staging,prod}.yml`) deploys one
+  app of your own per run from an app file (`-e skapp_app=<name> -e skapp_apps_dir=<dir>`; `-e
+  skapp_state=absent` removes it and keeps its data). `kind: container` is a Swarm service on
+  `cloud-public-<env>` behind Traefik labels; `kind: host` writes an skfence file-provider route
+  to the `docker_gwbridge` gateway address. Visibility `public`, `sso`, `private` or
+  `private-sso` picks the middlewares; a private router matches tailnet client addresses only.
+  Images must be pinned (never `latest`); secrets are Swarm secrets read through `<VAR>_FILE`,
+  with `secret_env: true` as an opt-in; unused secret versions are removed after a rotation.
+  `app_schema.py` in the role is the shared validator (`validate`, `effective_visibility`).
+- The render gate (`v1/tests/render/render_playbooks.py`) can now pass extra vars to a play
+  from `vars/<svc>.args.yml`; only skapp has one, every other render is unchanged.
+- **Instance action**: none; opt in by deploying the role. Existing estates render and
+  deploy exactly as before.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
@@ -340,22 +356,6 @@ Each entry says what an instance must do, if anything.
   within `HEALTH_WAIT_SECONDS` (default 300), the deploy fails instead of leaving it unapplied. A
   first deploy or an unchanged config rolls nothing.
 - **Instance action**: none. The next sknet deploy that changes the Akvorado config does the roll.
-
-### skapp: bring your own app (new optional role)
-
-- New optional role `v1/ansible/optional/skapp` (`deploy_skapp-{dev,staging,prod}.yml`) deploys one
-  app of your own per run from an app file (`-e skapp_app=<name> -e skapp_apps_dir=<dir>`; `-e
-  skapp_state=absent` removes it and keeps its data). `kind: container` is a Swarm service on
-  `cloud-public-<env>` behind Traefik labels; `kind: host` writes an skfence file-provider route
-  to the `docker_gwbridge` gateway address. Visibility `public`, `sso`, `private` or
-  `private-sso` picks the middlewares; a private router matches tailnet client addresses only.
-  Images must be pinned (never `latest`); secrets are Swarm secrets read through `<VAR>_FILE`,
-  with `secret_env: true` as an opt-in; unused secret versions are removed after a rotation.
-  `app_schema.py` in the role is the shared validator (`validate`, `effective_visibility`).
-- The render gate (`v1/tests/render/render_playbooks.py`) can now pass extra vars to a play
-  from `vars/<svc>.args.yml`; only skapp has one, every other render is unchanged.
-- **Instance action**: none; opt in by deploying the role. Existing estates render and
-  deploy exactly as before.
 
 ## skstacks-v2.26.38 - 2026-11-29
 
