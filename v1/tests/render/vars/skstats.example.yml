@@ -1,0 +1,9 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). example.test only; no real secrets.
+# Base pass: own Postgres, no SSO, no renamed tracker.
+skstats:
+  CLUSTERNAME: render
+  DOMAIN: example.test
+  APP_SECRET: "example-app-secret-not-a-secret-0123456789abcdef"
+  DB_PASSWORD: "example-db-password-0123456789"
+  ADMIN_PASSWORD: "example-admin-password-0123"

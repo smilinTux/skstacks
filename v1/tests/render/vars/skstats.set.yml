@@ -1,0 +1,55 @@
+# The "set" pass: every optional knob set, fake values only. Dashboard behind
+# forward auth, tracker and collect API renamed, local Postgres on a data node.
+skstats:
+  CLOUDFLARED: true
+  HOSTNAME: stats.example.test
+  UMAMI_IMAGE: "registry.example.test/umami:3.5.1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  POSTGRES_IMAGE: "registry.example.test/postgres:18.7-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  TWO_FACTOR_ENCRYPTION_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  # fake, low entropy on purpose
+  TRACKER_SCRIPT_NAME: "insights.js, /assets/app.js"
+  COLLECT_API_ENDPOINT: "/api/hello"
+  EXTRA_PUBLIC_PREFIXES: ["/pixel/"]
+  DISABLE_TELEMETRY: false
+  DISABLE_UPDATES: false
+  PRIVATE_MODE: true
+  IGNORE_IP: "192.0.2.0/24"
+  IGNORE_ASN: "64496"
+  SALT_ROTATION: "week"
+  TRUSTED_PROXIES: "192.0.2.10"
+  CLIENT_IP_HEADER: "x-forwarded-for"
+  CORS_MAX_AGE: "600"
+  DATA_NODE: render-node-1
+  POSTGRES_PATH: /var/lib/skstats-render/postgres
+  DUMP_PATH: /var/lib/skstats-render/dump
+  PLACEMENT_CONSTRAINTS: ["node.role == worker", "node.labels.skstats == true"]
+  TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default@file"
+  SSO_MIDDLEWARE: "authentik@file"
+  SSO_OUTPOST_SERVICE: "sksso-alt-server@swarm"
+  TLS_OPTIONS: "modern@file"
+  REPLICAS: 2
+  UMAMI_CPUS: "2.00"
+  UMAMI_MEMORY_LIMIT: "2048M"
+  UMAMI_MEMORY_RESERVATION: "256M"
+  POSTGRES_CPUS: "2.00"
+  POSTGRES_MEMORY_LIMIT: "2048M"
+  POSTGRES_MEMORY_RESERVATION: "256M"
+  POSTGRES_HEALTH_START_PERIOD: "600s"
+  HEALTH_CHECK_INTERVAL: "15s"
+  HEALTH_CHECK_TIMEOUT: "5s"
+  HEALTH_CHECK_RETRIES: 5
+  HEALTH_CHECK_START_PERIOD: "60s"
+  LOG_MAX_SIZE: "20m"
+  LOG_MAX_FILES: "5"
+  BACKUP_FREQUENCY: 43200
+  BACKUP_KEEP_DAYS: 14
+  BOOTSTRAP_WAIT_SECONDS: 900
+  TZ: "Etc/UTC"
+  EXTRA_ENV:
+    REMOVE_TRAILING_SLASH: "1"
+  AUTHENTIK_TILE: true
+  AUTHENTIK_TILE_SLUG: "skstats"
+  AUTHENTIK_TILE_NAME: "Web analytics"
+  AUTHENTIK_TILE_GROUP: "skadmin"
+  AUTHENTIK_TILE_ICON: "fa://fa-chart-bar"
+  AUTHENTIK_TILE_OPEN_IN_NEW_TAB: false
+  AUTHENTIK_TILE_DESCRIPTION: "Cookieless site analytics"

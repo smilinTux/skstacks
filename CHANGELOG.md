@@ -6,6 +6,26 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.39)
 
+### skstats: new optional role, Umami cookieless web analytics
+
+- New `v1/ansible/optional/skstats/` deploys Umami **3.5.1**
+  (`ghcr.io/umami-software/umami`, digest `sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0`)
+  on its own Postgres **18.7-alpine** (digest `sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71`)
+  with a `pg_dump -Fc` sidecar (`BACKUP_KEEP_DAYS`, default 7) and a portal tile. Subnets
+  172.16.93.0/24 (prod), .94 (staging), .95 (dev). Why Umami: `docs/decisions/skstats.md`.
+- Fails closed without `APP_SECRET` (32+ characters), `DB_PASSWORD` or `ADMIN_PASSWORD`. A first
+  install stays unpublished (`traefik.enable=false`) until the play has replaced Umami's seeded
+  `admin` / `umami` login with `ADMIN_PASSWORD` through Umami's API and verified it, then
+  publishes.
+- The tracker script, the collect endpoint, `/api/` and the share pages ride a public
+  `skstats[-env]-api` router (priority 50) that never carries `SSO_MIDDLEWARE` and has no error
+  pages, so CORS works from every tracked site. `SSO_MIDDLEWARE` (default none) gates only the
+  dashboard; Umami has no OIDC. `TRACKER_SCRIPT_NAME` and `COLLECT_API_ENDPOINT` rename the
+  tracker paths.
+- **Instance action**: none unless you want analytics. To enable, add an `skstats` vault
+  (`APP_SECRET`, `DB_PASSWORD`, `ADMIN_PASSWORD`, `CLUSTERNAME`, `DOMAIN`) and run
+  `deploy_skstats-<env>.yml`.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth

@@ -54,7 +54,7 @@ appears), **retired** (the role was removed; the record says why).
 | Mail server | skmail | docker-mailserver | Stalwart | built | [skmail](./skmail.md) |
 | Start page | skdash | Dashy | Homepage | built | [skdash](./skdash.md) |
 | Agent-published pages | skpages | in-house | git-pages on Forgejo | built | [skpages](./skpages.md) |
-| Web analytics | skstats | Umami | Plausible CE | chosen, role pending | [skstats](./skstats.md) |
+| Web analytics | skstats | Umami | Plausible CE | built | [skstats](./skstats.md) |
 
 ## Media and home
 
