@@ -1,0 +1,82 @@
+version: '3.8'
+{#- skdoor stack: the cloudflared connector (DESIGN 4.2, D3).
+    The token is a Swarm secret read with --token-file, never an argument and
+    never in the service environment (both show in `docker service inspect`).
+    The secret is named after the sha256 of its content (skdoor_secret_name,
+    set by tasks/apply.yml), so a new token is a new secret and the service
+    rolls; the deploy script removes the versions no service uses.
+    The connector joins only cloud-door-<env>; Traefik joins it through
+    skfence EXTRA_NETWORKS, so a tunnel request reaches Traefik from an
+    address in that subnet. -#}
+{% set door = skdoor | default({}, true) %}
+{% set replicas = door.REPLICAS | default(1, true) | int %}
+{% set constraints = door.PLACEMENT_CONSTRAINTS | default(['node.role == manager'], true) %}
+{% set secret_name = skdoor_secret_name | default('skdoor-' ~ env ~ '-tunnel-token-unset', true) %}
+
+networks:
+  cloud-door-{{ env }}:
+    external: true
+
+secrets:
+  tunnel_token:
+    file: /var/data/config/skdoor-{{ env }}/secrets/tunnel_token
+    name: {{ secret_name }}
+
+services:
+  cloudflared:
+    # The default is on the image line so Renovate keeps it current.
+    image: {{ door.CLOUDFLARED_IMAGE | default('cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6') }}
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --management-diagnostics=false
+      - --metrics
+      - 127.0.0.1:20241
+      - run
+      - --token-file
+      - /run/secrets/tunnel_token
+    secrets:
+      # The image runs as the distroless nonroot user (65532).
+      - source: tunnel_token
+        target: tunnel_token
+        uid: "65532"
+        gid: "65532"
+        mode: 0400
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - cloud-door-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 4m
+        max-file: "2"
+    deploy:
+      mode: replicated
+      replicas: {{ replicas }}
+      placement:
+        constraints:
+{% for c in constraints %}
+          - "{{ c }}"
+{% endfor %}
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+        reservations:
+          memory: 32M
+          cpus: '0.05'
+      restart_policy:
+        condition: any
+        delay: 10s
+      update_config:
+        # A new connector registers before the old one stops: a token
+        # rotation or an image bump does not drop the tunnel.
+        order: start-first
+        failure_action: rollback
+      labels:
+        - "traefik.enable=false"

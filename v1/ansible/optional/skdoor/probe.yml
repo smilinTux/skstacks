@@ -1,0 +1,8 @@
+# skstacks-deploy probe declaration. Format documented at the framework root, tools dir, deploy-tool docs.
+# skdoor's stack is the cloudflared connector only (MODE tunnel); MODE dns has no stack.
+services: [cloudflared]
+
+mode: swarm
+
+# The connector keeps no state of its own: a rollback is always safe.
+schema_changing: false

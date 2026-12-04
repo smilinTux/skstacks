@@ -1,0 +1,74 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# STATE absent (-e skdoor_state=absent). The connector stops first, so the
+# tunnel has no live connection when it is deleted. Then cf_api.py teardown
+# deletes only what the record file says skdoor created: its DNS records, and
+# the tunnel only when the record says the kit created it (a pasted-token
+# tunnel stays). The cloud-door-<env> network is kept: Traefik is attached to
+# it (shared/tasks/create_networks.yml never deletes networks either).
+- name: Remove the connector stack and its token secrets
+  shell: |
+    set -u
+    STACK_NAME="{{ app }}-{{ env }}"
+    if docker stack ls --format '{{ '{{' }}.Name{{ '}}' }}' | grep -qx "${STACK_NAME}"; then
+        docker stack rm "${STACK_NAME}"
+        for _ in $(seq 1 30); do
+            docker service inspect "${STACK_NAME}_cloudflared" >/dev/null 2>&1 || break
+            sleep 2
+        done
+        echo "removed stack ${STACK_NAME}"
+    fi
+    for s in $(docker secret ls --filter "name=${STACK_NAME}-tunnel-token-" --format '{{ '{{' }}.Name{{ '}}' }}'); do
+        docker secret rm "${s}" >/dev/null && echo "removed secret ${s}" || echo "secret ${s} still in use"
+    done
+  args:
+    executable: /bin/bash
+  register: skdoor_stack_rm
+  changed_when: "'removed' in skdoor_stack_rm.stdout"
+  tags: [deploy]
+
+- name: Tear down the Cloudflare side (only what the record says skdoor created)
+  shell:
+    cmd: >-
+      python3 /var/data/{{ app }}-{{ env }}/cf_api.py teardown
+      --spec /var/data/config/{{ app }}-{{ env }}/cloudflare-spec.json
+      --record /var/data/config/{{ app }}-{{ env }}/cloudflare-record.json
+  environment:
+    CF_API_TOKEN: "{{ skdoor_cfg.CLOUDFLARE_API_TOKEN }}"
+  register: skdoor_cf_teardown
+  changed_when: (((skdoor_cf_teardown.stdout | default('', true)) or '{}') | from_json).changed | default(false)
+  failed_when: false
+  no_log: true
+  tags: [deploy]
+
+- name: Show what the teardown did (no secrets in it)
+  debug:
+    msg: "{{ skdoor_cf_teardown.stdout | default('', true) or skdoor_cf_teardown.stderr | default('', true) }}"
+  tags: [deploy]
+
+- name: Stop when the teardown failed
+  fail:
+    msg: "skdoor: cf_api.py teardown exited {{ skdoor_cf_teardown.rc }}; the record file still lists what is left."
+  when: skdoor_cf_teardown.rc | default(0) != 0
+  tags: [deploy]
+
+- name: Remove the connector token source
+  file:
+    path: "/var/data/config/{{ app }}-{{ env }}/secrets/tunnel_token"
+    state: absent
+  no_log: true
+  tags: [deploy]

@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "id": "11111111-2222-4333-8444-555555555555",
+    "account_tag": "fedcba9876543210fedcba9876543210",
+    "created_at": "2026-12-03T00:00:00.000000Z",
+    "deleted_at": null,
+    "name": "skdoor-render-prod",
+    "connections": [],
+    "conns_active_at": null,
+    "conns_inactive_at": "2026-12-03T00:00:00.000000Z",
+    "tun_type": "cfd_tunnel",
+    "metadata": {},
+    "status": "inactive",
+    "remote_config": true,
+    "config_src": "cloudflare"
+  }
+}

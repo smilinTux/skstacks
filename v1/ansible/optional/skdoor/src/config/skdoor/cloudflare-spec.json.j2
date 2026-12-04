@@ -1,0 +1,32 @@
+{#- skdoor spec: what cf_api.py makes the Cloudflare side look like.
+    No secrets: the API token reaches cf_api.py only through CF_API_TOKEN, and the
+    tunnel token only as a file. The defaults here are the role's defaults
+    (README "Vault keys"). Rendered by tasks/validate.yml, written to
+    /var/data/config/skdoor-<env>/cloudflare-spec.json (0600). -#}
+{%- set door = skdoor | default({}, true) -%}
+{%- set claims = skdoor_token_claims | default({}, true) -%}
+{%- set mode = door.MODE | default('tunnel', true) -%}
+{%- set source = door.TUNNEL_SOURCE | default('api', true) -%}
+{%- set zone = door.ZONE | default(door.DOMAIN | default(domain, true), true) -%}
+{%- set tunnel_name = door.TUNNEL_NAME | default('skdoor-' ~ (door.CLUSTERNAME | default(cluster_name, true)) ~ '-' ~ env, true) -%}
+{%- set ns = namespace(hosts=[]) -%}
+{%- for h in door.HOSTS | default([], true) -%}
+{%- set ns.hosts = ns.hosts + [{'name': (h.name | default('') | string | lower), 'visibility': (h.visibility | default('') | string)}] -%}
+{%- endfor -%}
+{{ {
+  'version': 1,
+  'mode': mode,
+  'tunnel_source': source,
+  'tunnel_name': tunnel_name,
+  'tunnel_id': (claims.t | default('', true)) if (mode == 'tunnel' and source == 'token') else '',
+  'account_id': door.ACCOUNT_ID | default(claims.a | default('', true), true),
+  'zone': zone | string | lower,
+  'origin_service': door.ORIGIN_SERVICE | default('https://skfence-' ~ env ~ '_traefik:443', true),
+  'hosts': ns.hosts,
+  'private_address_v4': door.PRIVATE_ADDRESS_V4 | default('', true) | string,
+  'private_address_v6': door.PRIVATE_ADDRESS_V6 | default('', true) | string,
+  'public_address_v4': door.PUBLIC_ADDRESS_V4 | default('', true) | string,
+  'public_address_v6': door.PUBLIC_ADDRESS_V6 | default('', true) | string,
+  'dns_proxied': door.DNS_PROXIED | default(false) | bool,
+  'adopt_dns': door.ADOPT_DNS | default(false) | bool,
+} | tojson }}

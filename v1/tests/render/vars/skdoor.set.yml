@@ -1,0 +1,19 @@
+# The "set" pass: every optional knob set, fake values only. TUNNEL_TOKEN is base64 JSON of an
+# all-zero account and tunnel id and the secret not-a-secret (see .skred/baseline-fingerprints.txt).
+skdoor:
+  MODE: tunnel
+  TUNNEL_SOURCE: token
+  TUNNEL_TOKEN: "eyJhIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLCJ0IjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIiwicyI6Im5vdC1hLXNlY3JldCJ9"  # gitleaks:allow
+  TUNNEL_NAME: skdoor-render-set
+  ZONE: example.test
+  ACCOUNT_ID: "fedcba9876543210fedcba9876543210"
+  ORIGIN_SERVICE: "https://skfence-prod_traefik:443"
+  PRIVATE_ADDRESS_V6: "2001:db8::20"
+  PUBLIC_ADDRESS_V4: "192.0.2.10"
+  PUBLIC_ADDRESS_V6: "2001:db8::10"
+  DNS_PROXIED: true
+  ADOPT_DNS: true
+  CLOUDFLARED_IMAGE: "registry.example.test/cloudflared:2026.11.2"
+  REPLICAS: 2
+  PLACEMENT_CONSTRAINTS: ["node.role == manager", "node.labels.door == true"]
+  STATE: present

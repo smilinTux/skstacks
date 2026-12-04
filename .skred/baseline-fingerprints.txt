@@ -17,3 +17,6 @@ abbebd122b19006884a27719c964bf7abd02ff27:v1/ansible/optional/skorch/src/gpg-sign
 # (pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg), compared with the fetched key before apt
 # trusts it. Not a credential; the variable name APT_KEY_FINGERPRINT matched the generic rule.
 *:v1/ansible/optional/sktailnet/vars/defaults.yml:generic-api-key:15
+# skdoor.set.yml:6 is the render test's fake TUNNEL_TOKEN: base64 JSON of an all-zero account and tunnel id and the
+# secret not-a-secret (it must be base64 JSON to test the decode). Any-commit form; keep the value on line 6.
+*:v1/tests/render/vars/skdoor.set.yml:generic-api-key:6
