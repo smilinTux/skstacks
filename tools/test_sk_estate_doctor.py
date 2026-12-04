@@ -217,7 +217,7 @@ def test_public_listed(env):
     env.app("blog", visibility="public", health="/up")
     env.heal()
     r = env.run("public.listed")
-    assert r.status == PASS and "blog.example.com" in r.detail and r.evidence["public"] == ["blog.example.com"]
+    assert r.status == PASS and "blog.example.com" in r.title and r.evidence["public"] == ["blog.example.com"]
     env.world.curl_override[("blog.example.com", "/up")] = (503, "")
     assert env.run("public.listed").status == FAIL
 

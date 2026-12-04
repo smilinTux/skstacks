@@ -166,6 +166,7 @@ class DoctorEnv:
         self.world.redact = self.redactor
         monkeypatch.setattr(doctor, "make_context", lambda args, settings, state: self.context(settings, state))
         monkeypatch.setattr(up, "make_context", lambda args, settings, state, execute: self.context(settings, state, execute))
+        monkeypatch.setattr(doctor, "tls_probe", lambda host, address="127.0.0.1": {"ok": True, "reason": "", "days_left": 60.0, "issuer": "Test CA"})
         self.app("hello", visibility="sso")
         self.heal()
 
