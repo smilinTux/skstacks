@@ -82,10 +82,20 @@ def test_same_bouncer_name_and_placement_as_default(render):
     mw = render(CROWDSEC_ENABLED=True)
     d, n = chain(mw, "default"), chain(mw, "default-no-error-pages")
     assert d.count(BOUNCER) == n.count(BOUNCER) == 1
-    # Ahead of the rate limit in both, as in `default`.
+    # Ahead of the rate limit in both, as in `default` (absolute indexes can differ,
+    # see the WHITELIST_IPS case below).
     assert n.index(BOUNCER) < n.index("rate-limit@file")
     assert d.index(BOUNCER) < d.index("rate-limit@file")
-    assert d.index(BOUNCER) == n.index(BOUNCER)
+
+
+def test_skfenceha_with_an_ip_allowlist_keeps_the_bouncer_ahead_of_the_rate_limit():
+    mw = fenceha(CROWDSEC_ENABLED=True, WHITELIST_IPS=["192.0.2.0/24"])
+    d, n = chain(mw, "default"), chain(mw, "default-no-error-pages")
+    assert d[0] == "ipwhitelist@file"          # only `default` carries the allow list
+    assert "ipwhitelist@file" not in n
+    assert d.index(BOUNCER) < d.index("rate-limit@file")
+    assert n.index(BOUNCER) < n.index("rate-limit@file")
+    assert n.count(BOUNCER) == 1
 
 
 @pytest.mark.parametrize("render", RENDERERS)
@@ -219,14 +229,52 @@ def test_c_the_sso_api_router_always_has_the_bouncer(chain_in):
 
 
 def test_no_app_swap_table_sends_the_opt_out_anywhere_but_the_new_chain():
-    """Every -api swap table maps default-no-crowdsec to the new chain (sksso excepted, above)."""
+    """Every -api swap table maps the opt-out to the new chain (sksso to default-no-error-pages).
+
+    A table with no default-no-crowdsec key fails here, it is not skipped."""
     import re
-    bad = []
+    bad, seen = [], 0
     for app in ep.apps():
         text = (ep.OPTIONAL / app / f"src/config/{app}/{app}.yml.j2").read_text()
-        for m in re.finditer(r"_api_swap = \{(.*?)\}", text):
-            target = re.search(r"'default-no-crowdsec@file': '([^']*)'", m[1])
+        if "_api_swap" not in text:
+            continue
+        tables = re.findall(r"_api_swap = \{(.*?)\}", text)
+        if not tables:
+            bad.append((app, "no _api_swap table found"))
+        for table in tables:
+            seen += 1
+            target = re.search(r"'default-no-crowdsec@file': '([^']*)'", table)
             want = "default-no-error-pages@file" if app == "sksso" else NEW + "@file"
-            if target and target[1] != want:
+            if not target:
+                bad.append((app, "no default-no-crowdsec key"))
+            elif target[1] != want:
                 bad.append((app, target[1]))
+    assert seen >= 18, seen
     assert not bad, bad
+
+
+# --- routers that deliberately bypass CrowdSec keep doing so ----------------
+
+import re  # noqa: E402
+
+import test_router_middlewares_knob as kn  # noqa: E402
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_skpayment_webhook_default_chain_has_no_bouncer_with_crowdsec_on(env):
+    """Stripe's callers must never be banned: the webhook router default carries no bouncer."""
+    play = (V1 / f"ansible/optional/skpayment/deploy_skpayment-{env}.yml").read_text()
+    expr = re.search(r'skp_webhook_middlewares: "(.*)"', play)[1]
+    default = jinja2.Environment().from_string(expr).render(skpayment={})
+    assert default == NEW + "@file"
+    assert BOUNCER not in _flat(fenceha(CROWDSEC_ENABLED=True), default)
+    assert not ep.has_error_pages(default)
+
+
+@pytest.mark.parametrize("main", [kn.OVERRIDE, "crowdsec-bouncer@file,default-no-crowdsec@file"])
+def test_skgit_runner_rpc_default_chain_has_no_bouncer_with_crowdsec_on(main):
+    """Runners must not be starved by a slow LAPI: the runner RPC router carries no bouncer."""
+    labels = kn._skgit_runner_labels(kn.render("skgit", "prod", TRAEFIK_MIDDLEWARES=main))
+    mws = next(l for l in labels if ".middlewares=" in l).split("=", 1)[1]
+    assert mws == NEW + "@file"
+    assert BOUNCER not in _flat(fenceha(CROWDSEC_ENABLED=True), mws)

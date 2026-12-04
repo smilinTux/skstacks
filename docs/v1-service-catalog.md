@@ -93,7 +93,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skflow.TRAEFIK_MIDDLEWARES` | `skflow[-env]` (and `-api`, `-outpost` with SSO) | `default-no-crowdsec@file` |
 | `skgit.TRAEFIK_MIDDLEWARES` | `skgit[-env]` | `default-no-crowdsec@file` |
 | `skgit.API_MIDDLEWARES` | `skgit[-env]-api` (`/api/`, git smart HTTP, LFS) | the main chain with `default@file` swapped for `default-no-error-pages@file` and `default-no-crowdsec@file` for `default-no-crowdsec-no-error-pages@file` |
-| `skgit.RUNNER_RPC_MIDDLEWARES` | `skgit[-env]-runner-rpc` (only with the bouncer on the main router) | `default-no-error-pages@file` |
+| `skgit.RUNNER_RPC_MIDDLEWARES` | `skgit[-env]-runner-rpc` (only with the bouncer on the main router) | `default-no-crowdsec-no-error-pages@file` (a deliberate bypass: a slow LAPI must not starve runners) |
 | `skorch.TRAEFIK_MIDDLEWARES` | `skorch[-env]` | `default-no-crowdsec@file` |
 | `skpdf.TRAEFIK_MIDDLEWARES` | `skpdf[-env]` | `default-no-crowdsec@file,skpdf[-env]-upload` (then `SSO_MIDDLEWARE`) |
 | `skpeek.TRAEFIK_MIDDLEWARES` | `skpeek[-env]` | `default-no-crowdsec@file` (then `SSO_MIDDLEWARE`) |
@@ -113,7 +113,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skflow.API_MIDDLEWARES` | `skflow[-env]-api` (`/api/`, or `SSO_EXEMPT_PREFIXES` with SSO) | derived |
 | `skaegis.API_MIDDLEWARES` | `skaegis[-env]-api` (`/api/`; the SSO middleware is appended) | derived |
 | `skpayment.API_MIDDLEWARES` | `skpayment[-env]-api` (`/checkout/`, `/portal/`, `/health`, `/status`) | derived |
-| `skpayment.WEBHOOK_MIDDLEWARES` | `skpayment[-env]-webhook` | `default-no-error-pages@file` (was `default-no-crowdsec@file`) |
+| `skpayment.WEBHOOK_MIDDLEWARES` | `skpayment[-env]-webhook` | `default-no-crowdsec-no-error-pages@file` (a deliberate bypass: Stripe's callers are never banned) |
 | `skbook.API_MIDDLEWARES` | `skbook[-env]-api` (`/api/`, `/status`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
 | `skstream.API_MIDDLEWARES` | `skstream[-env]-api` (everything except `/web`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
 | `sksso.API_MIDDLEWARES` | `sksso[-env]-server-api` (`/application/o/`, `/api/v3/`, `/-/`, `/.well-known/`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |

@@ -230,7 +230,7 @@ RUNNER_RPC_LIVE = [
     "traefik.http.routers.skgit-runner-rpc.tls=true",
     "traefik.http.routers.skgit-runner-rpc.tls.certresolver=main",
     "traefik.http.routers.skgit-runner-rpc.priority=200",
-    "traefik.http.routers.skgit-runner-rpc.middlewares=default-no-error-pages@file",
+    "traefik.http.routers.skgit-runner-rpc.middlewares=default-no-crowdsec-no-error-pages@file",
     "traefik.http.routers.skgit-runner-rpc.service=skgit",
 ]
 

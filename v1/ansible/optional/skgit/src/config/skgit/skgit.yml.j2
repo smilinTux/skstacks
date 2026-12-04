@@ -124,14 +124,15 @@ services:
     fails closed with 403, so runners lose FetchTask/UpdateLog/UpdateTask calls.
     Forgejo still authenticates every runner RPC with the runner token.
     Its chain also skips error-pages so runners see Forgejo's own status codes.
-    Override with skgit.RUNNER_RPC_MIDDLEWARES to put the bouncer back. #}
+    Its default chain is default-no-crowdsec-no-error-pages@file, which never carries the
+    bouncer. Override with skgit.RUNNER_RPC_MIDDLEWARES to put the bouncer back. #}
 {% if 'crowdsec-bouncer' in (skgit.TRAEFIK_MIDDLEWARES | default('', true)) %}
         - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.rule=Host(`{{ skgit.SUBDOMAIN_PREFIX | default('skgit') }}{% if env != 'prod' %}-{{ env }}{% endif %}.{{ _base_domain }}`) && PathPrefix(`/api/actions/runner.v1.RunnerService/`)"
         - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.entrypoints=websecure"
         - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.tls=true"
         - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.tls.certresolver=main"
         - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.priority=200"
-        - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.middlewares={{ skgit.RUNNER_RPC_MIDDLEWARES | default('default-no-error-pages@file', true) }}"
+        - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.middlewares={{ skgit.RUNNER_RPC_MIDDLEWARES | default('default-no-crowdsec-no-error-pages@file', true) }}"
         - "traefik.http.routers.skgit{% if env != 'prod' %}-{{ env }}{% endif %}-runner-rpc.service=skgit{% if env != 'prod' %}-{{ env }}{% endif %}"
 {% endif %}
         # Service configuration

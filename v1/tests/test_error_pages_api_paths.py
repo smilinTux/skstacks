@@ -61,7 +61,7 @@ PLAYBOOK_FACTS = {
                     ska_certs_path="", ska_extra_ca="", ska_auth_mode="", ska_manager_path="", ska_agent_publish=""),
     "skpayment": dict(skp_router="skpayment", skp_host="skpayment.render.example.test", skp_middlewares="default@file",
                       skp_tls_options="none", skp_webhook_path="/webhook/stripe", skp_webhook_priority=1000,
-                      skp_webhook_middlewares="default-no-error-pages@file", skp_webhook_ip_allowlist=False,
+                      skp_webhook_middlewares="default-no-crowdsec-no-error-pages@file", skp_webhook_ip_allowlist=False,
                       skp_data_path="", skp_data_node=""),
     "skrac": dict(skr_router="skrac", skr_host="skrac.render.example.test", skr_middlewares="default-no-crowdsec@file",
                   skr_agent_middlewares="default-no-crowdsec@file", skr_sso_middleware="", skr_tls_options="none",
