@@ -199,6 +199,17 @@ there is no `RATE_LIMIT_ENABLED` toggle here (that knob only exists on
 skfenceha). See `v1/ansible/core/skfence/README.md` for the quick reference
 skfenceha's own comments point at.
 
+**SSO gate (opt-in)**: skfence can gate apps and its dashboard with sksso on a
+single node. `SSO_MIDDLEWARE_ENABLED` renders `authentik@file` (as skfenceha),
+`DASHBOARD_AUTH_MODE` (`sso`, `basic`, `lan`; unset keeps today's `legacy`
+rendering) picks the dashboard gate, `SHARED_CHAINS_ENABLED` adds the chains other
+roles' labels name, `DROP_FORWARDED_HEADERS` strips forged forwarded headers on
+`websecure`, `DASHBOARD_CLIENT_CIDRS` and `PRIVATE_CLIENT_CIDRS`
+(`private-allowlist@file`) limit routers to client addresses such as a tailnet,
+`SECURITY_HEADERS` replaces the default headers, `EXTRA_NETWORKS` joins Traefik to
+extra overlays and `SKAPP_ROUTES_ENABLED` reserves `skapp-*.yml`. All default off;
+the README has the table and an example.
+
 ### skfenceha
 
 The HA alternative to skfence for multi-manager clusters: a dedicated

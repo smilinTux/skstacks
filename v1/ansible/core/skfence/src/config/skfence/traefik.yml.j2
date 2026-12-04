@@ -118,6 +118,15 @@ entryPoints:
         allowEncodedPercent: true
         allowEncodedQuestionMark: true
         allowEncodedHash: true
+{% if skfence.DROP_FORWARDED_HEADERS | default([], true) | length > 0 %}
+      # skfence.DROP_FORWARDED_HEADERS: removed before any router or router
+      # middleware sees the request (middleware in dynamic/middlewares.yml).
+      # With TRUSTED_PROXIES behind a tunnel or CDN, a client-sent
+      # X-Forwarded-Uri or X-Forwarded-Host would otherwise reach forward-auth
+      # and the apps as trusted.
+      middlewares:
+        - drop-forwarded-headers@file
+{% endif %}
 {% if skfence.RESPONDING_TIMEOUTS | default({}) %}
     # skfence.RESPONDING_TIMEOUTS instance var (map, rendered verbatim, same
     # rule as skfenceha's WORKER_RESPONDING_TIMEOUTS). Long read/write timeouts

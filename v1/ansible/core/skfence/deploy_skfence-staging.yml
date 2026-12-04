@@ -63,6 +63,134 @@
       include_vars: "{{ vault_file_path }}"
       when: vault_file_path is defined
 
+    # SSO gate knobs (README, "SSO gate"). Every one defaults to today's
+    # rendering; these checks only refuse values that would render a broken
+    # or open edge, before anything is written.
+    - name: Validate skfence.DASHBOARD_AUTH_MODE
+      assert:
+        that:
+          - (skfence.DASHBOARD_AUTH_MODE | default('legacy', true)) in ['legacy', 'sso', 'basic', 'lan']
+        fail_msg: >-
+          ERROR: skfence.DASHBOARD_AUTH_MODE must be legacy (the default when
+          unset), sso, basic or lan.
+        quiet: true
+
+    - name: Refuse dashboard SSO mode when its forward-auth middleware is not rendered
+      assert:
+        that:
+          - >-
+            (skfence.DASHBOARD_AUTH_MODE | default('legacy', true)) != 'sso'
+            or (skfence.DASHBOARD_SSO_MIDDLEWARE | default('authentik@file', true)) != 'authentik@file'
+            or ((skfence.SSO_MIDDLEWARE_ENABLED | default(false) | string | lower) in ['true', 'yes', '1', 'on'])
+        fail_msg: >-
+          ERROR: skfence.DASHBOARD_AUTH_MODE is sso with the default
+          middleware authentik@file, but skfence.SSO_MIDDLEWARE_ENABLED is not
+          true, so authentik@file would not exist and Traefik would disable the
+          dashboard router. Set skfence.SSO_MIDDLEWARE_ENABLED: true (needs
+          sksso), or name a middleware you define in
+          skfence.DASHBOARD_SSO_MIDDLEWARE.
+        quiet: true
+
+    - name: Validate skfence.DROP_FORWARDED_HEADERS (list of header names)
+      vars:
+        _drop_headers: "{{ skfence.DROP_FORWARDED_HEADERS | default([], true) }}"
+      assert:
+        that:
+          - _drop_headers is sequence and _drop_headers is not string and _drop_headers is not mapping
+          - _drop_headers | map('string') | reject('match', '^[A-Za-z0-9][A-Za-z0-9-]*$') | list | length == 0
+        fail_msg: >-
+          ERROR: skfence.DROP_FORWARDED_HEADERS must be a YAML list of HTTP
+          header names, e.g. [X-Forwarded-Host, X-Forwarded-Uri].
+        quiet: true
+
+    - name: Validate the skfence client address lists (lists of IPs or CIDRs)
+      assert:
+        that:
+          - item.value is sequence and item.value is not string and item.value is not mapping
+          - item.value | map('string') | reject('match', '^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$') | list | length == 0
+          - item.value | skfence_cidr_invalid | length == 0
+        fail_msg: >-
+          ERROR: skfence.{{ item.key }} must be a YAML list of IP addresses or
+          CIDRs, e.g. [198.51.100.0/24, "2001:db8:100::/48"].
+        quiet: true
+      loop:
+        - { key: DASHBOARD_CLIENT_CIDRS, value: "{{ skfence.DASHBOARD_CLIENT_CIDRS | default([], true) }}" }
+        - { key: PRIVATE_CLIENT_CIDRS, value: "{{ skfence.PRIVATE_CLIENT_CIDRS | default([], true) }}" }
+        - { key: DASHBOARD_FALLBACK_ALLOW_CIDRS, value: "{{ skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS | default([], true) }}" }
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Validate skfence.SECURITY_HEADERS (a non-empty map of Traefik headers options)
+      assert:
+        that:
+          - >-
+            skfence.SECURITY_HEADERS is not defined or skfence.SECURITY_HEADERS is none
+            or (skfence.SECURITY_HEADERS is mapping and skfence.SECURITY_HEADERS | length > 0)
+        fail_msg: >-
+          ERROR: skfence.SECURITY_HEADERS must be a non-empty map of Traefik
+          headers middleware options (it replaces default-security-headers
+          entirely); leave it unset or null to keep the defaults.
+        quiet: true
+
+    - name: Validate skfence.EXTRA_NETWORKS (list of {name, subnet})
+      vars:
+        _extra_networks: "{{ skfence.EXTRA_NETWORKS | default([], true) }}"
+      assert:
+        that:
+          - _extra_networks is sequence and _extra_networks is not string and _extra_networks is not mapping
+          - _extra_networks | reject('mapping') | list | length == 0
+          - _extra_networks | map(attribute='name', default='') | map('string') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]*$') | list | length == 0
+          - _extra_networks | map(attribute='subnet', default='') | map('string') | reject('match', '^[0-9A-Fa-f:.]+/[0-9]{1,3}$') | list | length == 0
+          - _extra_networks | map(attribute='subnet', default='') | skfence_cidr_invalid | length == 0
+          - _extra_networks | map(attribute='name') | intersect(['cloud-edge-' ~ env, 'cloud-public-' ~ env, 'cloud-socket-proxy-' ~ env]) | length == 0
+          - _extra_networks | map(attribute='name') | unique | list | length == _extra_networks | length
+        fail_msg: >-
+          ERROR: skfence.EXTRA_NETWORKS must be a YAML list of {name, subnet}
+          entries with unique names, e.g. [{name: cloud-door-{{ env }}, subnet:
+          172.16.196.0/24}]; a name may not be one of skfence's own networks.
+        quiet: true
+
+    # Requests through a tunnel or proxy arrive from its address (EXTRA_NETWORKS
+    # subnets, TRUSTED_PROXIES). An allow list or ClientIP range that covers
+    # that address admits every visitor coming through it.
+    - name: Refuse client address ranges that cover the proxy or tunnel network
+      vars:
+        _proxy_ranges: "{{ (skfence.EXTRA_NETWORKS | default([], true) | map(attribute='subnet') | list) + (skfence.TRUSTED_PROXIES | default([], true) | list) }}"
+        _client_ranges: "{{ (skfence.DASHBOARD_CLIENT_CIDRS | default([], true) | list) + (skfence.PRIVATE_CLIENT_CIDRS | default([], true) | list) }}"
+      # The filter runs in `that` and `fail_msg` only, never in vars.
+      assert:
+        that:
+          - _client_ranges | skfence_cidr_overlaps(_proxy_ranges) | length == 0
+        fail_msg: >-
+          ERROR: {{ _client_ranges | skfence_cidr_overlaps(_proxy_ranges) | join('; ') }}. skfence.DASHBOARD_CLIENT_CIDRS
+          and skfence.PRIVATE_CLIENT_CIDRS must not equal, contain or sit inside
+          an EXTRA_NETWORKS subnet or a TRUSTED_PROXIES entry: every request
+          through that proxy or tunnel would match them. With a client range
+          set, every entry of these lists and of TRUSTED_PROXIES must be a
+          valid IP address or CIDR, so the overlap can be checked.
+        quiet: true
+
+    - name: Refuse a dashboard LAN allow list that admits the proxy or tunnel network
+      vars:
+        _mode: "{{ skfence.DASHBOARD_AUTH_MODE | default('legacy', true) }}"
+        _uses_fallback: "{{ _mode == 'lan' or (_mode == 'basic' and (skfence.DASHBOARD_AUTH_HASH | default('')) == '') }}"
+        _proxy_ranges: "{{ (skfence.EXTRA_NETWORKS | default([], true) | map(attribute='subnet') | list) + (skfence.TRUSTED_PROXIES | default([], true) | list) }}"
+        _fallback: "{{ skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS | default(['127.0.0.1/32', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'], true) }}"
+      assert:
+        that:
+          - >-
+            not (_uses_fallback | bool)
+            or (skfence.DASHBOARD_CLIENT_CIDRS | default([], true) | length > 0)
+            or (_fallback | skfence_cidr_overlaps(_proxy_ranges) | length == 0)
+        fail_msg: >-
+          ERROR: skfence.DASHBOARD_AUTH_MODE {{ _mode }} admits
+          skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS, and {{ _fallback | skfence_cidr_overlaps(_proxy_ranges) | join('; ') }}:
+          every request through the proxy or tunnel would reach the dashboard.
+          Use DASHBOARD_AUTH_MODE sso, basic with DASHBOARD_AUTH_HASH, set
+          DASHBOARD_CLIENT_CIDRS (for example the tailnet ranges), or narrow
+          DASHBOARD_FALLBACK_ALLOW_CIDRS.
+        quiet: true
+
     - name: Set NODE_HOSTNAME fact for traefik.yml template
       set_fact:
         NODE_HOSTNAME: "{{ inventory_hostname }}"
@@ -74,6 +202,17 @@
           { 'name': 'cloud-public-staging', 'subnet': '172.16.201.0/24', 'driver': 'overlay', 'attachable': true },
           { 'name': 'cloud-socket-proxy-staging', 'subnet': '172.16.207.0/24', 'driver': 'overlay', 'attachable': true }
         ]) }}"
+      tags:
+        - networks
+        - config
+
+    # skfence.EXTRA_NETWORKS (default empty): extra overlays the traefik
+    # service joins (for example a tunnel connector's own network). Created
+    # idempotently with the others by create_networks.yml.
+    - name: Append skfence.EXTRA_NETWORKS to the networks this play creates
+      set_fact:
+        app_networks: "{{ app_networks + (skfence.EXTRA_NETWORKS | default([], true) | map('combine', {'driver': 'overlay', 'attachable': true}) | list) }}"
+      when: (skfence.EXTRA_NETWORKS | default([], true)) | length > 0
       tags:
         - networks
         - config
@@ -217,6 +356,9 @@
           - sksec.yml
           # rendered by the skmesh playbook (its 503 fallback router)
           - "skmesh-{{ env }}.yml"
+        # skfence.SKAPP_ROUTES_ENABLED (default false): skapp renders host
+        # app routes as skapp-*.yml, so an instance file may not take that name.
+        extra_dynamic_reserved_prefixes: "{{ ['skapp-'] if ((skfence.SKAPP_ROUTES_ENABLED | default(false) | string | lower) in ['true', 'yes', '1', 'on']) else [] }}"
       tags:
         - config
         - dynamic
