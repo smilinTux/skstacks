@@ -236,6 +236,20 @@ Each entry says what an instance must do, if anything.
   `tools/README.md`, section "sk-estate". Nothing in the framework's roles or render output changes.
 - **Instance action**: none.
 
+### skhostfw: new optional host firewall (own nftables table), nothing changes unless you run it
+
+- New optional role `v1/ansible/optional/skhostfw` (`# skstacks: every-node`, dev, staging and
+  prod plays, vault map `skhostfw:`): a host firewall in its own `table inet skhostfw`, hooked on
+  `input` and `forward` at `filter - 10` so it also closes published container ports (Traefik's
+  8082, the Swarm ports) that UFW cannot. It never edits Docker's chains or `DOCKER-USER`,
+  never flushes the ruleset and is restored at boot by `skhostfw.service`. Keys:
+  `PUBLIC_TCP_PORTS`, `SSH_PORT`, `SSH_ALLOW_FROM`, `TAILNET_ENABLED`, `TAILNET_INTERFACE`,
+  `TAILNET_CIDRS`, `TAILNET_TCP_PORTS`, `TRUSTED_INTERFACES` (the play refuses the tailnet
+  interface here), `EXTRA_ALLOW`, `STATE`. With `TAILNET_ENABLED` it also drops tailnet-range
+  sources that arrive on any other interface. README and catalog section added.
+- **Instance action**: none; opt in by running `deploy_skhostfw-<env>.yml` (a multi-node Swarm
+  must first list its peers in `EXTRA_ALLOW`, see the role README).
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

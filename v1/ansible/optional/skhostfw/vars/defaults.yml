@@ -1,0 +1,27 @@
+---
+# skhostfw defaults. The instance vault's `skhostfw:` block is merged over
+# this (recursively; a list in the vault replaces the default list), so a
+# vault sets only what it changes. README.md documents every key.
+skhostfw_defaults:
+  # TCP ports open to everyone: host processes (input hook) and published
+  # container ports (forward hook, matched on the original destination port).
+  PUBLIC_TCP_PORTS: []
+  SSH_PORT: 22
+  # any: SSH on every interface. tailnet: SSH only on TAILNET_INTERFACE; the
+  # play refuses unless the host's Tailscale reports Running.
+  SSH_ALLOW_FROM: any
+  TAILNET_ENABLED: false
+  TAILNET_INTERFACE: tailscale0
+  # Source ranges that may only arrive on TAILNET_INTERFACE (anti-spoof).
+  TAILNET_CIDRS:
+    - 100.64.0.0/10
+    - fd7a:115c:a1e0::/48
+  # The only new TCP connections accepted on the tailnet interface, besides
+  # SSH and EXTRA_ALLOW.
+  TAILNET_TCP_PORTS: [80, 443]
+  # New connections from these interfaces are accepted. Never the tailnet
+  # interface (the play refuses it). A trailing * is a wildcard.
+  TRUSTED_INTERFACES: [lo, docker0, docker_gwbridge, "br-*"]
+  # [{proto: tcp|udp, port: 1-65535, from: any|tailnet|<cidr>}]
+  EXTRA_ALLOW: []
+  STATE: present

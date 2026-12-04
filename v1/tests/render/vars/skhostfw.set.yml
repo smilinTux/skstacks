@@ -1,0 +1,13 @@
+# The "set" pass: the tailnet shape (SSH only on the tailnet, anti-spoof,
+# tailnet ports) with a public pair of ports and one rule of each EXTRA_ALLOW
+# source kind.
+skhostfw:
+  PUBLIC_TCP_PORTS: [80, 443]
+  SSH_ALLOW_FROM: tailnet
+  TAILNET_ENABLED: true
+  TAILNET_TCP_PORTS: [80, 443, 8443]
+  EXTRA_ALLOW:
+    - {proto: tcp, port: 9100, from: tailnet}
+    - {proto: udp, port: 514, from: 192.0.2.0/24}
+    - {proto: tcp, port: 5432, from: "2001:db8::/32"}
+    - {proto: tcp, port: 25, from: any}
