@@ -30,11 +30,15 @@ Each entry says what an instance must do, if anything.
   a new `extra_dynamic_reserved_prefixes` input of the shared render task, default `[]`, so
   skfenceha is unchanged).
 - The play refuses `DASHBOARD_AUTH_MODE: sso` with the default middleware unless
-  `SSO_MIDDLEWARE_ENABLED: true`, and malformed values for the new knobs, before writing
-  anything. With none of them set every rendered file is byte-identical to before
+  `SSO_MIDDLEWARE_ENABLED: true`, malformed values for the new knobs, a `lan` (or hashless
+  `basic`) dashboard whose allow list covers an `EXTRA_NETWORKS` subnet or a
+  `TRUSTED_PROXIES` entry while `DASHBOARD_CLIENT_CIDRS` is empty, and client ranges that
+  cover such a proxy or tunnel range, before writing anything. With none of them set every rendered file is byte-identical to before
   (`v1/tests/test_skfence_legacy_render.py` against a frozen copy of the old templates in
   `v1/tests/fixtures/skfence-legacy/`). Tests: `test_skfence_sso_gate.py`,
-  `test_skfence_sso_gate_play.py`; the render gate's skfence set pass turns every knob on.
+  `test_skfence_sso_gate_play.py`, `test_skfence_legacy_render_ansible.py` (the same
+  byte-identity check through Ansible's Templar); the render gate's skfence set pass turns
+  every knob on.
   **Instance action**: none; opt in with `skfence.SSO_MIDDLEWARE_ENABLED: true` and
   `skfence.DASHBOARD_AUTH_MODE: sso` (needs sksso), plus the other keys in the skfence
   README, "SSO gate".
