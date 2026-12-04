@@ -356,6 +356,9 @@ class GateAdmin(Step):
         changed = "added" in detail
         msg = f"{ADMIN_USER} is a member of {admin_group(ctx)}"
         host_state, host_detail = self._set_outpost_host(ctx)
+        if host_state == "refused":
+            raise _fail(f"the outpost {outpost_name(ctx)!r} has no authentik_host and sk-estate only writes the embedded outpost: {host_detail}",
+                        "set authentik_host on that outpost in Authentik, or point FORWARD_AUTH_OUTPOST at the embedded outpost")
         if host_state != "ok":
             raise _fail(f"the embedded outpost's authentik_host could not be set ({outpost_name(ctx)!r}): {host_detail}",
                         "wait for the sksso server to finish starting (`docker service logs sksso-prod_server`), then "

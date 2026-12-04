@@ -1284,3 +1284,6 @@ def test_an_outpost_that_is_not_the_embedded_one_stops_gate_admin_clearly(env):
     code, obj, _ = env.up()
     ga = env.steps(obj)["gate.admin"]
     assert code == 1 and ga["status"] == "failed" and "not the embedded outpost" in ga["detail"]
+    assert len(outpost_calls(env, "set")) == 1        # refused is final: it is not retried like waiting
+    assert "set authentik_host on that outpost in Authentik" in ga["next_action"]
+    assert "FORWARD_AUTH_OUTPOST" in ga["next_action"]

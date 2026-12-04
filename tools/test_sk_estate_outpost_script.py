@@ -81,10 +81,20 @@ def test_query_never_writes(ak, capsys):
     assert ak(mode="query", capsys=capsys) == "outpost: set" and FakeOutpost.saved == 0
 
 
-@pytest.mark.parametrize("mode", ["set", "query"])
-def test_an_outpost_that_is_not_the_embedded_one_is_refused_and_never_written(ak, capsys, mode):
-    FakeOutpost.row = FakeOutpost("authentik Embedded Outpost", {}, managed=None)
-    assert ak(mode=mode, capsys=capsys).startswith("outpost: refused")
+NOT_EMBEDDED = [None, "other/managed", ""]
+
+
+@pytest.mark.parametrize("managed", NOT_EMBEDDED)
+def test_an_empty_host_on_an_outpost_that_is_not_the_embedded_one_is_refused_never_written(ak, capsys, managed):
+    FakeOutpost.row = FakeOutpost("authentik Embedded Outpost", {}, managed=managed)
+    assert ak(mode="set", capsys=capsys).startswith("outpost: refused")
+    assert ak(mode="query", capsys=capsys) == "outpost: empty"
     assert FakeOutpost.row._config == {} and FakeOutpost.saved == 0
-    FakeOutpost.row = FakeOutpost("authentik Embedded Outpost", {}, managed="other/managed")
-    assert ak(mode=mode, capsys=capsys).startswith("outpost: refused") and FakeOutpost.saved == 0
+
+
+@pytest.mark.parametrize("managed", NOT_EMBEDDED)
+def test_a_host_the_operator_set_on_a_standalone_outpost_counts_as_set_and_is_never_written(ak, capsys, managed):
+    FakeOutpost.row = FakeOutpost("authentik Embedded Outpost", {"authentik_host": "https://login.example.org/"}, managed=managed)
+    assert ak(mode="query", capsys=capsys) == "outpost: set"
+    assert ak(mode="set", capsys=capsys) == "outpost: ok (already set: https://login.example.org/)"
+    assert FakeOutpost.row._config == {"authentik_host": "https://login.example.org/"} and FakeOutpost.saved == 0

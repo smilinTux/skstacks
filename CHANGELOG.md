@@ -26,7 +26,9 @@ Each entry says what an instance must do, if anything.
   redirected there. The `gate.admin` step now also sets it to `https://sso.<domain>/` through
   the same `ak shell` channel it already uses, only when it is empty. A value already there is
   never overwritten, the step reports a change only when it writes, and `verify` and the
-  rerun check it. The outpost name follows `overrides.sksso.FORWARD_AUTH_OUTPOST`. No token is
+  rerun check it. The outpost name follows `overrides.sksso.FORWARD_AUTH_OUTPOST`.
+  It is only ever written on the embedded outpost; any other outpost is left alone (a host
+  already set there counts as set), and `gate.admin` says so if its host is empty. No token is
   involved and the sksso role is unchanged.
 - **Doctor tailnet probe.** `private.reachable_tailnet` probed `/` on the Traefik dashboard
   host, but skfence's dashboard routers match only `/api`, `/dashboard` and `/dashboard/`, so it
