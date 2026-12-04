@@ -563,7 +563,7 @@ def test_phased_updates_are_always_included_on_ubuntu():
 
 
 def test_phased_updates_do_not_depend_on_actions_or_other_set_facts():
-    # `--tags phased` must run the pair alone (the NAM config-only rollout),
+    # `--tags phased` must run the pair alone (a config-only rollout),
     # so neither task may read a fact that an untagged set_fact computes.
     pb = PB.read_text()
     for name in (PHASED_PUT, PHASED_GONE):

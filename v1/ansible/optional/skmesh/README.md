@@ -411,7 +411,8 @@ gateway, and an alert per link state change. Measured: a live bridge withdrawn u
 
 ## Pending-approval alerts
 
-With `extra_user_approval_required` true, a new SSO user lands as `pending_approval` until someone approves them at
+When the NetBird account requires user approval (the account setting `extra_user_approval_required`, set in NetBird
+itself, not by this role), a new SSO user lands as `pending_approval` until someone approves them at
 `https://<skmesh-host>/team/users`. An instance can watch for that with a small scheduled job (Windmill, cron, anything)
 that reads `GET /api/users` and posts newly pending users to a chat room. The framework does not ship such a job: the
 room, its token and the people in it are the instance's own, so the script lives in the instance repo.
