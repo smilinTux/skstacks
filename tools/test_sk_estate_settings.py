@@ -1,0 +1,281 @@
+"""estate.yml schema 1 (settings.py) and the answers file (answers.py)."""
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import sk_estate_testkit as kit  # noqa: E402
+from sk_estate import EstateError, answers, settings  # noqa: E402
+
+STARTER = HERE.parent / "templates" / "config-repo" / "starter"
+
+
+@pytest.fixture
+def raw():
+    return yaml.safe_load((STARTER / "estate.yml.example").read_text())
+
+
+def test_the_shipped_example_is_valid_and_loads(raw):
+    assert settings.validate(raw) == []
+    s = settings.normalize(raw)
+    assert s["profile"] == "tunnel" and s["firewall"]["enabled"] is True
+    assert s["private_client_cidrs"] is None
+
+
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda e: e.update(unknown_key=1), "unknown_key: unknown key"),
+    (lambda e: e["sso"].update(extra=1), "sso.extra: unknown key"),
+    (lambda e: e.update(schema=2), "schema"),
+    (lambda e: e.update(schema=True), "schema"),
+    (lambda e: e.update(domain="Example.com"), "domain"),
+    (lambda e: e.update(domain="com"), "domain"),
+    (lambda e: e.update(cluster_name="A"), "cluster_name"),
+    (lambda e: e.update(env="dev"), "env"),
+    (lambda e: e.update(profile="mesh"), "profile"),
+    (lambda e: e.update(hostnames="cluster"), "tunnel profile requires flat"),
+    (lambda e: e.update(framework_ref="main"), "framework_ref"),
+    (lambda e: e.update(vault_password_file="relative/pass"), "vault_password_file"),
+    (lambda e: e.update(acme_email="nobody"), "acme_email"),
+    (lambda e: e["sso"].update(image="ghcr.io/goauthentik/server:latest"), "sso.image"),
+    (lambda e: e["tailscale"].update(enabled="yes"), "tailscale.enabled"),
+    (lambda e: e["cloudflare"].update(tunnel_source="both"), "tunnel_source"),
+    (lambda e: e.update(overrides={"nonsuch": {}}), "overrides.nonsuch"),
+    (lambda e: e["swarm"].update(default_addr_pool="not-a-cidr"), "default_addr_pool"),
+    (lambda e: e["swarm"].update(default_addr_pool="198.51.100.5/24"), "default_addr_pool"),
+    (lambda e: e.update(private_client_cidrs=["nope"]), "private_client_cidrs"),
+    (lambda e: e["dashboard"].update(label="a.b"), "dashboard.label"),
+    (lambda e: e.update(profile="tailnet", firewall={"enabled": False}), "firewall.enabled"),
+    (lambda e: e.update(profile="tailnet", tailscale={"enabled": False}), "tailscale.enabled"),
+    (lambda e: e.update(profile="direct", tailscale={"enabled": False}), "public_address"),
+    (lambda e: e.update(ssh={"tailnet_only": True}, tailscale={"enabled": False}, profile="direct",
+                        public_address={"ipv4": "192.0.2.10"}), "ssh.tailnet_only"),
+    (lambda e: e.update(public_address={"ipv4": "999.1.1.1"}), "public_address.ipv4"),
+])
+def test_invalid_settings_are_refused(raw, mutate, needle):
+    e = copy.deepcopy(raw)
+    mutate(e)
+    assert any(needle in x for x in settings.validate(e)), settings.validate(e)
+
+
+@pytest.mark.parametrize("profile", ["tunnel", "tailnet"])
+def test_profiles_validate(raw, profile):
+    e = copy.deepcopy(raw)
+    e["profile"] = profile
+    assert settings.validate(e) == []
+
+
+def test_direct_profile_with_address_or_auto(raw):
+    e = copy.deepcopy(raw)
+    e.update(profile="direct", tailscale={"enabled": False}, public_address={"ipv4": "auto"})
+    assert settings.validate(e) == []
+    e["public_address"] = {"ipv4": "192.0.2.10", "ipv6": ""}
+    assert settings.validate(e) == []
+
+
+def test_parse_raises_65_with_the_problems(raw):
+    raw["profile"] = "mesh"
+    with pytest.raises(EstateError) as exc:
+        settings.parse(raw)
+    assert exc.value.code == 65 and "profile" in str(exc.value)
+
+
+def test_load_missing_or_broken_file_is_65(tmp_path):
+    for content in (None, "key: [unclosed"):
+        p = tmp_path / "estate.yml"
+        p.unlink(missing_ok=True)
+        if content:
+            p.write_text(content)
+        with pytest.raises(EstateError) as exc:
+            settings.load(p)
+        assert exc.value.code == 65
+
+
+def test_defaults_follow_the_profile(raw):
+    raw["profile"] = "direct"
+    raw["tailscale"].pop("enabled")
+    raw["public_address"] = {"ipv4": "192.0.2.10"}
+    s = settings.normalize(raw)
+    assert s["tailscale"]["enabled"] is False
+    assert settings.effective_private_client_cidrs(s) == []
+    raw["profile"] = "tailnet"
+    assert settings.normalize(raw)["tailscale"]["enabled"] is True
+
+
+def test_private_client_cidrs_default_explicit_and_none(raw):
+    s = settings.normalize(raw)
+    assert settings.effective_private_client_cidrs(s) == list(settings.TAILNET_CIDRS)
+    s["private_client_cidrs"] = ["203.0.113.0/24"]
+    assert settings.effective_private_client_cidrs(s) == ["203.0.113.0/24"]
+
+
+def test_hostnames_schemes(raw):
+    s = settings.normalize(raw)
+    assert settings.sso_host(s) == "sso.example.com" and settings.dashboard_host(s) == "traefik.example.com"
+    s["hostnames"] = "cluster"
+    assert settings.sso_host(s) == "sso.estate.example.com"
+
+
+def test_dump_round_trips_and_omits_unset(raw):
+    s = settings.normalize(raw)
+    s["framework_ref"] = None
+    text = settings.dump(s)
+    assert "private_client_cidrs" not in text and "framework_ref" not in text
+    assert settings.validate(yaml.safe_load(text)) == []
+
+
+def test_tailnet_literals_live_in_one_file_only():
+    needles = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+    hits = [p.name for p in sorted(HERE.rglob("*")) if p.is_file() and p.suffix in (".py", ".md", ".txt", ".yml")
+            and p.name != Path(__file__).name and any(n in p.read_text() for n in needles)]
+    assert hits == ["settings.py"]
+
+
+# ------------------------------------------------------------- answers ----
+
+def _write(tmp_path, **over):
+    return kit.write_answers(tmp_path, **over)
+
+
+def test_valid_answers_load(tmp_path):
+    a = answers.load(_write(tmp_path), env={})
+    assert a.settings["domain"] == "example.com" and a.sample_app is True
+    assert a.secrets == {"cloudflare_api_token": "test-token-not-real",
+                         "cloudflare_acme_token": "test-acme-token-not-real",
+                         "tailscale_auth_key": "tskey-auth-not-real"}
+    assert "test-token-not-real" not in repr(a)
+
+
+def test_the_shipped_answers_example_is_well_formed(tmp_path):
+    raw = yaml.safe_load((STARTER / "answers.yml.example").read_text())
+    for sect, key in (("cloudflare", "api_token_file"), ("cloudflare", "acme_token_file"),
+                      ("tailscale", "auth_key_file")):
+        f = tmp_path / key
+        f.write_text("test-token-not-real\n")
+        raw[sect][key] = str(f)
+    raw["sso"]["admin_password_file"] = ""
+    raw["cloudflare"]["tunnel_token_file"] = ""
+    a = answers.from_mapping(raw, env={})
+    assert a.settings["profile"] == "tunnel" and a.sample_app is True
+
+
+@pytest.mark.parametrize("key,where", [
+    ("api_token", "cloudflare"), ("acme_token", "cloudflare"), ("auth_key", "tailscale"),
+    ("admin_password", "sso"), ("password", ""),
+])
+def test_inline_secret_is_refused_with_64(tmp_path, key, where):
+    raw = yaml.safe_load(_write(tmp_path).read_text())
+    (raw[where] if where else raw)[key] = "test-token-not-real"
+    with pytest.raises(EstateError) as exc:
+        answers.from_mapping(raw, env={})
+    assert exc.value.code == 64 and "test-token-not-real" not in str(exc.value)
+
+
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda r: r.update(bogus=1), "bogus"),
+    (lambda r: r["sso"].update(bogus=1), "sso.bogus"),
+    (lambda r: r.update(profile="mesh"), "profile"),
+    (lambda r: r.update(hostnames="deep"), "hostnames"),
+    (lambda r: r["cloudflare"].update(tunnel_source="x"), "tunnel_source"),
+    (lambda r: r["tailscale"].update(enabled="yes"), "tailscale.enabled"),
+    (lambda r: r.update(sample_app="yes"), "sample_app"),
+    (lambda r: r.update(domain=5), "domain"),
+    (lambda r: r.pop("domain"), "domain"),
+    (lambda r: r["sso"].pop("admin_email"), "sso.admin_email"),
+    (lambda r: r.update(profile="direct", tailscale={"enabled": False}), "public_address"),
+    (lambda r: r.update(sso="admin"), "sso"),
+])
+def test_bad_answers_are_65(tmp_path, mutate, needle):
+    raw = yaml.safe_load(_write(tmp_path).read_text())
+    mutate(raw)
+    with pytest.raises(EstateError) as exc:
+        answers.from_mapping(raw, env={})
+    assert exc.value.code == 65 and needle in str(exc.value)
+
+
+def test_non_mapping_and_bad_yaml_and_missing_file(tmp_path):
+    with pytest.raises(EstateError) as exc:
+        answers.from_mapping(["a"], env={})
+    assert exc.value.code == 65
+    bad = tmp_path / "bad.yml"
+    bad.write_text("a: [")
+    with pytest.raises(EstateError) as exc:
+        answers.load(bad)
+    assert exc.value.code == 65
+    with pytest.raises(EstateError) as exc:
+        answers.load(tmp_path / "missing.yml")
+    assert exc.value.code == 64
+
+
+def test_secret_from_environment_and_file_wins(tmp_path):
+    path = _write(tmp_path)
+    raw = yaml.safe_load(path.read_text())
+    raw["cloudflare"].pop("api_token_file")
+    env = {"SK_ESTATE_CLOUDFLARE_API_TOKEN": "env-token-not-real\n",
+           "SK_ESTATE_CLOUDFLARE_ACME_TOKEN": "env-acme-not-real"}
+    a = answers.from_mapping(raw, env=env)
+    assert a.secrets["cloudflare_api_token"] == "env-token-not-real"
+    assert a.secrets["cloudflare_acme_token"] == "test-acme-token-not-real"  # file wins
+
+
+def test_empty_or_missing_secret_file_is_65(tmp_path):
+    path = _write(tmp_path)
+    (tmp_path / "cf-token").write_text("  \n")
+    with pytest.raises(EstateError) as exc:
+        answers.load(path, env={})
+    assert exc.value.code == 65 and "empty" in str(exc.value)
+    (tmp_path / "cf-token").unlink()
+    with pytest.raises(EstateError) as exc:
+        answers.load(path, env={})
+    assert exc.value.code == 65
+
+
+def test_admin_password_file_is_supplied_not_generated(tmp_path):
+    (tmp_path / "admin-pw").write_text("test-admin-not-real\n")
+    a = answers.load(_write(tmp_path, sso={"admin_email": "admin@example.com",
+                                           "admin_password_file": str(tmp_path / "admin-pw")}), env={})
+    assert a.secrets["sksso_bootstrap_password"] == "test-admin-not-real" and a.admin_password_supplied
+
+
+@pytest.mark.parametrize("profile,ts,source,expect", [
+    ("tunnel", True, "api", ["cloudflare_api_token", "cloudflare_acme_token", "tailscale_auth_key"]),
+    ("tunnel", True, "token", ["cloudflare_api_token", "cloudflare_acme_token", "cloudflare_tunnel_token",
+                               "tailscale_auth_key"]),
+    ("tailnet", True, "api", ["cloudflare_api_token", "cloudflare_acme_token", "tailscale_auth_key"]),
+])
+def test_required_secrets_per_profile(profile, ts, source, expect):
+    s = {"profile": profile, "cloudflare": {"tunnel_source": source}, "tailscale": {"enabled": ts, "login": "authkey"}}
+    assert answers.required_secrets(s) == expect
+
+
+def test_required_secrets_direct_without_tailscale_and_url_login():
+    s = {"profile": "direct", "cloudflare": {"tunnel_source": "api"}, "tailscale": {"enabled": False, "login": "authkey"}}
+    assert answers.required_secrets(s) == ["cloudflare_api_token", "cloudflare_acme_token"]
+    s = {"profile": "tailnet", "cloudflare": {"tunnel_source": "api"}, "tailscale": {"enabled": True, "login": "url"}}
+    assert "tailscale_auth_key" not in answers.required_secrets(s)
+
+
+def test_interactive_prompt_asks_and_hides_secrets(tmp_path):
+    replies = iter(["example.com", "estate", "tunnel", "admin@example.com", "", "yes", "api"])
+    asked_secrets = []
+
+    def secret_fn(q):
+        asked_secrets.append(q)
+        return "test-token-not-real"
+
+    a = answers.prompt(input_fn=lambda q: next(replies), secret_fn=secret_fn, env={})
+    assert a.settings["acme_email"] == "admin@example.com" == a.settings["sso"]["admin_email"]
+    assert len(asked_secrets) == 3 and all("hidden" in q for q in asked_secrets)
+    assert set(a.secrets) == {"cloudflare_api_token", "cloudflare_acme_token", "tailscale_auth_key"}
+
+
+def test_interactive_prompt_needs_a_terminal(monkeypatch):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with pytest.raises(EstateError) as exc:
+        answers.prompt()
+    assert exc.value.code == 64
