@@ -116,3 +116,117 @@ def test_no_dangling_reference_in_either_case(render):
                 assert enabled
             else:
                 assert ref.removesuffix("@file") in mw, ref
+
+
+# ---------------------------------------------------------------------------
+# default-no-crowdsec-no-error-pages: the raw-status chain WITHOUT the bouncer
+# ---------------------------------------------------------------------------
+
+NEW = "default-no-crowdsec-no-error-pages"
+
+
+@pytest.mark.parametrize("render", RENDERERS)
+def test_new_chain_has_no_bouncer_and_no_error_pages_with_crowdsec_on_and_off(render):
+    for enabled in (True, False):
+        mw = render(CROWDSEC_ENABLED=enabled)
+        members = chain(mw, NEW)
+        assert BOUNCER not in members
+        assert not set(members) & ERROR_PAGES
+        assert members == ["rate-limit@file", "default-security-headers@file", "gzip@file"]
+        for ref in members:
+            assert ref.removesuffix("@file") in mw, ref
+
+
+def test_skfenceha_new_chain_follows_the_rate_limit_switch():
+    assert "rate-limit@file" not in chain(fenceha(RATE_LIMIT_ENABLED=False), NEW)
+
+
+def test_skfence_new_chain_is_a_shared_chain_and_absent_without_the_switch():
+    assert NEW in fence(SHARED_CHAINS_ENABLED=True)
+    assert NEW not in fence(SHARED_CHAINS_ENABLED=False)
+    assert chain(fence(), NEW) == chain(fenceha(), NEW)
+
+
+# --- the app routers: which chain each -api router gets --------------------
+
+import test_error_pages_api_paths as ep  # noqa: E402  (reuses the real app render harness)
+
+
+def _flat(mw, names):
+    out = []
+    for n in names.split(","):
+        n = n.strip()
+        short = n.removesuffix("@file")
+        if "chain" in mw.get(short, {}):
+            out += _flat(mw, ",".join(mw[short]["chain"]["middlewares"]))
+        elif n:
+            out.append(n)
+    return out
+
+
+def api_has_bouncer(app, **over):
+    """Resolve the app's -api router chain against the REAL skfenceha file with CrowdSec on."""
+    mw = fenceha(CROWDSEC_ENABLED=True)
+    names = [n for n in ep.routers(ep.render(app, **over)) if n.endswith("-api")]
+    assert len(names) == 1, (app, names)
+    chain_ = ep.routers(ep.render(app, **over))[names[0]]["middlewares"]
+    return BOUNCER in _flat(mw, chain_), chain_
+
+
+OPT_OUT_APPS = ["skgit", "skport", "skorch", "skboard", "skpdf", "skseek", "skpeek", "skgallery"]
+
+
+@pytest.mark.parametrize("app", OPT_OUT_APPS)
+def test_a_default_opt_out_app_keeps_no_bouncer_on_its_api_router(app):
+    has, chain_ = api_has_bouncer(app)
+    assert not has, chain_
+    assert not ep.has_error_pages(chain_)
+
+
+@pytest.mark.parametrize("app", ["skgit", "skport", "skorch"])
+def test_the_opt_out_is_the_new_chain(app):
+    assert api_has_bouncer(app)[1].split(",")[0] == NEW + "@file"
+
+
+@pytest.mark.parametrize("app", ["skport", "skorch", "skboard"])
+def test_an_explicit_bouncer_in_the_main_chain_is_still_kept(app):
+    has, _ = api_has_bouncer(app, TRAEFIK_MIDDLEWARES="crowdsec-bouncer@file,default-no-crowdsec@file")
+    assert has
+
+
+@pytest.mark.parametrize("app,over", [
+    ("skaegis", {}), ("skpayment", {}),
+    ("skport", {"TRAEFIK_MIDDLEWARES": "default@file"}),
+    ("skgit", {"TRAEFIK_MIDDLEWARES": "default@file"}),
+    ("skorch", {"TRAEFIK_MIDDLEWARES": "default@file"}),
+])
+def test_b_an_app_without_an_opt_out_gets_the_bouncer_on_its_api_router(app, over):
+    has, chain_ = api_has_bouncer(app, **over)
+    assert has, chain_
+    assert "default-no-error-pages@file" in chain_.split(",")
+    assert not ep.has_error_pages(chain_)
+
+
+@pytest.mark.parametrize("chain_in", [
+    ["default@file"], ["default-no-crowdsec@file"], ["upload-chain-no-crowdsec@file"], ["upload-chain@file"],
+    ["crowdsec-bouncer@file", "default-no-crowdsec@file"], ["default@file", "default-no-crowdsec@file"],
+])
+def test_c_the_sso_api_router_always_has_the_bouncer(chain_in):
+    has, chain_ = api_has_bouncer("sksso", router_middlewares=chain_in)
+    assert has, chain_
+    assert not ep.has_error_pages(chain_)
+    assert NEW + "@file" not in chain_
+
+
+def test_no_app_swap_table_sends_the_opt_out_anywhere_but_the_new_chain():
+    """Every -api swap table maps default-no-crowdsec to the new chain (sksso excepted, above)."""
+    import re
+    bad = []
+    for app in ep.apps():
+        text = (ep.OPTIONAL / app / f"src/config/{app}/{app}.yml.j2").read_text()
+        for m in re.finditer(r"_api_swap = \{(.*?)\}", text):
+            target = re.search(r"'default-no-crowdsec@file': '([^']*)'", m[1])
+            want = "default-no-error-pages@file" if app == "sksso" else NEW + "@file"
+            if target and target[1] != want:
+                bad.append((app, target[1]))
+    assert not bad, bad

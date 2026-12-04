@@ -101,7 +101,7 @@ services:
     runner-rpc (200) and above registry (100). skgit.API_MIDDLEWARES replaces
     the derived chain (set it when your main chain relies on default@file's
     ipwhitelist, which default-no-error-pages@file does not carry). #}
-{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-error-pages@file'} %}
+{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-crowdsec-no-error-pages@file'} %}
 {% set _api_mw = [] %}
 {% for _m in (skgit.TRAEFIK_MIDDLEWARES | default('default-no-crowdsec@file', true)).split(',') %}
 {% set _ = _api_mw.append(_api_swap.get(_m | trim, _m | trim)) %}

@@ -229,6 +229,18 @@ http:
           - default-security-headers@file
           - gzip@file
 
+    # Raw status codes AND no bouncer: what an app that deliberately skips
+    # CrowdSec on its main router (default-no-crowdsec) gets on its -api and
+    # machine routers. Always rendered, whether CrowdSec is on or off.
+    default-no-crowdsec-no-error-pages:
+      chain:
+        middlewares:
+{% if skfenceha.RATE_LIMIT_ENABLED | default(true) %}
+          - rate-limit@file
+{% endif %}
+          - default-security-headers@file
+          - gzip@file
+
     # SKPort (Portainer): tells it the original request was HTTPS so it
     # doesn't redirect-loop behind this edge's TLS termination.
     skport-headers:
