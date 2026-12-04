@@ -81,7 +81,7 @@ class Env:
         out = self.capsys.readouterr()
         obj = json.loads(out.out) if out.out.strip().startswith("{") else None
         self.last = [(s["id"], s["status"], s["detail"]) for s in (obj or {}).get("steps", []) if s["status"] in ("failed",)]
-        if code not in (0, 1, 64, 65, 69, 75, 78):
+        if os.environ.get("UPDBG") and self.last:
             print("UP FAILED", code, self.last, out.err)
         return code, obj, out
 
@@ -152,7 +152,7 @@ def test_execute_on_a_blank_host_reaches_a_healthy_estate(env):
     state = env.state()
     assert all(state["steps"][i]["status"] == "done" and state["steps"][i]["fingerprint"].startswith("sha256:")
                for i in EVERY_STEP if i in state["steps"])
-    assert state["facts"]["tailnet_ipv4"] == "198.51.100.77" and state["pending_human"] is None
+    assert state["facts"]["tailnet_ipv4"] == "100.64.0.77" and state["pending_human"] is None
     assert obj["next_action"] and "doctor" in obj["next_action"]
 
 
@@ -194,8 +194,8 @@ def test_state_is_saved_after_every_step_so_a_kill_loses_at_most_one(env):
     with pytest.raises(upkit.Killed):
         env.up()
     env.capsys.readouterr()
-    done = [i for i, r in env.state()["steps"].items() if r["status"] == "done"]
-    assert done == EVERY_STEP[:EVERY_STEP.index("door")]
+    done = {i for i, r in env.state()["steps"].items() if r["status"] == "done"}
+    assert done == set(EVERY_STEP[:EVERY_STEP.index("door")])
 
 
 def test_an_unfinished_state_file_is_never_half_written(env):
@@ -224,7 +224,7 @@ def test_dry_run_writes_only_redacted_diffs_into_the_run_directory(env):
     code, obj, _ = env.up(execute=False)
     plan = Path(obj["run_dir"]) / "plan"
     diffs = sorted(p.name for p in plan.glob("*.diff"))
-    assert "skdoor.diff" in diffs and "skapp.diff" not in diffs or True
+    assert "skdoor.diff" in diffs
     text = "".join(p.read_text() for p in plan.glob("*.diff"))
     sec = kit.decrypt(env.inst / "secrets.vault.yml")
     for v in [sec["sksso_postgres_password"], sec["sksso_bootstrap_password"], *SECRETS]:
@@ -339,7 +339,7 @@ def test_a_corrupt_state_file_is_65_and_says_how_to_recover(env):
     (env.inst / ".sk-estate").mkdir(exist_ok=True)
     (env.inst / ".sk-estate" / "state.json").write_text("{not json")
     code, obj, out = env.up()
-    assert code == 65 and "state file" in out.err and "mv" in obj["next_action"]
+    assert code == 65 and "state file" in obj["error"] and "mv" in obj["next_action"]
 
 
 def test_the_framework_commit_is_part_of_every_fingerprint(env):
@@ -598,7 +598,7 @@ def test_door_vault_carries_the_apps_at_their_effective_visibility_and_the_tailn
     door = kit.decrypt(env.inst / "v1/ansible/optional/group_vars/prod/skdoor-prod_vault.yml")["skdoor"]
     hosts = {h["name"]: h["visibility"] for h in door["HOSTS"]}
     assert hosts["hello.example.com"] == "sso" and hosts["notes.example.com"] == "private" and hosts["blog.example.com"] == "public"
-    assert door["PRIVATE_ADDRESS_V4"] == "198.51.100.77"
+    assert door["PRIVATE_ADDRESS_V4"] == "100.64.0.77"
 
 
 def test_tailnet_profile_turns_sso_apps_private_sso_through_app_schema(env):

@@ -107,7 +107,7 @@ class FakeWorld(Runner):
     nft_loaded: bool = False
     nft_matches_file: bool = True
     tailnet_login_needed: bool = False
-    tailnet_ip: str = "198.51.100.77"
+    tailnet_ip: str = "100.64.0.77"
     # --- programmable behaviour
     fail_playbook: dict = field(default_factory=dict)   # role (or role:app) -> exit code
     play_output: dict = field(default_factory=dict)     # role -> extra output text
@@ -311,15 +311,16 @@ class FakeWorld(Runner):
             else:
                 self.services[f"skapp-{app}-prod_app"] = (1, 1)
                 self.stacks.add(f"skapp-{app}-prod")
-                # the app answers as its visibility says (the real edge decides; the fake follows the app file)
+                # the edge answers as the door's plan says (the effective visibility the tool wrote into skdoor.HOSTS)
                 import yaml
                 data = yaml.safe_load((self.instance / "apps" / f"{app}.yml").read_text())
                 host = f"{data.get('hostname') or app}.example.com"
-                vis = data.get("visibility", "sso")
+                vis = {h["name"]: h["visibility"] for h in self._vault("skdoor")["HOSTS"]}.get(host, "sso")
+                path = data.get("health", "/")
                 if vis == "public":
-                    self.curl_override.setdefault((host, data.get("health", "/")), (200, ""))
+                    self.curl_override.setdefault((host, path), (200, ""))
                 elif vis == "sso":
-                    self.curl_override.setdefault((host, data.get("health", "/")), (302, "https://sso.example.com/outpost/start"))
+                    self.curl_override.setdefault((host, path), (302, "https://sso.example.com/outpost/start"))
         text = self._vault(role) if role in ROLES else {}
         changed = 0 if self.deployed.get(f"{role}:{app}") == json.dumps(text, sort_keys=True, default=str) else 3
         self.deployed[f"{role}:{app}"] = json.dumps(text, sort_keys=True, default=str)

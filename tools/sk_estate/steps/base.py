@@ -86,7 +86,8 @@ class Runner:
     def _log(self, line: str) -> None:
         if self.command_log is not None:
             try:
-                with open(self.command_log, "a") as fh:
+                fd = os.open(self.command_log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                with os.fdopen(fd, "a") as fh:
                     fh.write(self.redact(line) + "\n")
             except OSError:
                 pass

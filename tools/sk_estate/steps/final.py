@@ -9,7 +9,7 @@ class Verify(Step):
     id, title, always = "verify", "Final checks", True
 
     def preview(self, ctx):
-        return Preview(True, "would run the final checks (services, the gate, every app's edge answer)")
+        return Preview(False, "would run the final checks (services, the gate, every app's edge answer)")
 
     def apply(self, ctx):
         return Outcome(False, "the checks below are the whole step")

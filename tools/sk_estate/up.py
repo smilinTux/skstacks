@@ -176,6 +176,7 @@ def run_up(args: argparse.Namespace) -> Result:
         state = State.load(inst)
         ctx = make_context(args, settings, state, execute)
         ctx.secrets()  # arms the redactor before any command runs, and fails early on a wrong vault password
+        ctx.apps()     # a bad app file or an unenforceable visibility is exit 65 before the host is touched
         check_roles_present(ctx, [pb for s in steps if s.id in chosen and s.enabled(ctx) is None for pb in s.playbooks])
         state.set_framework_commit(_framework_commit(ctx))
         rows, code, human, nxt = run_steps(ctx, state, steps, chosen)
@@ -184,7 +185,10 @@ def run_up(args: argparse.Namespace) -> Result:
     changes = sum(1 for r in rows if r["changed"])
     mode = "execute" if execute else "dry run"
     lines = [f"sk-estate up ({mode}) on {inst}"]
-    lines += [f"[{r['status']:7}] {r['id']}: {r['detail']}" for r in rows]
+    for r in rows:
+        lines.append(f"[{r['status']:7}] {r['id']}: {r['detail']}")
+        if r["status"] in ("failed", "pending") and r["next_action"]:
+            lines.append(f"          next: {r['next_action']}")
     if code == EXIT_OK:
         if execute:
             lines.append("no changes: the estate already matched" if changes == 0 else f"{changes} step(s) changed the host")
