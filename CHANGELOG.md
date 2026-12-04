@@ -298,7 +298,7 @@ Each entry says what an instance must do, if anything.
   Estate: agent runbook" (what to ask the human, what never to guess or do, how to read `--json`
   and the exit codes). `docs/v1-service-catalog.md` lists skapp, skdoor, skhostfw and sktailnet in
   the "At a glance" table and completes their entries; `README.md` and `v1/README.md` point at the
-  quickstart. The footprint section is a marked placeholder until the lab numbers are in.
+  quickstart. The footprint section gives the lab measurements (one 4 CPU, 5.8 GiB machine).
 - `tools/test_sk_estate_docs.py` parses every `sk-estate` command shown in the quickstart and the
   runbook and fails when one names a command or flag the real parser does not have. No role,
   template or render output changes. On pull requests the `framework-tests` path filter now also runs on changes

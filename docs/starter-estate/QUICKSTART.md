@@ -233,7 +233,7 @@ Docker, Swarm, the data folders, Tailscale, the host firewall, the edge (Traefik
 door (the tunnel and DNS records), your apps and a final check.
 
 Time: it pulls several container images and starts a database, so expect it to be the
-longest step. Not yet measured (see "Footprint"). It prints progress as it
+longest step: about 11 minutes on the lab machine (see "Footprint"). It prints progress as it
 goes and writes each stage's full output to `.sk-estate/runs/<time>-up/<step>.log`.
 
 Things to know while it runs:
@@ -457,22 +457,34 @@ Read these before you rely on it.
 
 ## Not yet proven
 
-- A full run from a blank machine against a live Cloudflare zone and a live tailnet.
-- Resource use and timings on a real machine (the section below is waiting for them).
-- Behaviour across a reboot of the whole machine, and across Docker upgrades, is designed for
-  but not yet recorded in the lab.
+- A full run from a blank machine against a live Cloudflare zone and a live tailnet. The lab
+  runs are offline, with a self-hosted Tailscale control server.
+- `sk-estate down` followed by `up` again, and resuming an `up` that was killed midway.
+- Behaviour across Docker upgrades. A reboot of the whole machine is recorded in the lab: the
+  estate came back healthy.
 
 ## Footprint (measured in the lab)
 
-<!-- TODO(orchestrator): fill this section from the lab card's measurements. Do not estimate.
-     Wanted: idle and loaded RAM and CPU of the whole estate, disk used after `up --execute`
-     and after a week, image pull sizes, time for each `up` stage on a first run and a re-run,
-     time for `doctor`, and which VM size the numbers came from. Then update the minimums in the
-     "What you need" section if the guard rails in `preflight` change. -->
+Measured on one lab virtual machine with 4 CPUs, 5.8 GiB of RAM and a 40 GB disk, in two
+clean runs from a blank OS. The estate was the starter set: the edge, the shield, the gate, the
+door (a Cloudflare tunnel) and one small example app.
 
-Not measured yet. The only sizes stated in this document are the checks `preflight` makes
-today (warn below 4 CPUs, 4 GiB of RAM and 20 GiB free; refuse below 2 CPUs, 3 GiB and
-10 GiB). They are guard rails chosen before any measurement.
+| Measure | Result |
+|---|---|
+| Blank OS to healthy (`up --execute`, first run, image pulls included) | 658 s and 675 s |
+| RAM in use at idle | 1.7 to 2.0 GiB |
+| Lowest free memory (free plus cache) during the first `up` | 3.9 GiB |
+| CPU during the first `up`, averaged | about 9% user, 3% system |
+| Load at idle | about 0.5 |
+| Disk used after `up` | 7.3 GB on `/`, of which Docker 4.9 GB and `/var/data` 92 MB |
+
+The largest users of memory at idle are the gate's server (about 560 to 690 MB) and its worker
+(about 300 MB).
+
+Not measured yet: growth over days of use, the time of each stage, a re-run, `doctor`, and any
+machine smaller than the one above. The sizes `preflight` checks (warn below 4 CPUs, 4 GiB of
+RAM and 20 GiB free; refuse below 2 CPUs, 3 GiB and 10 GiB) are guard rails, and the numbers
+above fit inside the warning level.
 
 ## Where to read more
 
