@@ -1,0 +1,119 @@
+#!/bin/bash
+# skinvoice-backup: nightly database dump plus an archive of Invoice Ninja's
+# storage/ (logos, documents, e-invoice files), into /backup.
+# Installed by the skinvoice deploy (copied verbatim) and run by the stack's
+# `backup` service in the MariaDB image (bash, GNU date, mariadb-dump).
+#
+#   skinvoice-backup loop   wait for BACKUP_TIME (HH:MM in BACKUP_TZ) every
+#                           day, then back up (the service's command)
+#   skinvoice-backup once   back up now (manual use, skbackup hooks)
+#
+# Every run writes its own files (the date is taken per run) to hidden temp
+# names, checks them, and only then renames them into place, so a failed run
+# never replaces or removes a good copy. Files older than BACKUP_KEEP_DAYS are
+# pruned only after a run that fully succeeded, so a run of failures never
+# ages out the last good copy. The password comes from MYSQL_PWD (env_file),
+# never the command line. Everything here holds client and invoice data:
+# umask 077, root only.
+set -u
+set -o pipefail
+umask 077
+
+STORAGE=${SKINVOICE_BACKUP_STORAGE:-/storage}
+OUT=${SKINVOICE_BACKUP_OUT:-/backup}
+DB_HOST=${DB_HOST:-db}
+DB_NAME=${DB_NAME:-ninja}
+DB_USER=${DB_USER:-ninja}
+KEEP_DAYS=${BACKUP_KEEP_DAYS:-14}
+BACKUP_TIME=${BACKUP_TIME:-02:30}
+BACKUP_TZ=${BACKUP_TZ:-UTC}
+
+log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) skinvoice-backup: $*"; }
+
+# mariadb-dump writes this footer only after the last row: a dump cut short
+# by a lost connection is still valid gzip, but has no footer.
+dump_complete() {
+    case "$(gzip -dc "$1" | tail -n 1)" in
+    "-- Dump completed"*) return 0 ;;
+    esac
+    return 1
+}
+
+dump_db() {
+    local stamp=$1 final tmp
+    final="$OUT/skinvoice-db-$stamp.sql.gz"
+    tmp="$OUT/.skinvoice-db-$stamp.sql.gz.partial"
+    rm -f "$tmp"
+    # --single-transaction: one consistent InnoDB snapshot without a long
+    # table lock (the app keeps working); --quick streams rows.
+    if mariadb-dump -h "$DB_HOST" -u "$DB_USER" --single-transaction --quick --routines --events \
+        "$DB_NAME" | gzip -c >"$tmp" \
+        && gzip -t "$tmp" \
+        && dump_complete "$tmp"; then
+        mv -f "$tmp" "$final"
+        log "wrote $final ($(wc -c <"$final") bytes)"
+        return 0
+    fi
+    rm -f "$tmp"
+    log "ERROR: database dump failed, kept the previous dumps"
+    return 1
+}
+
+archive_storage() {
+    local stamp=$1 final tmp
+    final="$OUT/skinvoice-storage-$stamp.tar.gz"
+    tmp="$OUT/.skinvoice-storage-$stamp.tar.gz.partial"
+    rm -f "$tmp"
+    # framework/ (cache, sessions, compiled views) and logs/ are rebuilt by
+    # the app; app/ is what matters.
+    if tar -C "$STORAGE" --exclude='./framework' --exclude='./logs' -cf - . | gzip -c >"$tmp" \
+        && gzip -t "$tmp"; then
+        mv -f "$tmp" "$final"
+        log "wrote $final ($(wc -c <"$final") bytes)"
+        return 0
+    fi
+    rm -f "$tmp"
+    log "ERROR: storage archive failed, kept the previous archives"
+    return 1
+}
+
+backup_once() {
+    local stamp rc=0
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    dump_db "$stamp" || rc=1
+    archive_storage "$stamp" || rc=1
+    if [ "$rc" = 0 ]; then
+        find "$OUT" -maxdepth 1 -type f \( -name 'skinvoice-db-*.sql.gz' -o -name 'skinvoice-storage-*.tar.gz' \) \
+            -mtime +"$KEEP_DAYS" -exec rm -f {} \;
+    fi
+    return "$rc"
+}
+
+seconds_until_next_run() {
+    local now target
+    now=$(date +%s)
+    target=$(TZ="$BACKUP_TZ" date -d "today $BACKUP_TIME" +%s)
+    if [ "$target" -le "$now" ]; then
+        target=$(TZ="$BACKUP_TZ" date -d "tomorrow $BACKUP_TIME" +%s)
+    fi
+    echo $((target - now))
+}
+
+case "${1:-loop}" in
+once)
+    backup_once
+    ;;
+loop)
+    trap 'exit 0' TERM INT
+    log "daily at $BACKUP_TIME $BACKUP_TZ, keeping $KEEP_DAYS days"
+    while :; do
+        sleep "$(seconds_until_next_run)" &
+        wait $!
+        backup_once || true
+    done
+    ;;
+*)
+    echo "usage: skinvoice-backup [loop|once]" >&2
+    exit 2
+    ;;
+esac

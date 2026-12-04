@@ -1,4 +1,4 @@
-"""MariaDB 12.x tc.log guard for the skhub and skbook db services.
+"""MariaDB 12.x tc.log guard for the skhub, skbook and skinvoice db services.
 
 On a clean shutdown MariaDB's TC_LOG_MMAP::close() overwrites the first magic byte
 of tc.log with 'A' and then deletes the file. The 'A' marks a log that was closed
@@ -23,6 +23,7 @@ ANSIBLE = pathlib.Path(__file__).resolve().parents[1] / "ansible/optional"
 TEMPLATES = {
     "skhub": (ANSIBLE / "skhub/src/config/skhub/skhub.yml.j2", {"fence_service_name": "x"}),
     "skbook": (ANSIBLE / "skbook/src/config/skbook/skbook.yml.j2", {}),
+    "skinvoice": (ANSIBLE / "skinvoice/src/config/skinvoice/skinvoice.yml.j2", {}),
 }
 CLOSED = bytes([0x41, 0x23, 0x05, 0x74]) + b"\0" * 60
 CRASHED = bytes([0xFE, 0x23, 0x05, 0x74]) + b"\0" * 60
@@ -104,5 +105,5 @@ def test_the_guard_has_no_deploy_time_variable(app):
     assert script.replace("$$", "").count("$") == 0
 
 
-def test_both_stacks_carry_the_same_guard():
-    assert _db("skhub")["entrypoint"] == _db("skbook")["entrypoint"]
+def test_every_stack_carries_the_same_guard():
+    assert _db("skhub")["entrypoint"] == _db("skbook")["entrypoint"] == _db("skinvoice")["entrypoint"]

@@ -1,0 +1,13 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). Only what the deploy requires.
+# example.test only; no real secrets.
+skinvoice:
+  CLUSTERNAME: render
+  DOMAIN: example.test
+  # The deploy wants a real-shaped Laravel key (base64: plus 32 bytes). These
+  # 32 bytes are the ASCII text "example-app-key-not-a-secret-012".
+  APP_KEY: "base64:ZXhhbXBsZS1hcHAta2V5LW5vdC1hLXNlY3JldC0wMTI="  # ggignore
+  DB_PASSWORD: example-db-password-not-a-secret
+  DB_ROOT_PASSWORD: example-db-root-password-not-a-secret
+  ADMIN_EMAIL: admin@example.test
+  ADMIN_PASSWORD: example-admin-password-not-a-secret

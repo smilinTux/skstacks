@@ -1,0 +1,23 @@
+# skstacks-deploy probe declaration. Format documented at the framework root, tools dir, deploy-tool docs.
+services: [app, web, db, redis, backup]
+
+mode: swarm
+
+# Every Invoice Ninja release can carry database migrations, which the app's
+# init script runs on start. An older image may not read the migrated schema.
+# Never auto-restore; restore the backup taken before the upgrade by hand
+# (SOP.md RB-SKINVOICE-03).
+schema_changing: true
+
+# Checked against "<base_url><path>" (base_url comes from the instance's
+# skstacks-deploy.yml: services.skinvoice.base_url). Both paths are on the
+# public router, so the probe works with SSO_MIDDLEWARE set.
+http_checks:
+  - name: api-health
+    path: /health
+    method: GET
+    expect_status: 200
+  - name: client-portal-login
+    path: /client/login
+    method: GET
+    expect_status: 200

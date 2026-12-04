@@ -74,6 +74,23 @@ PLAYBOOK_FACTS = {
                    skp_redis_path="/var/data/runtime/skpods-prod/redis", skp_admin_user="skpods-admin",
                    skp_first_install_wait=1200, skp_trusted_proxies="172.16.200.0/24"),
 }
+
+
+def _skinvoice_public_rule():
+    """The public rule the skinvoice playbook builds, from the playbook's own path lists."""
+    play = yaml.safe_load((OPTIONAL / "skinvoice/deploy_skinvoice-prod.yml").read_text())
+    pv = next(p["vars"] for p in play if "ski_public_prefixes" in (p.get("vars") or {}))
+    return " || ".join([f"Path(`{p}`)" for p in pv["ski_public_exact"]] +
+                       [f"PathPrefix(`{p}`)" for p in pv["ski_public_prefixes"]])
+
+
+# skinvoice as an instance that keeps error pages and CrowdSec on the admin app
+# and turns SSO on: the public router is the swapped chain, never forward auth.
+PLAYBOOK_FACTS["skinvoice"] = dict(
+    ski_router="skinvoice", ski_host="skinvoice.render.example.test", ski_middlewares="crowdsec-bouncer@file,default@file",
+    ski_sso_middleware="authentik@file", ski_public_middlewares="crowdsec-bouncer@file,default-no-error-pages@file",
+    ski_public_rule=_skinvoice_public_rule(), ski_tls_options="none", ski_data_path="", ski_data_node="",
+    ski_backup_enabled=True)
 # Templates the plain-jinja harness cannot render (they need Ansible-only
 # filters); none of them route an app through the shared chains.
 NOT_RENDERABLE = {"skfetch", "skmon", "skwrit"}
@@ -98,11 +115,11 @@ def example_vars(app):
     return (yaml.safe_load(f.read_text()) or {}).get(app, {}) if f.exists() else {}
 
 
-FACT_KEY = re.compile(r"^(sf|ska|skp|skr)_")
+FACT_KEY = re.compile(r"^(sf|ska|skp|skr|ski)_")
 
 
 def render(app, env="prod", **over):
-    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_* override the playbook facts."""
+    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_*/ski_* override the playbook facts."""
     facts = {k: v for k, v in over.items() if FACT_KEY.match(k)}
     over = {k: v for k, v in over.items() if not FACT_KEY.match(k)}
     ctx = dict(example_vars(app), **over)
@@ -243,6 +260,8 @@ MACHINE_PATHS = {
               "/remote.php/dav/files/u/doc.txt", "/remote.php/webdav/doc.txt", "/remote.php/dav/calendars/u/x/",
               "/public.php/dav/files/token/x", "/status.php", "/.well-known/caldav", "/index.php/login/v2",
               "/index.php/apps/oauth2/api/v1/token", "/apps/notifications/api/v2/notifications"],
+    "skinvoice": ["/api/v1/invoices", "/api/v1/login", "/payment_webhook/stripe/abc", "/payment_notification_webhook/x/y/z",
+                  "/client/invoice/abc", "/client/pay/abc", "/livewire/update", "/health", "/.well-known/apple-developer-merchantid-domain-association"],
 }
 
 
@@ -479,3 +498,13 @@ def test_skstream_plex_ui_keeps_error_pages_everything_else_does_not():
     host = main_host(rs, "skstream")
     assert has_error_pages(chain_of(rs, winner(rs, host, "/web/index.html")))
     assert not has_error_pages(chain_of(rs, winner(rs, host, "/library/sections")))
+
+
+def test_skinvoice_public_router_drops_error_pages_and_never_carries_sso():
+    rs = routers(render("skinvoice"))
+    assert rs["skinvoice-public"]["middlewares"] == "crowdsec-bouncer@file,default-no-error-pages@file"
+    assert rs["skinvoice"]["middlewares"] == "crowdsec-bouncer@file,default@file,authentik@file"
+    host = main_host(rs, "skinvoice")
+    for path in MACHINE_PATHS["skinvoice"]:
+        assert winner(rs, host, path) == "skinvoice-public", path
+    assert winner(rs, host, "/") == "skinvoice"
