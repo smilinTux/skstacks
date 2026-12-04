@@ -188,11 +188,16 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
 - SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
   unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
   one has to come over the tailnet: run the play from a tailnet peer or the console.
-- Commit-confirm (the rollback also runs `systemctl disable --now skhostfw.service`, so a fired rollback leaves nothing to re-lock at reboot, and the next run re-enables it; a rollback that fires on a healthy host in a large run is repaired right after the cancel step): over a remote connection the play arms `systemd-run --on-active=120 --unit
-  skhostfw-rollback nft delete table inet skhostfw` before it loads the rules, reconnects
-  (`meta: reset_connection`), runs a trivial task and then stops the timer. If the new rules cut
-  the connection, the play fails and, two minutes later, the table is deleted and the host is
-  reachable again. It is skipped when `ansible_connection` is `local`.
+- Commit-confirm: over a remote connection the play arms a transient systemd timer
+  (`skhostfw-rollback`, 120 seconds) before it loads the rules. If the timer fires it
+  disables the unit and deletes only this table, so the host is reachable again and a reboot
+  does not re-lock it. The play then loads the rules, reconnects (`meta: reset_connection`),
+  runs a trivial task and stops the timer. Only after that does it check the table and enable
+  the unit for boot. If the table is missing at that point the rollback fired before the host
+  confirmed (the rules cut the connection, or a slow run with many hosts outran the timer):
+  the play fails that host and re-applies nothing, because loading rules with no rollback armed
+  could cut the connection for good. Rerun with fewer hosts at a time (`--limit` or `serial`).
+  Commit-confirm is skipped when `ansible_connection` is `local`.
 - The play refuses when `ansible_port` differs from `SSH_PORT`, and, with `SSH_ALLOW_FROM:
   tailnet`, when `ansible_host` is not inside `TAILNET_CIDRS` (a remote play must come over the
   tailnet).

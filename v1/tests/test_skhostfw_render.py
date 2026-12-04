@@ -447,8 +447,14 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
 
     reset_failed, arm, load = idx("Clear a failed rollback"), idx("Arm the rollback"), idx("Load or reload")
     reconnect, ping, cancel = idx("Reconnect"), idx("Confirm the connection"), idx("Cancel the rollback")
-    probe, repair, check = idx("Look for the table"), idx("Re-enable and load"), idx("Check the table is loaded")
-    assert reset_failed < arm < load < reconnect < ping < cancel < probe < repair < check
+    look, fail, enable = idx("Look for the table"), idx("Fail the host when the rollback fired"), idx("Enable the firewall unit")
+    assert reset_failed < arm < load < reconnect < ping < cancel < look < fail < enable
+    # the unit is only enabled for boot after the load is confirmed, and nothing re-applies after a fired rollback
+    assert not any(n.startswith("Re-enable") for n in names)
+    assert not any("enable --now" in str(x.get("command", "")) for x in t)
+    assert t[enable]["systemd"].get("enabled") is True
+    assert not any(x.get("systemd", {}).get("enabled") is True for x in t[:cancel])
+    assert "skhostfw_table.rc" in t[fail]["when"] and "fail" in t[fail]
     cmd = " ".join(t[arm]["command"].split())
     assert "systemd-run --on-active=120 --unit skhostfw-rollback" in cmd
     # a fired rollback must also stop and disable the unit, or a reboot re-locks the host
@@ -460,8 +466,6 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     # the reload does not depend on the unit being active or the rules having changed
     assert t[load]["when"] == "fw.STATE == 'present'"
     assert "reload-or-restart" in t[load]["command"]
-    assert t[repair]["command"] == "systemctl enable --now skhostfw.service"
-    assert "skhostfw_table_probe.rc" in t[repair]["when"]
     absent = next(x for x in t if x["name"].startswith("Remove the unit"))
     assert "{{ skhostfw_confdir }}" in absent["loop"]
     pre = {x["name"]: x for x in play["pre_tasks"]}
@@ -472,3 +476,27 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     port = pre["Refuse when the SSH port the play connects on is not SSH_PORT"]
     assert "skhostfw_remote | bool" in port["when"]
     assert "ansible_connection" in pre["Note whether this play runs over a remote connection"]["set_fact"]["skhostfw_remote"]
+
+
+def test_assume_remote_can_only_make_the_play_stricter():
+    import jinja2
+    play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
+    note = next(x for x in play["pre_tasks"] if x["name"].startswith("Note whether this play runs"))
+    expr = note["set_fact"]["skhostfw_remote"]
+    env = jinja2.Environment()
+    env.filters["bool"] = lambda v: str(v).lower() in ("true", "1", "yes")
+
+    def remote(**ctx):
+        return env.from_string(expr).render(**ctx) == "True"
+
+    assert remote(ansible_connection="ssh", skhostfw_assume_remote=False)  # false never loosens an ssh run
+    assert remote(ansible_connection="ssh")
+    assert not remote(ansible_connection="local")
+    assert remote(ansible_connection="local", skhostfw_assume_remote=True)
+    assert not remote(ansible_connection="local", skhostfw_assume_remote=False)
+
+
+def test_the_three_env_plays_differ_only_in_env():
+    texts = {e: (ROLE / f"deploy_skhostfw-{e}.yml").read_text() for e in ("dev", "staging", "prod")}
+    for e, t in texts.items():
+        assert t.replace(f"env: {e}", "env: X") == texts["prod"].replace("env: prod", "env: X")
