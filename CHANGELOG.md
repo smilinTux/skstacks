@@ -652,7 +652,7 @@ redeploy sksso before skai.
 
 - Swarm creates a `<stack>_default` overlay for any service that names no network, and takes its
   subnet from the swarm's address pool. Docker's default pool is 10.0.0.0/8, which overlaps the
-  estate LANs and meshes: on one estate, `skfenceha-prod_default` got the estate's own LAN range.
+  estate LANs and meshes: on nam, `skfenceha-prod_default` got 10.0.0.0/24, the nam LAN itself.
 - skfenceha `traefik-certs-watch` gets its own `internal` overlay `certs-watch` with a pinned
   subnet (172.16.209.0/28 prod, .16/28 staging, .32/28 dev; `skfenceha.CERTS_WATCH_SUBNET`
   overrides it). It still reaches nothing, as before, and Swarm refuses the `none` network.
