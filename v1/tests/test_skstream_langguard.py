@@ -241,7 +241,7 @@ def test_dry_run_reports_and_changes_nothing():
 
 def test_apply_resets_only_the_dub_selects_english_and_leaves_the_rest():
     db, bat = fixture()
-    plex, rd, state = FakePlex(LIB, users=("owner", "casey")), FakeRD(), {}
+    plex, rd, state = FakePlex(LIB, users=("owner", "guest")), FakeRD(), {}
     s = lg.run(plex, db, bat, rd, state, apply=True, now=1000, log=lambda m: None)
     assert s["reset"] == 1 and rd.deleted == ["T3"] and plex.deleted == [("12", "m12")]
     r = db.execute("SELECT state, version FROM media_items WHERE id=3").fetchone()
@@ -249,7 +249,7 @@ def test_apply_resets_only_the_dub_selects_english_and_leaves_the_rest():
     # Parasite (original + English subs), the untagged file and the unmanaged one stay.
     assert [x[0] for x in db.execute("SELECT state FROM media_items WHERE id IN (2, 4) ORDER BY id")] == ["Collected"] * 2
     # Every viewer gets English on the MULTi file, foreign forced subs off.
-    assert sorted(plex.selected) == [("p10", "tok-casey", {"audioStreamID": "2", "subtitleStreamID": 0}),
+    assert sorted(plex.selected) == [("p10", "tok-guest", {"audioStreamID": "2", "subtitleStreamID": 0}),
                                      ("p10", "tok-owner", {"audioStreamID": "2", "subtitleStreamID": 0})]
     assert state["last_run"] == 1000 and state["tries"] == {"3": 1} and state["mixed"] == ["10"]
 

@@ -8,7 +8,7 @@ What the role gives you:
 - **Two login modes.** NetBird's embedded IdP (`AUTH_MODE: standalone`, the default) or this cluster's Authentik SSO (`AUTH_MODE: authentik`).
 - **TURN and relay** for peers behind strict NAT, bundled or external.
 - **Graceful outages.** While a backend is down, Traefik answers 503, so NetBird clients keep retrying instead of giving up.
-- **Pending-approval alerts.** New peers waiting for approval are announced to your alerts room.
+- **Pending-approval alerts.** New users waiting for approval can be announced to a chat room by a small job of your own; see the README section "Pending-approval alerts".
 
 Patterns built on it:
 

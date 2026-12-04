@@ -45,6 +45,17 @@ Each entry says what an instance must do, if anything.
   from loopback or the LAN), the dashboard stays reachable through it and the play cannot
   warn, so set a hash or use `sso`.
 
+### scripts: one instance's Windmill ops scripts leave the framework
+
+- `v1/scripts/windmill-ops/` held one instance's own alert scripts and policy (its chat rooms,
+  their tokens and the people in them), which do not belong in a public framework repo. They
+  are removed; the skmesh README section "Pending-approval alerts" now describes what such a
+  job needs without naming any instance. Comments and test fixtures that named an estate, its
+  LAN range or a person are reworded. No role, template or default changes, and no rendered
+  output changes.
+- **Instance action**: none for deploys (nothing in the framework ran these scripts). An
+  instance that copied them from `v1/scripts/windmill-ops/` keeps its own copy in its repo.
+
 ### sksso: the role ships one branding pack; an instance's own pack lives in its repo
 
 - The role shipped two packs under `branding/`. One of them was a single instance's own

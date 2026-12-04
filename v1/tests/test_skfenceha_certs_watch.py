@@ -106,7 +106,7 @@ def test_certs_watch_has_no_docker_socket_and_no_network():
     svc = skfenceha_services()["traefik-certs-watch"]
     assert not any("docker.sock" in v for v in svc["volumes"])
     # only its own internal overlay (Swarm refuses `none`; an unnamed one was an
-    # implicit default overlay that took nam's LAN range)
+    # implicit default overlay that took an estate's LAN range)
     assert svc["networks"] == ["certs-watch"]
     net = skfenceha_doc()["networks"]["certs-watch"]
     assert net["internal"] is True and net["driver"] == "overlay"

@@ -168,8 +168,8 @@ def test_present_with_global_allow_actions_true_adds_the_action_lines(tmp_path):
 
 
 def test_custom_provision_user_name_is_used_in_the_rule(tmp_path):
-    text = sudoers(tmp_path, {"SSH_PUBLIC_KEY": PUBKEY, "PROVISION_USER": "skpatch-nam"})
-    assert "skpatch-nam ALL=(root) NOPASSWD:" in text
+    text = sudoers(tmp_path, {"SSH_PUBLIC_KEY": PUBKEY, "PROVISION_USER": "skpatch-acme"})
+    assert "skpatch-acme ALL=(root) NOPASSWD:" in text
     assert "skpatch-ro" not in text
 
 
@@ -563,7 +563,7 @@ def test_phased_updates_are_always_included_on_ubuntu():
 
 
 def test_phased_updates_do_not_depend_on_actions_or_other_set_facts():
-    # `--tags phased` must run the pair alone (the NAM config-only rollout),
+    # `--tags phased` must run the pair alone (a config-only rollout),
     # so neither task may read a fact that an untagged set_fact computes.
     pb = PB.read_text()
     for name in (PHASED_PUT, PHASED_GONE):

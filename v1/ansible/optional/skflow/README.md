@@ -223,8 +223,8 @@ user's Windmill account is created on first SSO login, matched by email.
 ### Nextcloud integration by default (optional)
 
 When the instance also runs Nextcloud (SKHub), Windmill can take file events from it, post into a Talk room and talk
-back through a Talk bot. Proven on the NAM estate with Windmill CE 1.837.0 and Nextcloud 34 (hammerTime
-`deploy/fwe/windmill/README.md` has the working scripts). Nothing here is on by default; the pieces are:
+back through a Talk bot. Proven on a production estate with Windmill CE 1.837.0 and Nextcloud 34. Nothing here is on
+by default; the pieces are:
 
 1. **Nextcloud apps.** `webhook_listeners`, `oauth2`, `spreed` (Talk) and, for the event list in the Windmill UI,
    `integration_windmill` enabled. `tasks/nextcloud_integration.yml` does this part, delegated to the Nextcloud node.
@@ -242,8 +242,8 @@ back through a Talk bot. Proven on the NAM estate with Windmill CE 1.837.0 and N
    regex on `event.node.path`). Windmill CE supports them; they run from Nextcloud's background job. On skhub with the
    `webhook-worker` service (see the skhub README, "Webhook worker") the delay is a few seconds; without it the delay is
    the Nextcloud cron period (5 minutes). Windmill registers webhooks with `tokenNeeded: owner, trigger`, which puts two short-lived
-   Nextcloud user tokens into every job's args. Re-save the webhook with `tokenNeeded: {}` (see `harden_trigger.py` in
-   hammerTime) unless the flow needs them.
+   Nextcloud user tokens into every job's args. Re-save the webhook with `tokenNeeded: {}` unless the flow
+   needs them.
 6. **Talk bot.** `occ talk:bot:install "<Bot>" <secret 40+ chars> <webhook url> --feature webhook --feature response`,
    `occ talk:room:create ...`, `occ talk:bot:setup <bot id> <room token>`. The webhook URL targets a Windmill script with
    `?raw=true&include_header=x-nextcloud-talk-signature,x-nextcloud-talk-random&token=<token>`; use a Windmill token whose
