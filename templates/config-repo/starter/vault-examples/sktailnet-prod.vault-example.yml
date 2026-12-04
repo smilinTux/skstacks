@@ -1,0 +1,7 @@
+# Role vault sktailnet (optional). Placeholders only.
+sktailnet:
+  LOGIN_MODE: authkey           # authkey | url
+  AUTH_KEY: tskey-auth-not-real
+  LOGIN_SERVER: ""
+  HOSTNAME: ""
+  ACCEPT_DNS: false

@@ -14,6 +14,11 @@ Each entry says what an instance must do, if anything.
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
 
+### config template: starter profile for a single machine
+
+- `templates/config-repo/starter/` adds reference files for the starter estate: `estate.yml.example` (settings, schema 1, `tunnel` | `tailnet` | `direct`), `answers.yml.example`, a one-host inventory, `apps/hello.yml.example` (`traefik/whoami` pinned by tag and digest), a secrets example with separate Cloudflare API and ACME tokens, and plaintext examples of the role vaults (named `*.vault-example.yml`, so no encrypted siblings are needed). `CONFIG_SCHEMA` stays `1` and the multi-node layout is unchanged. Test: `scripts/tests/test_starter_template.py`. The published template repo must be regenerated and pushed by its owner, until then `config-template-drift` is red.
+- **Instance action**: none.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

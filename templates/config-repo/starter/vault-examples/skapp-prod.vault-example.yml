@@ -1,0 +1,8 @@
+# Role vault skapp (optional). Placeholders only.
+skapp:
+  CLOUDFLARED: true
+  PRIVATE_CLIENT_CIDRS: []      # sk-estate renders private_client_cidrs from estate.yml (Tailscale's ranges by default); [] stays in direct without Tailscale
+  TAILNET_ONLY: false           # true in the tailnet profile
+  apps:
+    hello:
+      secrets: {}
