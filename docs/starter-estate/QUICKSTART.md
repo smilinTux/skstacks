@@ -473,7 +473,7 @@ patches for known issues, so they are close to, but not exactly, this release.
 
 | Measure | Result |
 |---|---|
-| First `up --execute` to healthy (image pulls included; creating the machine, the prerequisites and `init` not counted) | 658 s and 675 s |
+| First `up --execute` to healthy (image pulls and the host packages that `up` installs are included; creating the machine and `init` are not) | 658 s and 675 s |
 | RAM in use once healthy | 1.6 to 2.0 GiB |
 | Lowest free memory (free plus cache) during the first `up` | 3.9 GiB |
 | CPU during the first `up`, averaged | about 9% user, 3% system |
