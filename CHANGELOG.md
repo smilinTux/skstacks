@@ -6,7 +6,7 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
-### sk-estate: `up --execute` on a starter install (two blockers)
+### sk-estate: `up --execute` on a starter install (three blockers)
 
 - **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus
   `BOUNCER_TRUSTED_PROXIES` on the tunnel profile), so `deploy_sksec-prod.yml` failed with
@@ -21,11 +21,20 @@ Each entry says what an instance must do, if anything.
   failed on every tunnel estate. It now parses the whole output; empty or non-JSON output
   still gives the "printed no JSON" verdict, and the token is still redacted. `cf_api.py` is
   unchanged.
+- **Outpost host.** On a fresh estate the embedded Authentik outpost had an empty
+  `authentik_host`, so Authentik fell back to `http://localhost` and every login-protected app
+  redirected there. The `gate.admin` step now also sets it to `https://sso.<domain>/` through
+  the same `ak shell` channel it already uses, only when it is empty. A value already there is
+  never overwritten, the step reports a change only when it writes, and `verify` and the
+  rerun check it. The outpost name follows `overrides.sksso.FORWARD_AUTH_OUTPOST`. No token is
+  involved and the sksso role is unchanged.
 - Only `tools/sk_estate` and its tests change: no role, template or playbook. An existing
   estate that does not run `sk-estate` is unaffected, and one that does gets the missing keys
   only where its vault lacked them.
 - Tests: `tools/test_sk_estate_sksec_vault.py` (every sksec template rendered strictly against
-  the vault each profile produces), `tools/test_sk_estate_cf_status.py` (real `cf_api.py` output).
+  the vault each profile produces), `tools/test_sk_estate_cf_status.py` (real `cf_api.py` output),
+  `tools/test_sk_estate_outpost_script.py` (the outpost script against a fake Authentik model: empty, already set, missing)
+  and new `gate.admin` cases in `tools/test_sk_estate_up.py` (set, kept, rerun, error, wait, outpost name).
 - **Instance action**: none
 
 ### skfence: the dashboard without a password hash is LAN only (default change)

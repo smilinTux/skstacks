@@ -1209,3 +1209,61 @@ def test_an_existing_traefik_service_keeps_crowdsec_on_when_the_vault_says_off_a
 def test_a_first_install_with_a_readable_off_vault_and_no_edge_is_still_off_first(env):
     env.up()
     assert fence_deploys(env)[0] is False
+
+
+# ---- gate.admin also points the embedded outpost at the SSO host (B3) ----
+
+def outpost_calls(env, mode):
+    return [c for c in env.world.calls if c[0][:2] == ["docker", "exec"]
+            and any(x.startswith("SKESTATE_OUTPOST=") and f'"mode": "{mode}"' in x for x in c[0])]
+
+
+def test_gate_admin_sets_an_empty_outpost_host_and_reports_the_change(env):
+    assert env.world.outpost_host == ""
+    code, obj, _ = env.up()
+    ga = env.steps(obj)["gate.admin"]
+    assert code == 0 and ga["status"] == "changed" and "authentik_host" in ga["detail"]
+    assert env.world.outpost_host == "https://sso.example.com/"
+    call = outpost_calls(env, "set")[0]
+    cfg = json.loads(next(x for x in call[0] if x.startswith("SKESTATE_OUTPOST=")).split("=", 1)[1])
+    assert cfg == {"mode": "set", "outpost": "authentik Embedded Outpost", "host": "https://sso.example.com/"}
+    assert call[0][-2:] == ["ak", "shell"] and "authentik_host" in call[3]
+    sec = kit.decrypt(env.inst / "secrets.vault.yml")
+    assert not any(v and v in " ".join(call[0]) + call[3] for k, v in sec.items() if isinstance(v, str) and len(v) > 8)
+
+
+def test_gate_admin_keeps_an_outpost_host_somebody_already_set(env):
+    env.world.outpost_host = "https://login.example.org/"
+    env.world.ak_replies = ["ok (already a member)"]
+    code, obj, _ = env.up()
+    ga = env.steps(obj)["gate.admin"]
+    assert code == 0 and env.world.outpost_host == "https://login.example.org/"
+    assert ga["status"] == "done"   # nothing written, so no change reported
+
+
+def test_gate_admin_second_run_changes_nothing(env):
+    env.up()
+    code, obj, _ = env.up()
+    assert code == 0 and env.world.outpost_host == "https://sso.example.com/"
+    assert env.steps(obj)["gate.admin"]["status"] in ("done", "skipped")
+
+
+def test_gate_admin_outpost_error_is_a_clear_verdict(env):
+    env.world.outpost_traceback = True
+    code, obj, _ = env.up()
+    ga = env.steps(obj)["gate.admin"]
+    assert code == 1 and ga["status"] == "failed"
+    assert "outpost" in ga["detail"] and "ak shell failed" in ga["detail"] and "gate.admin" in ga["next_action"]
+
+
+def test_gate_admin_waits_for_the_outpost_then_fails_clearly_if_it_never_appears(env):
+    env.world.outpost_present = False
+    code, obj, _ = env.up()
+    ga = env.steps(obj)["gate.admin"]
+    assert code == 1 and ga["status"] == "failed" and "outpost" in ga["detail"] and "not in Authentik" in ga["detail"]
+
+
+def test_gate_admin_uses_a_configured_outpost_name(env):
+    env.edit_estate(overrides={"sksso": {"FORWARD_AUTH_OUTPOST": "my outpost"}})
+    env.up()
+    assert '"outpost": "my outpost"' in " ".join(outpost_calls(env, "set")[0][0])

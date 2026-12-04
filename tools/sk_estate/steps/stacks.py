@@ -14,7 +14,7 @@ import yaml
 from .. import EXIT_FAILED, EstateError
 from .. import instance as instance_mod
 from .. import settings as settings_mod
-from ..authentik import admin_script
+from ..authentik import admin_script, outpost_script
 from .base import (AppInfo, Context, NeedsHuman, Outcome, Preview, Step, Verdict, curl_status, play_changed,
                    read_probe, render_roles, role_playbook, role_text, run_playbook, playbook_failure,
                    service_replicas, services_up, wait_until, write_role_vault)
@@ -290,34 +290,50 @@ def admin_group(ctx: Context) -> str:
     return str((ctx.settings["overrides"].get("sksso") or {}).get("FORWARD_AUTH_ADMIN_GROUP") or SKADMIN_DEFAULT)
 
 
-def _ak(ctx: Context, mode: str) -> tuple[str, str]:
-    """Run the admin script inside the Authentik worker. Returns (status, detail): the script's last `admin:` line."""
+def _ak_run(ctx: Context, script: str, env_name: str, cfg: dict, prefix: str, words: tuple[str, ...]) -> tuple[str, str]:
+    """Run `script` through `ak shell` in the Authentik worker. Returns (status, detail): the script's last `<prefix>: ` line."""
     cid = _container(ctx, "sksso-prod_worker")
     if not cid:
         return "waiting", "no sksso-prod_worker container on this node yet"
-    cfg = json.dumps({"mode": mode, "group": admin_group(ctx), "user": ADMIN_USER})
-    p = ctx.runner.run(["docker", "exec", "-i", "-e", f"SKESTATE_ADMIN={cfg}", cid, "ak", "shell"],
-                       input=admin_script(), timeout=180)
+    p = ctx.runner.run(["docker", "exec", "-i", "-e", f"{env_name}={json.dumps(cfg)}", cid, "ak", "shell"],
+                       input=script, timeout=180)
     if "Traceback" in p.out or not p.ok:
         return "failed", f"ak shell failed (exit {p.rc}): " + ctx.redact(" | ".join(ln.strip()[:120] for ln in (p.out + p.err).splitlines() if ln.strip())[-300:])
-    lines = [ln.strip() for ln in p.out.splitlines() if ln.strip().startswith("admin: ")]
+    lines = [ln.strip() for ln in p.out.splitlines() if ln.strip().startswith(prefix + ": ")]
     if not lines:
         return "waiting", "ak shell printed no status yet"
-    text = lines[-1][len("admin: "):]
-    for word in ("ok", "member", "absent", "refused", "waiting"):
+    text = lines[-1][len(prefix) + 2:]
+    for word in words:
         if text.startswith(word):
             return word, text
     return "waiting", text
 
 
+def _ak(ctx: Context, mode: str) -> tuple[str, str]:
+    """Run the admin script inside the Authentik worker. Returns (status, detail): the script's last `admin:` line."""
+    cfg = {"mode": mode, "group": admin_group(ctx), "user": ADMIN_USER}
+    return _ak_run(ctx, admin_script(), "SKESTATE_ADMIN", cfg, "admin", ("ok", "member", "absent", "refused", "waiting"))
+
+
+def outpost_name(ctx: Context) -> str:
+    return str((ctx.settings["overrides"].get("sksso") or {}).get("FORWARD_AUTH_OUTPOST") or "authentik Embedded Outpost")
+
+
+def _ak_outpost(ctx: Context, mode: str) -> tuple[str, str]:
+    """Set (mode "set") or read (mode "query") the embedded outpost's authentik_host, only ever filling an empty one."""
+    cfg = {"mode": mode, "outpost": outpost_name(ctx), "host": f"https://{settings_mod.sso_host(ctx.settings)}/"}
+    return _ak_run(ctx, outpost_script(), "SKESTATE_OUTPOST", cfg, "outpost", ("ok", "set", "empty", "waiting"))
+
+
 class GateAdmin(Step):
-    id, title = "gate.admin", "First admin into the SSO admin group"
+    id, title = "gate.admin", "First admin into the SSO admin group, outpost host set"
 
     def inputs(self, ctx):
         return {"group": admin_group(ctx), "user": ADMIN_USER, "email": ctx.settings["sso"]["admin_email"]}
 
     def preview(self, ctx):
-        return Preview(True, f"would add {ADMIN_USER} to the {admin_group(ctx)} group (ak shell, idempotent)")
+        return Preview(True, f"would add {ADMIN_USER} to the {admin_group(ctx)} group and, if empty, set the embedded outpost's "
+                             f"authentik_host to https://{settings_mod.sso_host(ctx.settings)}/ (ak shell, idempotent)")
 
     def apply(self, ctx):
         seen: dict[str, tuple[str, str]] = {}
@@ -334,13 +350,37 @@ class GateAdmin(Step):
         if state != "ok":
             raise _fail(f"the bootstrap user is not ready: {detail}",
                         "wait for the sksso worker to finish starting (`docker service logs sksso-prod_worker`), then `sk-estate up --execute --from gate.admin`")
-        return Outcome("added" in detail, f"{ADMIN_USER} is a member of {admin_group(ctx)}")
+        changed = "added" in detail
+        msg = f"{ADMIN_USER} is a member of {admin_group(ctx)}"
+        host_state, host_detail = self._set_outpost_host(ctx)
+        if host_state != "ok":
+            raise _fail(f"the embedded outpost's authentik_host could not be set ({outpost_name(ctx)!r}): {host_detail}",
+                        "wait for the sksso server to finish starting (`docker service logs sksso-prod_server`), then "
+                        "`sk-estate up --execute --from gate.admin`")
+        if host_detail.endswith("(set)"):
+            changed = True
+            msg += f"; outpost authentik_host set to https://{settings_mod.sso_host(ctx.settings)}/"
+        return Outcome(changed, msg)
+
+    def _set_outpost_host(self, ctx) -> tuple[str, str]:
+        seen: dict[str, tuple[str, str]] = {}
+
+        def probe() -> Verdict:
+            seen["v"] = _ak_outpost(ctx, "set")
+            return Verdict(seen["v"][0] != "waiting", seen["v"][1])
+
+        wait_until(ctx, probe, 300, 10)  # the embedded outpost is created a little after the server starts
+        return seen["v"]
 
     def verify(self, ctx):
         state, detail = _ak(ctx, "query")
-        if state == "member":
-            return Verdict(True, f"{ADMIN_USER} is a member of {admin_group(ctx)}")
-        return Verdict(False, f"{ADMIN_USER} is not in {admin_group(ctx)} ({detail})", "run `sk-estate up --execute --from gate.admin`")
+        if state != "member":
+            return Verdict(False, f"{ADMIN_USER} is not in {admin_group(ctx)} ({detail})", "run `sk-estate up --execute --from gate.admin`")
+        host_state, host_detail = _ak_outpost(ctx, "query")
+        if host_state != "set":
+            return Verdict(False, f"the embedded outpost's authentik_host is not set ({host_detail}); sign-in would redirect to http://localhost",
+                           "run `sk-estate up --execute --from gate.admin`")
+        return Verdict(True, f"{ADMIN_USER} is a member of {admin_group(ctx)}; the outpost's authentik_host is set")
 
 
 BOUNCER_NAME = re.compile(r"^traefik([-_.].*)?$", re.I)  # the plugin registers itself as `traefik`
