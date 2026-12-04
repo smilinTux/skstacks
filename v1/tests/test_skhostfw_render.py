@@ -73,7 +73,8 @@ def shapes(tmp_path_factory):
     vaults = {
         "tunnel": {},
         "direct": {"PUBLIC_TCP_PORTS": [80, 443]},
-        "tailnet": {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet"},
+        "tailnet": {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet",
+                    "TAILNET_CIDRS": ["198.51.100.0/24", "2001:db8:100::/48"]},
         "tailnet_public": {"TAILNET_ENABLED": True, "PUBLIC_TCP_PORTS": [80, 443], "SSH_PORT": 2222,
                            "TAILNET_INTERFACE": "ts0", "TAILNET_TCP_PORTS": [443, 8443],
                            "TRUSTED_INTERFACES": ["lo", "docker0"]},
@@ -129,8 +130,8 @@ def test_tailnet_shape_ssh_only_on_the_tailnet_and_anti_spoof(shapes):
     text = (shapes["tailnet"] / RULES).read_text()
     c = chains(text)
     assert c["prerouting"] == [
-        'iifname != { "tailscale0", "lo" } ip saddr { 100.64.0.0/10 } drop',
-        'iifname != { "tailscale0", "lo" } ip6 saddr { fd7a:115c:a1e0::/48 } drop',
+        'iifname != { "tailscale0", "lo" } ip saddr { 198.51.100.0/24 } drop',
+        'iifname != { "tailscale0", "lo" } ip6 saddr { 2001:db8:100::/48 } drop',
     ]
     assert c["input"][6:] == [
         'iifname "tailscale0" tcp dport 22 accept',
@@ -162,7 +163,14 @@ def test_tailnet_interface_is_never_trusted_and_swarm_ports_stay_closed(shapes):
 
 def test_tailnet_with_public_ports_custom_interface_and_ssh_port(shapes):
     c = chains((shapes["tailnet_public"] / RULES).read_text())
-    assert c["prerouting"][0] == 'iifname != { "ts0", "lo" } ip saddr { 100.64.0.0/10 } drop'
+    # the default ranges come from the role's defaults file, the one place they are written
+    dflt = yaml.safe_load((ROLE / "vars/defaults.yml").read_text())["skhostfw_defaults"]["TAILNET_CIDRS"]
+    v4 = [x for x in dflt if ":" not in x]
+    v6 = [x for x in dflt if ":" in x]
+    assert c["prerouting"] == [
+        f'iifname != {{ "ts0", "lo" }} ip saddr {{ {", ".join(v4)} }} drop',
+        f'iifname != {{ "ts0", "lo" }} ip6 saddr {{ {", ".join(v6)} }} drop',
+    ]
     assert "iifname { \"lo\", \"docker0\" } accept" in c["input"]
     assert "tcp dport 2222 accept" in c["input"]
     assert 'iifname "ts0" tcp dport { 443, 8443 } accept' in c["input"]
@@ -252,7 +260,7 @@ def test_play_source_modes_and_markers():
     ({"EXTRA_ALLOW": [{"proto": "tcp", "port": 80, "from": "10.0.0.0/33"}]}, "EXTRA_ALLOW entries are"),
     ({"SSH_ALLOW_FROM": "everyone"}, "SSH_ALLOW_FROM any or tailnet"),
     ({"TAILNET_INTERFACE": "tailscale0; drop"}, "TAILNET_INTERFACE"),
-    ({"TAILNET_CIDRS": ["100.64.0.0/10", "not-a-cidr"]}, "TAILNET_CIDRS"),
+    ({"TAILNET_CIDRS": ["198.51.100.0/24", "not-a-cidr"]}, "TAILNET_CIDRS"),
 ])
 def test_play_refuses(tmp_path, vault, needle):
     assert needle in fails(tmp_path, "skhostfw", vault)
