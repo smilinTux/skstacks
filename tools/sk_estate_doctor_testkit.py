@@ -66,6 +66,25 @@ class DoctorWorld(upkit.FakeWorld):
     probes: list = field(default_factory=list)          # (host, xff)
     removed: list = field(default_factory=list)         # docker stack rm, in order
     rm_fails: bool = False
+    networks: dict = field(default_factory=dict)        # standalone overlay name -> attached containers
+    net_events: list = field(default_factory=list)      # (action, name, its owning stack was still deployed)
+    net_owner: dict = field(default_factory=lambda: {"sksso-prod": "sksso-prod", "sksec-prod": "sksec-prod",
+                                                     "cloud-door-prod": "skdoor-prod", "cloud-edge-prod": "skfence-prod",
+                                                     "cloud-public-prod": "skfence-prod", "cloud-socket-proxy-prod": "skfence-prod"})
+    ports_linger: int = 0                               # port polls the edge's host ports stay held after `stack rm skfence-prod`
+    container_linger: int = 0                           # `docker ps` answers that still show a removed stack's containers
+    port_hold: int = 0
+    ps_hold: dict = field(default_factory=dict)
+    port_polls: list = field(default_factory=list)
+
+    def port_in_use(self, port: int) -> bool:
+        """What the context's port check sees. Port 80 is the first of the polled ports: one poll per hold step."""
+        self.port_polls.append(port)
+        if port != 80:
+            return self.port_hold > 0
+        held = self.port_hold > 0
+        self.port_hold = max(self.port_hold - 1, 0)
+        return held
 
     # -------------------------------------------------------------- dispatch --
     def _dispatch(self, a, env, input):
@@ -78,6 +97,25 @@ class DoctorWorld(upkit.FakeWorld):
             return Proc(0, "     Avail\n" + str(int(self.df_gib * 1024 ** 3)) + "\n")
         if exe == "ss":
             return Proc(0, "".join(f"LISTEN 0 4096 {x} 0.0.0.0:*\n" for x in self.listeners))
+        if exe == "docker" and a[1:3] == ["network", "inspect"] and a[3] in self.net_owner:
+            if a[3] not in self.networks:
+                return Proc(1, "", f"Error: No such network: {a[3]}")
+            return Proc(0, f"{self.networks[a[3]]}\n")
+        if exe == "docker" and a[1:3] == ["network", "rm"]:
+            if a[3] not in self.networks:
+                return Proc(1, "", f"Error response from daemon: network {a[3]} not found: No such network")
+            if self.networks[a[3]] > 0:
+                return Proc(1, "", f"network {a[3]} has active endpoints")
+            self.net_events.append(("rm", a[3], self.net_owner.get(a[3]) in self.stacks))
+            del self.networks[a[3]]
+            return Proc(0, a[3] + "\n")
+        if exe == "docker" and a[1] == "ps" and "--filter" in a and a[a.index("--filter") + 1].endswith("_") \
+                and a[a.index("--filter") + 1][5:-1] in self.ps_hold:
+            stack = a[a.index("--filter") + 1][5:-1]
+            if self.ps_hold[stack] > 0:
+                self.ps_hold[stack] -= 1
+                return Proc(0, "cid-linger\n")
+            return Proc(0, "")
         if exe == "docker" and a[1:3] == ["network", "inspect"]:
             return Proc(0, GATEWAY + " ")
         if exe == "docker" and a[1] == "run":
@@ -87,6 +125,10 @@ class DoctorWorld(upkit.FakeWorld):
             if self.rm_fails:
                 return Proc(1, "", "boom")
             self.stacks.discard(a[3])
+            if self.container_linger:
+                self.ps_hold[a[3]] = self.container_linger
+            if a[3] == "skfence-prod":
+                self.port_hold = self.ports_linger
             for n in [n for n in self.services if n.startswith(a[3] + "_")]:
                 del self.services[n]
             return Proc(0, "Removing\n")
@@ -209,7 +251,7 @@ class DoctorEnv:
         ctx = Context(instance=self.inst, settings=settings or self.settings(), state=state or State.load(self.inst),
                       runner=self.world, redact=self.redactor, run_dir=run_dir, execute=execute,
                       host_root=self.host, framework=self.fw, environ=self.environ, clock=self.clock.now,
-                      sleep=self.clock.sleep, proc_root=self.tmp / "proc", build_venv=lambda i: False,
+                      sleep=self.clock.sleep, port_in_use=self.world.port_in_use, proc_root=self.tmp / "proc", build_venv=lambda i: False,
                       hostname=lambda: "web-01")
         ctx.now = lambda: "2026-12-04T12:00:00Z"
         return ctx

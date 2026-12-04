@@ -220,6 +220,7 @@ class Context:
     sleep: Callable[[float], None] = time.sleep
     wait_scale: float = 1.0           # tests shrink every wait
     run_preflight: Callable[["Context"], list] | None = None
+    port_in_use: Callable[[int], bool] | None = None   # None: the real host check preflight uses
     console: bool = False              # --console: the operator is on a console, not an SSH session
     getppid: Callable[[], int] = os.getppid
     proc_root: Path = Path("/proc")

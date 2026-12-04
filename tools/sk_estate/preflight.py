@@ -309,8 +309,13 @@ def check_disk(ctx: Context) -> CheckResult:
                       "free space on /var, or use a bigger disk")
 
 
+def busy_ports(port_in_use: Callable[[int], bool]) -> list[int]:
+    """The needed ports (`PORTS`) something is listening on. `down` waits on the same answer."""
+    return [p for p in PORTS if port_in_use(p)]
+
+
 def check_ports(ctx: Context) -> CheckResult:
-    busy = [p for p in PORTS if ctx.host.port_in_use(p)]
+    busy = busy_ports(ctx.host.port_in_use)
     if not busy:
         return _r("ports.free", PASS, "Ports 80, 443 and 8082 are free")
     if ctx.host.edge_running():

@@ -28,6 +28,24 @@ Each entry says what an instance must do, if anything.
 - Tests: `listeners` over each `ss` form, `ports.listening` with scoped tailnet and non-tailnet
   listeners (`tools/test_sk_estate_doctor.py`); `edge.final` and `shield.bouncer_live` with a renamed, both-stale and
   unrelated-fresh bouncer set (`tools/test_sk_estate_up.py`, `tools/test_sk_estate_doctor.py`).
+
+### sk-estate: `down` removes the starter role networks and waits for the host ports
+
+- **`up` after `down` failed at the edge step.** The sksso, sksec and skdoor roles create
+  overlay networks with `docker network create`, outside their stack files, so
+  `docker stack rm` left them behind. On the next `up` the edge runs before the gate, and the
+  shared portal-tile task takes a surviving `sksso-prod` network as proof that sksso is
+  deployed, calls a service that does not exist and fails the skfence deploy. `down` now
+  removes, after each stack is gone and only for the stacks it removed in that run: `sksso-prod`,
+  `sksec-prod`, `cloud-door-prod`, and with the edge `cloud-edge-prod`, `cloud-public-prod` and
+  `cloud-socket-proxy-prod`. A network a container still uses is left in place and reported as a
+  `warn` row with the command to finish by hand; a network that does not exist is fine.
+- **`up` straight after `down` failed preflight `ports.free`.** `down` returned before the
+  host-mode Traefik container released ports 80, 443 and 8082. It now waits (two minutes at
+  most) until the removed stacks' containers are gone and those ports are free, using the same
+  port list and check as preflight, and fails with the holder-finding next action otherwise.
+- Only `tools/sk_estate` and its tests change: no role, template, playbook or shared task. An
+  estate that does not run `sk-estate` is unaffected. Tests: `tools/test_sk_estate_down.py`.
 - **Instance action**: none
 
 ### sk-estate: `up --execute` on a starter install (four fixes)
