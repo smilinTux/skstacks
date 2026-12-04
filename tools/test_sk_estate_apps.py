@@ -248,7 +248,7 @@ def test_reveal_refuses_unless_stdout_is_a_terminal(env, monkeypatch):
     code, obj, out = env.main("reveal", "sso-admin-password", json_out=False)
     assert code == 64 and "terminal" in out.err
     for v in kit.decrypt(env.inst / "secrets.vault.yml").values():
-        if isinstance(v, str):
+        if isinstance(v, str) and v:
             assert v not in out.out + out.err
 
 
