@@ -41,9 +41,8 @@ public_address:                     # direct profile: required, or "auto" (the d
   ipv4: ""
   ipv6: ""
 
-private_client_cidrs:               # who counts as "on the tailnet" for private apps
-  - 100.64.0.0/10
-  - fd7a:115c:a1e0::/48
+# private_client_cidrs: []          # who counts as "on the tailnet" for private apps.
+#                                   # Default: Tailscale's ranges, filled in by sk-estate. Leave unset.
 
 swarm:
   default_addr_pool: ""             # empty: Docker's own default pool. Set a free CIDR when a host address or route sits inside it.

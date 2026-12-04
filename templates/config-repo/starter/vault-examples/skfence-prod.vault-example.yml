@@ -8,8 +8,8 @@ skfence:
   SHARED_CHAINS_ENABLED: true
   DASHBOARD_AUTH_MODE: sso
   DASHBOARD_HOST: traefik.example.com
-  DASHBOARD_CLIENT_CIDRS: [100.64.0.0/10, fd7a:115c:a1e0::/48]
-  PRIVATE_CLIENT_CIDRS: [100.64.0.0/10, fd7a:115c:a1e0::/48]
+  DASHBOARD_CLIENT_CIDRS: ["<private_client_cidrs from estate.yml>"]
+  PRIVATE_CLIENT_CIDRS: ["<private_client_cidrs from estate.yml>"]   # sk-estate renders the real vaults
   DROP_FORWARDED_HEADERS: [X-Forwarded-Host, X-Forwarded-Uri, X-Forwarded-Method, X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server, X-Real-Ip]
   SKAPP_ROUTES_ENABLED: true
   # tunnel profile only:

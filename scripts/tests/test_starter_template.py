@@ -203,7 +203,7 @@ def estate():
 
 def test_estate_example_is_valid_and_complete(estate):
     assert validate_estate(estate) == []
-    assert set(estate) == ESTATE_KEYS
+    assert set(estate) == ESTATE_KEYS - {"private_client_cidrs"}
 
 
 def test_estate_example_defaults(estate):
@@ -212,7 +212,7 @@ def test_estate_example_defaults(estate):
     assert estate["firewall"]["enabled"] is True
     assert estate["tailscale"]["enabled"] is True
     assert estate["swarm"]["default_addr_pool"] == ""
-    assert estate["private_client_cidrs"] == ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+    assert "private_client_cidrs" not in estate   # the tool's default applies
 
 
 @pytest.mark.parametrize("profile", ["tunnel", "tailnet", "direct"])
@@ -357,3 +357,10 @@ def test_multinode_layout_untouched():
     assert (TEMPLATE / "v1" / "ansible" / "shared" / "hosts").is_file()
     assert (TEMPLATE / "v1" / "ansible" / "optional" / "group_vars" / "prod"
             / "skbook-prod_vault.yml.example").is_file()
+
+
+def test_template_carries_no_tailnet_literals():
+    pat = re.compile(r"100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|fd7a:115c", re.I)
+    for p in STARTER.rglob("*"):
+        if p.is_file():
+            assert not pat.search(p.read_text()), p
