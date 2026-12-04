@@ -1,0 +1,116 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skdoor: the Cloudflare side of the door (DESIGN: docs/starter-estate/DESIGN.md 4.2).
+# MODE tunnel: a remotely managed Cloudflare Tunnel (created by API, or a pasted
+# dashboard token), its ingress list (public and sso hosts only, then a 404), the
+# DNS records, and a cloudflared connector as a Swarm service on its own overlay
+# cloud-door-<env>. MODE dns: DNS records only, no stack. Opt-in: nothing runs
+# unless this playbook runs. Teardown: -e skdoor_state=absent (or STATE: absent).
+# No Traefik router of its own: the connector only forwards to the edge.
+# portal-tile: opt-out (no web UI; the door carries other services' traffic)
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skdoor
+    env: staging
+    service_name: skdoor
+    service_type: optional
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Validate the skdoor vault and resolve its facts
+      include_tasks: "{{ playbook_dir }}/tasks/validate.yml"
+      tags: [config, compose, deploy, networks]
+
+    - name: Define network variables from vault (idempotent network creation)
+      # The connector's own overlay (DESIGN D3): only cloudflared and Traefik
+      # (skfence EXTRA_NETWORKS) join it, so the subnet is the one trusted
+      # source of tunnel traffic. cloud-door-prod 172.16.196.0/24, -staging
+      # .197, -dev .198 (shared/networks). Override with the flat per-env
+      # skdoor_staging_networks.
+      set_fact:
+        app_networks: "{{ skdoor_staging_networks | default([
+          { 'name': 'cloud-door-staging', 'subnet': '172.16.197.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: "skdoor {{ env }}: MODE {{ skdoor_spec.mode }}, TUNNEL_SOURCE {{ skdoor_spec.tunnel_source }}, STATE {{ skdoor_effective_state }}"
+
+    - name: Ensure {{ app }}-{{ env }} directories exist
+      # The config dir holds the record file and the token: root only.
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "/var/data/{{ app }}-{{ env }}", mode: "0755" }
+        - { path: "/var/data/config/{{ app }}-{{ env }}", mode: "0700" }
+        - { path: "/var/data/config/{{ app }}-{{ env }}/secrets", mode: "0700" }
+      tags: [config]
+
+    - name: Install the skdoor Cloudflare client
+      copy:
+        src: "{{ playbook_dir }}/src/{{ app }}/cf_api.py"
+        dest: "/var/data/{{ app }}-{{ env }}/cf_api.py"
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [config]
+
+    - name: Write the skdoor spec (what the door should look like; no secrets)
+      copy:
+        content: "{{ skdoor_spec | to_nice_json }}\n"
+        dest: "/var/data/config/{{ app }}-{{ env }}/cloudflare-spec.json"
+        owner: root
+        group: root
+        mode: "0600"
+      tags: [config]
+
+    - name: Bring the door up (Cloudflare, then the connector)
+      include_tasks: "{{ playbook_dir }}/tasks/apply.yml"
+      when: skdoor_effective_state == 'present'
+      tags: [config, compose, deploy, networks]
+
+    - name: Take the door down (connector, then what the record says skdoor created)
+      include_tasks: "{{ playbook_dir }}/tasks/teardown.yml"
+      when: skdoor_effective_state == 'absent'
+      tags: [deploy]

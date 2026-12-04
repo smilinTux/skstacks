@@ -1,0 +1,20 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "id": "99990000aaaabbbbccccddddeeeeffff",
+    "name": "app.example.com",
+    "type": "CNAME",
+    "content": "11111111-2222-4333-8444-555555555555.cfargotunnel.com",
+    "proxiable": true,
+    "proxied": true,
+    "ttl": 1,
+    "settings": {"flatten_cname": false},
+    "meta": {},
+    "comment": "managed by skdoor skdoor-render-prod",
+    "tags": [],
+    "created_on": "2026-12-03T00:00:00.000000Z",
+    "modified_on": "2026-12-03T00:00:00.000000Z"
+  }
+}

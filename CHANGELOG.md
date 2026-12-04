@@ -88,6 +88,27 @@ Each entry says what an instance must do, if anything.
   `skfence.DASHBOARD_AUTH_MODE: sso` (needs sksso), plus the other keys in the skfence
   README, "SSO gate".
 
+### skdoor: Cloudflare Tunnel door (tunnel, ingress, DNS), new optional role
+
+- New `v1/ansible/optional/skdoor` (starter estate door): `MODE: tunnel` creates a remotely
+  managed Cloudflare Tunnel by API (`TUNNEL_SOURCE: api`) or uses a pasted dashboard token
+  (`token`), puts an ingress list built from `HOSTS` (public and sso hosts only, origin the
+  edge over HTTPS with the hostname as server name, then `http_status:404`) and writes the
+  DNS records; `MODE: dns` writes DNS records only. Private and private-sso hosts get
+  DNS-only A/AAAA records to the tailnet address and are never in the ingress.
+- The connector is `cloudflare/cloudflared:2026.11.2` pinned by digest, a Swarm service on
+  its own overlay `cloud-door-<env>` (prod `172.16.196.0/24`, staging `.197`, dev `.198`,
+  registered in `v1/ansible/shared/networks`), reading its token with `--token-file` from a
+  content-named Swarm secret (never argv, never the service environment).
+- `src/skdoor/cf_api.py` (standard library) does `plan`, `apply`, `teardown` and `status`,
+  idempotently, with the token only in `CF_API_TOKEN`. It touches only the tunnel and DNS
+  records its record file (`/var/data/config/skdoor-<env>/cloudflare-record.json`) says it
+  created, unless `ADOPT_DNS: true`; teardown (`-e skdoor_state=absent`) deletes the tunnel
+  only when the kit created it.
+- **Instance action**: none; opt in by running `deploy_skdoor-<env>.yml` with a `skdoor:`
+  vault map, then set skfence `TRUSTED_PROXIES`/`EXTRA_NETWORKS` and sksec
+  `BOUNCER_TRUSTED_PROXIES` to the door subnet (role README "Wiring the edge").
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

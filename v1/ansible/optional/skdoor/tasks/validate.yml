@@ -1,0 +1,84 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# Resolves the skdoor facts and refuses a vault that cannot work. Every default
+# lives in src/config/skdoor/cloudflare-spec.json.j2 (the spec cf_api.py reads)
+# and in skdoor.yml.j2 (the stack), so the play and the tests read one source.
+- name: Read the skdoor vault map
+  set_fact:
+    skdoor_cfg: "{{ skdoor | default({}, true) }}"
+    # -e skdoor_state=absent wins over the vault's STATE (teardown on demand).
+    skdoor_effective_state: "{{ skdoor_state | default((skdoor | default({}, true)).STATE | default('present', true), true) }}"
+    # Booleans for the checks below, so no later task needs to read a token.
+    skdoor_has_api_token: "{{ (skdoor | default({}, true)).CLOUDFLARE_API_TOKEN | default('', true) | string | length > 0 }}"
+  # The map holds CLOUDFLARE_API_TOKEN and TUNNEL_TOKEN: never print it (-v shows set_fact results).
+  no_log: true
+  tags: [config, compose, deploy, networks]
+
+- name: Read the tunnel id and account from the pasted tunnel token (TUNNEL_SOURCE token)
+  # The dashboard token is base64 JSON {"a": account, "t": tunnel id, "s": secret}.
+  # Only "a" and "t" are kept; the secret part never becomes a fact.
+  # Padding is restored first: dashboard tokens may come without it.
+  set_fact:
+    skdoor_token_claims: >-
+      {%- set raw = skdoor_cfg.TUNNEL_TOKEN | string | trim -%}
+      {%- set claims = (raw ~ ('=' * ((4 - (raw | length) % 4) % 4))) | b64decode | from_json -%}
+      {{ {'a': claims.a | default(''), 't': claims.t | default('')} }}
+  when:
+    - (skdoor_cfg.MODE | default('tunnel', true)) == 'tunnel'
+    - (skdoor_cfg.TUNNEL_SOURCE | default('api', true)) == 'token'
+    - skdoor_cfg.TUNNEL_TOKEN | default('', true) | string | length > 0
+  no_log: true
+  tags: [config, compose, deploy, networks]
+
+- name: Build the skdoor spec
+  set_fact:
+    skdoor_spec: "{{ lookup('template', playbook_dir + '/src/config/' + app + '/cloudflare-spec.json.j2') | from_json }}"
+  tags: [config, compose, deploy, networks]
+
+- name: Resolve the connector settings
+  set_fact:
+    # The pinned default lives on the image line of skdoor.yml.j2 (Renovate
+    # bumps it there); only an override is checked here.
+    skdoor_image_set: "{{ skdoor_cfg.CLOUDFLARED_IMAGE is defined }}"
+    skdoor_replicas: "{{ skdoor_cfg.REPLICAS | default(1, true) }}"
+    skdoor_private_hosts: "{{ skdoor_spec.hosts | selectattr('visibility', 'in', ['private', 'private-sso']) | map(attribute='name') | list }}"
+    skdoor_door_hosts: "{{ skdoor_spec.hosts | selectattr('visibility', 'in', ['public', 'sso']) | map(attribute='name') | list }}"
+  tags: [config, compose, deploy, networks]
+
+- name: Refuse a skdoor vault that cannot work
+  assert:
+    that:
+      - skdoor_spec.mode in ['tunnel', 'dns']
+      - skdoor_spec.tunnel_source in ['api', 'token']
+      - skdoor_effective_state in ['present', 'absent']
+      - skdoor_has_api_token | bool
+      - skdoor_spec.mode == 'dns' or skdoor_spec.tunnel_source == 'api' or skdoor_spec.tunnel_id | length > 0
+      - skdoor_spec.zone | length > 0
+      - skdoor_spec.hosts | map(attribute='visibility') | reject('in', ['public', 'sso', 'private', 'private-sso']) | list | length == 0
+      - skdoor_private_hosts | length == 0 or (skdoor_spec.private_address_v4 ~ skdoor_spec.private_address_v6) | length > 0
+      - skdoor_spec.mode == 'tunnel' or skdoor_door_hosts | length == 0 or (skdoor_spec.public_address_v4 ~ skdoor_spec.public_address_v6) | length > 0
+      - not (skdoor_image_set | bool) or ((skdoor_cfg.CLOUDFLARED_IMAGE | string) is search('@sha256:[0-9a-f]{64}$') or ((skdoor_cfg.CLOUDFLARED_IMAGE | string) is search(':[^/@]+$') and not ((skdoor_cfg.CLOUDFLARED_IMAGE | string) is search(':latest$'))))
+      - (skdoor_replicas | int) >= 1
+    fail_msg: >-
+      skdoor vault: MODE is tunnel or dns, TUNNEL_SOURCE api or token, STATE present or absent;
+      CLOUDFLARE_API_TOKEN is required (Zone Read and DNS Edit, plus Account Cloudflare Tunnel Edit
+      in tunnel mode); TUNNEL_SOURCE token needs TUNNEL_TOKEN (the dashboard token, which names the
+      tunnel); every HOSTS entry needs a visibility of public, sso, private or private-sso; a private
+      host needs PRIVATE_ADDRESS_V4 or _V6; in dns mode a public or sso host needs PUBLIC_ADDRESS_V4
+      or _V6; CLOUDFLARED_IMAGE must be pinned (a tag that is not latest, or @sha256); REPLICAS >= 1.
+      See optional/skdoor/README.md.
+  tags: [config, compose, deploy, networks]

@@ -1,0 +1,11 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). example.test / documentation and
+# CGNAT example addresses only; no real secrets.
+skdoor:
+  CLOUDFLARE_API_TOKEN: "test-token-not-real"
+  HOSTS:
+    - {name: app.example.test, visibility: public}
+    - {name: sso.example.test, visibility: sso}
+    - {name: notes.example.test, visibility: private}
+    - {name: admin.example.test, visibility: private-sso}
+  PRIVATE_ADDRESS_V4: "198.51.100.10"

@@ -532,6 +532,42 @@ has no overlay network at all). Its compose image line now reads the
 namespaced `skdesk.IMAGE_TAG`, fixed in v2.19.0 (a bare, unnamespaced var
 was silently ignoring per-instance overrides before that).
 
+### skdoor
+
+The Cloudflare side of the door: a Cloudflare Tunnel (created by API, or a
+pasted dashboard token), its ingress list and the estate's DNS records, with
+a pinned `cloudflared` connector on its own overlay `cloud-door-<env>`
+(`MODE: tunnel`); or DNS records only (`MODE: dns`). New and opt-in.
+
+**Prerequisites**: a Cloudflare API token with Account / Cloudflare Tunnel /
+Edit, Zone / DNS / Edit and Zone / Zone / Read on one account and zone (not
+the ACME token skfence uses). An edge (skfence) wired to trust the door
+subnet (role README "Wiring the edge").
+
+**Minimal vault snippet**:
+
+```yaml
+skdoor:
+  CLOUDFLARE_API_TOKEN: "<token>"
+  HOSTS:
+    - {name: app.example.com, visibility: public}
+    - {name: notes.example.com, visibility: private}
+  PRIVATE_ADDRESS_V4: "198.51.100.10"
+```
+
+**Deploy**: `deploy_skdoor-<env>.yml`, standard invocation. Teardown:
+`-e skdoor_state=absent` (deletes only what its record file says it
+created).
+
+**Health check**: `docker service ls --filter name=skdoor-<env>_cloudflared`
+shows `1/1`; `cf_api.py status` (role README) shows the tunnel healthy and
+the ingress and DNS matching.
+
+**Gotchas**: the ingress never lists a `private` or `private-sso` host;
+names are one label under the zone on the free plan; Cloudflare's free plan
+caps request bodies at 100 MB and origin responses at 100 s; behind the
+tunnel the leftmost `X-Forwarded-For` entries are visitor-controlled.
+
 ### skflow
 
 [Windmill](https://github.com/windmill-labs/windmill) (AGPLv3): the

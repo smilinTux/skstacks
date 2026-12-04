@@ -1,0 +1,150 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# STATE present. Order: Cloudflare first (tunnel, ingress, DNS, connector
+# token), then the connector stack. In dns mode only the Cloudflare step runs.
+- name: Write the pasted tunnel token as the connector's secret source (TUNNEL_SOURCE token)
+  copy:
+    content: "{{ skdoor_cfg.TUNNEL_TOKEN | string | trim }}"
+    dest: "/var/data/config/{{ app }}-{{ env }}/secrets/tunnel_token"
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - skdoor_spec.mode == 'tunnel'
+    - skdoor_spec.tunnel_source == 'token'
+  no_log: true
+  tags: [config, compose, deploy]
+
+- name: Apply the Cloudflare side (tunnel, ingress, DNS records)
+  # The API token is only in this task's environment (never argv), and no_log
+  # keeps it out of the output. The JSON on stdout carries no secret and is
+  # shown by the next task. With TUNNEL_SOURCE api the connector token is
+  # fetched on every deploy and written straight to the secret source (0600).
+  shell:
+    cmd: >-
+      python3 /var/data/{{ app }}-{{ env }}/cf_api.py apply
+      --spec /var/data/config/{{ app }}-{{ env }}/cloudflare-spec.json
+      --record /var/data/config/{{ app }}-{{ env }}/cloudflare-record.json
+      {% if skdoor_spec.mode == 'tunnel' and skdoor_spec.tunnel_source == 'api' %}--token-out /var/data/config/{{ app }}-{{ env }}/secrets/tunnel_token{% endif %}
+  environment:
+    CF_API_TOKEN: "{{ skdoor_cfg.CLOUDFLARE_API_TOKEN }}"
+  register: skdoor_cf
+  changed_when: (((skdoor_cf.stdout | default('', true)) or '{}') | from_json).changed | default(false)
+  failed_when: false
+  no_log: true
+  tags: [config, compose, deploy]
+
+- name: Show what the Cloudflare step did (no secrets in it)
+  debug:
+    msg: "{{ skdoor_cf.stdout | default('', true) or skdoor_cf.stderr | default('', true) }}"
+  tags: [config, compose, deploy]
+
+- name: Stop when the Cloudflare step failed
+  fail:
+    msg: "skdoor: cf_api.py apply exited {{ skdoor_cf.rc }}; see the errors above (README Troubleshooting)."
+  when: skdoor_cf.rc | default(0) != 0
+  tags: [config, compose, deploy]
+
+- name: Read the connector token to name its Swarm secret
+  slurp:
+    src: "/var/data/config/{{ app }}-{{ env }}/secrets/tunnel_token"
+  register: skdoor_token_file
+  when: skdoor_spec.mode == 'tunnel'
+  no_log: true
+  tags: [config, compose, deploy]
+
+- name: Name the Swarm secret after the sha256 of the token
+  # A new token is a new secret name, so the service rolls onto it; the deploy
+  # script removes the old versions once nothing uses them.
+  set_fact:
+    skdoor_secret_name: "skdoor-{{ env }}-tunnel-token-{{ (skdoor_token_file.content | default('') | b64decode | trim | hash('sha256'))[:12] }}"
+  when: skdoor_spec.mode == 'tunnel'
+  no_log: true
+  tags: [config, compose, deploy]
+
+- name: Process {{ app }} Docker Compose template
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+    dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [compose]
+
+- name: Process {{ app }} deploy script template
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+    dest: "/var/data/{{ app }}-{{ env }}/deploy"
+    owner: root
+    group: root
+    # Root only: it runs as root and handles the token secrets' names.
+    mode: "0700"
+    force: yes
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [deploy-script, deploy]
+
+- name: Create {{ app }} control script symlink
+  file:
+    src: "/var/data/{{ app }}-{{ env }}/deploy"
+    dest: "/var/data/deploy_{{ app }}-{{ env }}"
+    force: yes
+    owner: root
+    group: root
+    state: link
+    follow: no
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [deploy-script, deploy]
+
+- name: Ensure overlay networks exist from app_networks variable
+  include_tasks: ../../../shared/tasks/create_networks.yml
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [networks, deploy]
+
+- name: Pre-pull the stack images (a registry refusal must not take a running service down)
+  include_tasks:
+    file: ../../../shared/tasks/prepull_images.yml
+    apply:
+      tags:
+        - deploy
+        - prepull
+  when: skdoor_spec.mode == 'tunnel'
+  tags:
+    - deploy
+    - prepull
+
+- name: Deploy {{ app }} stack
+  shell: |
+    cd /var/data/{{ app }}-{{ env }}
+    ./deploy
+  register: deploy_output
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [deploy]
+
+- name: Show deploy output
+  debug: var=deploy_output.stdout_lines
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [deploy]
+
+- name: What the edge needs to trust the door (README "Wiring the edge")
+  debug:
+    msg: >-
+      skfence: TRUSTED_PROXIES [{{ app_networks | selectattr('name', 'equalto', 'cloud-door-' ~ env) | map(attribute='subnet') | first | default('<door subnet>') }}],
+      EXTRA_NETWORKS [{name: cloud-door-{{ env }}, subnet: same}], DROP_FORWARDED_HEADERS (README);
+      sksec: add the same subnet to BOUNCER_TRUSTED_PROXIES and ALLOWLIST_CIDRS.
+  when: skdoor_spec.mode == 'tunnel'
+  tags: [deploy]
