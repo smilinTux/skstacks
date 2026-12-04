@@ -15,8 +15,9 @@ CHANGELOG): with no dashboard hash the dashboard is LAN only instead of open.
 The frozen copy is NOT edited for it: it still records what existing estates
 rendered. The comparison applies exactly that change to the frozen render
 (skfence_legacy_support.intended_render) and asserts every other byte is
-unchanged; test_the_intended_change_is_exactly_the_dashboard_gate pins the
-change itself. A later change that alters legacy rendering ON PURPOSE adds
+unchanged (plus the stack file's one header comment line on the hash, which
+described the open dashboard); test_the_intended_change_is_exactly_the_dashboard_gate
+pins the change itself. A later change that alters legacy rendering ON PURPOSE adds
 its own step to intended_render in the same PR.
 """
 import difflib
@@ -133,7 +134,9 @@ def test_a_new_knob_does_change_the_render(name):
         "traefik.yml.j2": {"DROP_FORWARDED_HEADERS": ["X-Forwarded-Uri"]},
         "skfence.yml.j2": {"EXTRA_NETWORKS": [{"name": "cloud-door-prod", "subnet": "172.16.196.0/24"}]},
     }[name]
-    assert _render(CFG / name, "prod", knob) != _render(LEGACY / name, "prod", {})
+    # against the frozen render with the intended change applied, so the
+    # stack file's corrected comment line alone cannot satisfy it
+    assert _render(CFG / name, "prod", knob) != intended_render(name, _render(LEGACY / name, "prod", {}), {})
 
 
 def _diff(old, new):
@@ -164,17 +167,27 @@ def test_the_intended_change_is_exactly_the_dashboard_gate(env):
     r_old = _render(LEGACY / "routers.yml.j2", env, {})
     r_new = _render(CFG / "routers.yml.j2", env, {})
     assert _diff(r_old, r_new) == ["+        - traefikAuth@file"]
-    for name in ("traefik.yml.j2", "skfence.yml.j2"):
-        assert _render(CFG / name, env, {}) == _render(LEGACY / name, env, {}), name
+    assert _render(CFG / "traefik.yml.j2", env, {}) == _render(LEGACY / "traefik.yml.j2", env, {})
+    for knobs in ({}, {"DASHBOARD_AUTH_HASH": "admin:$2y$05$fakefakefakefakefakefake"}):
+        s_old = _render(LEGACY / "skfence.yml.j2", env, knobs)
+        s_new = _render(CFG / "skfence.yml.j2", env, knobs)
+        assert _diff(s_old, s_new) == [
+            "-#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty disables dashboard auth)",
+            "+#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty: LAN-only dashboard)",
+        ], knobs
 
 
 @pytest.mark.parametrize("name", TEMPLATES)
 @pytest.mark.parametrize("env", ["dev", "staging", "prod"])
 def test_with_a_hash_every_template_is_still_byte_identical(name, env):
-    """The intended change only touches the hashless case."""
+    """The intended change only touches the hashless case (and the stack
+    file's one header comment line, pinned above, which is the same for
+    every case)."""
     for existing in _existing_combos():
         if "DASHBOARD_AUTH_HASH" not in existing:
             continue
         for extra in NEW_AT_DEFAULT:
-            assert (_render(CFG / name, env, {**existing, **extra})
-                    == _render(LEGACY / name, env, dict(existing))), f"{name} {env} {existing} {extra}"
+            old = _render(LEGACY / name, env, dict(existing))
+            if name == "skfence.yml.j2":
+                old = intended_render(name, old, {})
+            assert _render(CFG / name, env, {**existing, **extra}) == old, f"{name} {env} {existing} {extra}"

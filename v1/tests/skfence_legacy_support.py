@@ -14,7 +14,9 @@ API are LAN only, as on skfenceha since 2026-11-09, instead of open:
 intended_render(name, old_text, skfence) applies exactly that change to a
 frozen render. Every other byte must still match, so the legacy tests compare
 the current render with intended_render(...) of the frozen one. With a hash
-set, or for traefik.yml and skfence.yml, it returns old_text unchanged.
+set it returns old_text unchanged, except for skfence.yml's header comment
+line on DASHBOARD_AUTH_HASH, which is corrected in every case (a comment
+only). traefik.yml is always returned unchanged.
 """
 
 DEFAULT_FALLBACK = ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
@@ -37,16 +39,24 @@ NEW_ALLOWLIST_HEAD = (
     "        sourceRange:\n"
 )
 
+# The stack file's header comment described the old hashless dashboard. It is
+# corrected for every render (a comment, no configuration).
+OLD_STACK_COMMENT = "#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty disables dashboard auth)\n"
+NEW_STACK_COMMENT = "#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty: LAN-only dashboard)\n"
+
 OLD_ROUTER_LINE = "        - dashboard-chain@file\n"
 NEW_ROUTER_LINES = OLD_ROUTER_LINE + "        - traefikAuth@file\n"
 
 
 def no_hash(skfence):
-    return (skfence.get("DASHBOARD_AUTH_HASH") or "") == ""
+    return skfence.get("DASHBOARD_AUTH_HASH", "") == ""
 
 
 def intended_render(name, old_text, skfence):
     """The frozen render of `name` with the v2.26.40 dashboard change applied."""
+    if name == "skfence.yml.j2":
+        assert old_text.count(OLD_STACK_COMMENT) == 1, "the frozen stack file lost its hash comment"
+        return old_text.replace(OLD_STACK_COMMENT, NEW_STACK_COMMENT)
     if not no_hash(skfence):
         return old_text
     if name == "dynamic-middlewares.yml.j2":

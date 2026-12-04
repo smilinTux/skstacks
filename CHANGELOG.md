@@ -40,7 +40,10 @@ Each entry says what an instance must do, if anything.
   must get in (for example a tailnet or VPN range) in
   `skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS`, which replaces the default list, so keep the
   LAN ranges you still need in it. An estate behind a tunnel or proxy that sees the new
-  warning should set a hash, `sso` or `skfence.DASHBOARD_CLIENT_CIDRS`.
+  warning should set a hash, `sso` or `skfence.DASHBOARD_CLIENT_CIDRS`. Behind a
+  host-installed tunnel or a LAN reverse proxy (cloudflared or nginx on the host, relaying
+  from loopback or the LAN), the dashboard stays reachable through it and the play cannot
+  warn, so set a hash or use `sso`.
 
 ### sksso: the role ships one branding pack; an instance's own pack lives in its repo
 

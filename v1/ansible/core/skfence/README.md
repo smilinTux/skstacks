@@ -140,7 +140,7 @@ refused, so an existing estate keeps deploying: the play prints `WARNING: the da
 has no DASHBOARD_AUTH_HASH ...` naming the overlap. Such an estate's dashboard is still
 reachable through the tunnel or proxy until it acts on the warning.
 
-`lan` and hashless `basic` also admit anything relayed from loopback or the LAN (a
+`lan`, hashless `basic` and hashless `legacy` (the default) also admit anything relayed from loopback or the LAN (a
 host-installed cloudflared or nginx, a LAN reverse proxy not in `TRUSTED_PROXIES`), which
 the play cannot see: behind such a relay use `sso` or `basic` with a hash.
 
