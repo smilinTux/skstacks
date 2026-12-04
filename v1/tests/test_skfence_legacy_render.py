@@ -10,14 +10,23 @@ current template from the SAME vars and asserts the output is byte-identical
 for every combination of the pre-existing knobs, with the new knobs unset or
 set to their defaults.
 
-A later change that alters legacy rendering ON PURPOSE (with an instance
-action in the CHANGELOG) updates the frozen copy in the same PR.
+One change since then is on purpose (v2.26.40, an instance action in the
+CHANGELOG): with no dashboard hash the dashboard is LAN only instead of open.
+The frozen copy is NOT edited for it: it still records what existing estates
+rendered. The comparison applies exactly that change to the frozen render
+(skfence_legacy_support.intended_render) and asserts every other byte is
+unchanged; test_the_intended_change_is_exactly_the_dashboard_gate pins the
+change itself. A later change that alters legacy rendering ON PURPOSE adds
+its own step to intended_render in the same PR.
 """
+import difflib
 import functools
 import pathlib
 
 import jinja2
 import pytest
+
+from skfence_legacy_support import DEFAULT_FALLBACK, intended_render
 
 V1 = pathlib.Path(__file__).resolve().parents[1]
 CFG = V1 / "ansible/core/skfence/src/config/skfence"
@@ -108,8 +117,9 @@ def test_no_new_knob_renders_byte_identical_to_the_frozen_templates(name, env):
     for existing in _existing_combos():
         old = _render(old_t, env, dict(existing))
         for extra in NEW_AT_DEFAULT:
-            new = _render(new_t, env, {**existing, **extra})
-            assert new == old, f"{name} {env} {existing} {extra}"
+            knobs = {**existing, **extra}
+            new = _render(new_t, env, knobs)
+            assert new == intended_render(name, old, knobs), f"{name} {env} {existing} {extra}"
             checked += 1
     assert checked == (2 + 2 * len(EXISTING)) * len(NEW_AT_DEFAULT)
 
@@ -124,3 +134,47 @@ def test_a_new_knob_does_change_the_render(name):
         "skfence.yml.j2": {"EXTRA_NETWORKS": [{"name": "cloud-door-prod", "subnet": "172.16.196.0/24"}]},
     }[name]
     assert _render(CFG / name, "prod", knob) != _render(LEGACY / name, "prod", {})
+
+
+def _diff(old, new):
+    return [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+            if not l.startswith(("---", "+++", "@@"))]
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_the_intended_change_is_exactly_the_dashboard_gate(env):
+    """No hash: the only lines that differ from the frozen render are the
+    empty traefikAuth chain turned into the LAN allow list, and
+    traefikAuth@file on the dashboard router. Pinned line by line so
+    intended_render cannot drift into accepting anything else."""
+    mw_old = _render(LEGACY / "dynamic-middlewares.yml.j2", env, {})
+    mw_new = _render(CFG / "dynamic-middlewares.yml.j2", env, {})
+    assert _diff(mw_old, mw_new) == [
+        "-    # No dashboard credentials configured (skfence.DASHBOARD_AUTH_HASH is",
+        "-    # empty): stub middleware so traefikAuth@file references never fail.",
+        "+    # Mode lan, or mode basic or legacy (the default) with no credentials",
+        "+    # configured (skfence.DASHBOARD_AUTH_HASH is empty). Fail safe: the",
+        "+    # dashboard and API answer only skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS,",
+        "+    # never the whole internet.",
+        "-      chain:",
+        "-        middlewares: []",
+        "+      ipAllowList:",
+        "+        sourceRange:",
+    ] + [f'+          - "{c}"' for c in DEFAULT_FALLBACK]
+    r_old = _render(LEGACY / "routers.yml.j2", env, {})
+    r_new = _render(CFG / "routers.yml.j2", env, {})
+    assert _diff(r_old, r_new) == ["+        - traefikAuth@file"]
+    for name in ("traefik.yml.j2", "skfence.yml.j2"):
+        assert _render(CFG / name, env, {}) == _render(LEGACY / name, env, {}), name
+
+
+@pytest.mark.parametrize("name", TEMPLATES)
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_with_a_hash_every_template_is_still_byte_identical(name, env):
+    """The intended change only touches the hashless case."""
+    for existing in _existing_combos():
+        if "DASHBOARD_AUTH_HASH" not in existing:
+            continue
+        for extra in NEW_AT_DEFAULT:
+            assert (_render(CFG / name, env, {**existing, **extra})
+                    == _render(LEGACY / name, env, dict(existing))), f"{name} {env} {existing} {extra}"
