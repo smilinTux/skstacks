@@ -37,6 +37,7 @@
     service_type: optional
     sksso_postgres_data_path: "{{ sksso.POSTGRES_DATA_PATH | default('/var/data/runtime/' + app + '-' + env + '/postgres', true) }}"
     sksso_redis_data_path: "{{ sksso.REDIS_DATA_PATH | default('/var/data/runtime/' + app + '-' + env + '/redis', true) }}"
+    sksso_compose_file: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
   pre_tasks:
     - name: Select vault file based on domain and cluster
       import_tasks: ../../shared/tasks/select_vault_file.yml
@@ -293,6 +294,41 @@
         owner: root
         group: root
         mode: '0644'
+      tags:
+        - compose
+
+    # The SSO machine router (sksso-server-api) gets the CrowdSec bouncer through the
+    # default chains. Two settings replace that chain and can leave it out:
+    # sksso.API_MIDDLEWARES and a router_middlewares with no default chain in it. The
+    # bouncer is not forced (a middleware the edge does not define disables the router),
+    # so say so instead. CrowdSec state comes from the edge's own CROWDSEC_ENABLED in the
+    # same vault (skfence or skfenceha); when neither is set, nothing is printed.
+    - name: Read the rendered {{ app }} compose file for the CrowdSec check
+      slurp:
+        src: "{{ sksso_compose_file }}"
+      register: sksso_compose_slurp
+      tags:
+        - compose
+
+    - name: Warn when CrowdSec is on and the SSO API routes carry no bouncer
+      vars:
+        _edge_crowdsec: "{{ ((skfence | default({})).CROWDSEC_ENABLED | default(false) | bool) or ((skfenceha | default({})).CROWDSEC_ENABLED | default(false) | bool) }}"
+        _api_chain: "{{ (sksso_compose_slurp.content | b64decode) | regex_search('routers[.][^.\"]*-server-api[.]middlewares=([^\"]*)', '\\1') | default([''], true) | first }}"
+      debug:
+        msg: >-
+          WARNING: CrowdSec is enabled on the edge, but the SSO API router
+          (sksso-server-api: /application/o/, /api/v3/, /-/, /.well-known/) has the
+          middleware chain "{{ _api_chain }}", which carries no CrowdSec bouncer, so a banned
+          client can still reach those paths. This happens when sksso.API_MIDDLEWARES
+          replaces the derived chain, or sksso.router_middlewares has no default chain
+          (default@file, default-no-crowdsec@file or an upload chain) for the router to
+          start from. Add default-no-error-pages@file or crowdsec-bouncer@file to that
+          chain, or accept the exposure on purpose. The deploy is not stopped.
+      when:
+        - _edge_crowdsec | bool
+        - _api_chain | length > 0
+        - "'crowdsec-bouncer@file' not in _api_chain.split(',')"
+        - "'default-no-error-pages@file' not in _api_chain.split(',')"
       tags:
         - compose
 
