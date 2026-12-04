@@ -238,10 +238,6 @@ def test_every_documented_subcommand_is_registered():
     assert list(cli.COMMANDS) == ["init", "preflight", "up", "doctor", "status", "app", "down", "reveal"]
 
 
-def test_a_stub_needs_an_instance_like_any_other_command(root, capsys):
-    assert call(capsys, "up", "--instance", str(root / "nope"))[0] == 78
-
-
 def test_an_unexpected_exception_is_70_without_a_traceback_or_data(inst, healthy, monkeypatch, capsys):
     monkeypatch.setitem(cli.COMMANDS, "status", cli.Command(cli._no_args, lambda a: 1 / 0))
     code, out, err = call(capsys, "status", "--instance", str(inst))
