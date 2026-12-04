@@ -107,7 +107,7 @@ class FakeWorld(Runner):
     nft_loaded: bool = False
     nft_matches_file: bool = True
     tailnet_login_needed: bool = False
-    tailnet_ip: str = "100.64.0.77"
+    tailnet_ip: str = "198.51.100.77"
     # --- programmable behaviour
     fail_playbook: dict = field(default_factory=dict)   # role (or role:app) -> exit code
     play_output: dict = field(default_factory=dict)     # role -> extra output text

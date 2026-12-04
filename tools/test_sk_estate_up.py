@@ -58,6 +58,7 @@ class Env:
         code = cli.main(["init", "--instance", str(self.inst), "--answers", str(ans), "--framework-ref", REF])
         self.capsys.readouterr()
         assert code == 0
+        self.edit_estate(private_client_cidrs=["198.51.100.0/24"])  # a documentation range stands for the tailnet
         self.mp.setenv("SK_ESTATE_FRAMEWORK_ROOT", str(self.fw))
         (self.host / "etc").mkdir(parents=True, exist_ok=True)
         (self.host / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\nVERSION_CODENAME=noble\n')
@@ -152,7 +153,7 @@ def test_execute_on_a_blank_host_reaches_a_healthy_estate(env):
     state = env.state()
     assert all(state["steps"][i]["status"] == "done" and state["steps"][i]["fingerprint"].startswith("sha256:")
                for i in EVERY_STEP if i in state["steps"])
-    assert state["facts"]["tailnet_ipv4"] == "100.64.0.77" and state["pending_human"] is None
+    assert state["facts"]["tailnet_ipv4"] == "198.51.100.77" and state["pending_human"] is None
     assert obj["next_action"] and "doctor" in obj["next_action"]
 
 
@@ -561,7 +562,7 @@ def test_firewall_refuses_a_change_that_would_cut_the_session(env):
 
 def test_firewall_allows_a_session_from_the_tailnet_and_a_session_on_a_known_port(env):
     env.edit_estate(ssh={"tailnet_only": True})
-    env.environ["SSH_CONNECTION"] = "100.64.0.9 50000 100.64.0.1 22"
+    env.environ["SSH_CONNECTION"] = "198.51.100.9 50000 198.51.100.1 22"
     assert env.up()[0] == 0
 
 
@@ -598,7 +599,7 @@ def test_door_vault_carries_the_apps_at_their_effective_visibility_and_the_tailn
     door = kit.decrypt(env.inst / "v1/ansible/optional/group_vars/prod/skdoor-prod_vault.yml")["skdoor"]
     hosts = {h["name"]: h["visibility"] for h in door["HOSTS"]}
     assert hosts["hello.example.com"] == "sso" and hosts["notes.example.com"] == "private" and hosts["blog.example.com"] == "public"
-    assert door["PRIVATE_ADDRESS_V4"] == "100.64.0.77"
+    assert door["PRIVATE_ADDRESS_V4"] == "198.51.100.77"
 
 
 def test_tailnet_profile_turns_sso_apps_private_sso_through_app_schema(env):
@@ -638,7 +639,7 @@ def test_an_invalid_app_file_is_exit_65_naming_the_file(env):
 
 def test_a_visibility_the_estate_cannot_enforce_is_65(env):
     env.edit_estate(profile="direct", tailscale={"enabled": False}, firewall={"enabled": True},
-                    public_address={"ipv4": "192.0.2.50", "ipv6": ""})
+                    public_address={"ipv4": "192.0.2.50", "ipv6": ""}, private_client_cidrs=[])
     env.app("notes", visibility="private")
     code, obj, _ = env.up()
     assert code == 65 and "apps/notes.yml" in obj["error"] and "PRIVATE_CLIENT_CIDRS" in obj["error"]
