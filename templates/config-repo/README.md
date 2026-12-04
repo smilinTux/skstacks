@@ -78,6 +78,18 @@ passkeys. Everything is documented in
 published yet; until it is, the README's "Engine image" section says what
 the image must contain.
 
+## Starter profile (one machine)
+
+`starter/` holds the reference files for the single-machine starter estate:
+a settings file (`estate.yml.example`, schema 1), an answers file for
+`sk-estate init --answers`, a one-host inventory (`ansible_connection=local`),
+a sample app (`apps/hello.yml.example`) and plaintext examples of every
+generated vault (`vault-examples/`). All values are placeholders. The
+`CONFIG_SCHEMA` stays `1`: the multi-node layout above is unchanged, and the
+starter versions itself with `schema:` inside `estate.yml`. The example vaults
+are not named `*_vault.yml.example` on purpose, so they need no encrypted
+sibling. See `starter/README.md` for the file list and the settings rules.
+
 ## Config schema
 
 `CONFIG_SCHEMA` at the repo root is a plain integer naming the shape of this
