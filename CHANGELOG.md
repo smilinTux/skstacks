@@ -6,6 +6,30 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### sk-estate: doctor scoped IPv6 listeners and bouncer liveness after a Traefik restart
+
+- **Scoped IPv6 listeners.** `ss -H -ltn` prints a socket bound to one interface as
+  `[addr]%iface:port`. `doctor` stripped the brackets and the scope in the wrong order and was left with
+  `addr]`, so the tailnet-only exemption of `ports.listening` never applied and every estate with
+  Tailscale on got a warning about tailscaled's own tailnet IPv6 socket. The listener address is now
+  parsed for every form `ss` prints (`0.0.0.0:22`, `*:80`, `[::]:443`, `[::1]:631`,
+  `[addr]%iface:port`, `addr%iface:port`), and a scoped tailnet listener is exempt exactly as an unscoped one is.
+  A scoped listener outside the tailnet still warns.
+- **Bouncer after a Traefik restart.** When Traefik restarts on a new overlay address, CrowdSec keeps
+  the old `traefik` row and registers the new plugin instance as `traefik@<ip>`. The bouncer check only
+  matched `traefik`, so it saw the stale row and `edge.final` (in `up`) and `shield.bouncer_live` (in
+  `doctor`) failed with "the Traefik bouncer last pulled Ns ago" after any reboot, Docker restart or
+  address-changing redeploy. `traefik@<ip>` rows now count, the freshest matching row decides, and
+  an unrelated bouncer is still ignored.
+- **Wording.** The `gate.admin` messages that said "the embedded outpost's authentik_host" now say
+  "the outpost's authentik_host (`<name>`)" with the configured outpost name, since a non-embedded outpost can reach them.
+- Only `tools/sk_estate` and its tests change: no role, template or playbook. Existing estates see
+  no behaviour change beyond these fixes.
+- Tests: `listeners` over each `ss` form, `ports.listening` with scoped tailnet and non-tailnet
+  listeners (`tools/test_sk_estate_doctor.py`); `edge.final` and `shield.bouncer_live` with a renamed, both-stale and
+  unrelated-fresh bouncer set (`tools/test_sk_estate_up.py`, `tools/test_sk_estate_doctor.py`).
+- **Instance action**: none
+
 ### sk-estate: `up --execute` on a starter install (four fixes)
 
 - **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus

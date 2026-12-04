@@ -360,7 +360,7 @@ class GateAdmin(Step):
             raise _fail(f"the outpost {outpost_name(ctx)!r} has no authentik_host and sk-estate only writes the embedded outpost: {host_detail}",
                         "set authentik_host on that outpost in Authentik, or point FORWARD_AUTH_OUTPOST at the embedded outpost")
         if host_state != "ok":
-            raise _fail(f"the embedded outpost's authentik_host could not be set ({outpost_name(ctx)!r}): {host_detail}",
+            raise _fail(f"the outpost's authentik_host ({outpost_name(ctx)!r}) could not be set: {host_detail}",
                         "wait for the sksso server to finish starting (`docker service logs sksso-prod_server`), then "
                         "`sk-estate up --execute --from gate.admin`")
         if host_detail == OUTPOST_WROTE:
@@ -384,12 +384,14 @@ class GateAdmin(Step):
             return Verdict(False, f"{ADMIN_USER} is not in {admin_group(ctx)} ({detail})", "run `sk-estate up --execute --from gate.admin`")
         host_state, host_detail = _ak_outpost(ctx, "query")
         if host_state != "set":
-            return Verdict(False, f"the embedded outpost's authentik_host is not set ({host_detail}); sign-in would redirect to http://localhost",
+            return Verdict(False, f"the outpost's authentik_host ({outpost_name(ctx)!r}) is not set ({host_detail}); sign-in would redirect to http://localhost",
                            "run `sk-estate up --execute --from gate.admin`")
         return Verdict(True, f"{ADMIN_USER} is a member of {admin_group(ctx)}; the outpost's authentik_host is set")
 
 
-BOUNCER_NAME = re.compile(r"^traefik([-_.].*)?$", re.I)  # the plugin registers itself as `traefik`
+# The plugin registers itself as `traefik`. When Traefik restarts on a new overlay address CrowdSec keeps the old row
+# and registers the new instance as `traefik@<ip>`, so that form counts too and the freshest row decides.
+BOUNCER_NAME = re.compile(r"^traefik([-_.@].*)?$", re.I)
 
 
 def bouncer_pull_problem(ctx: Context, rows: list) -> str | None:
