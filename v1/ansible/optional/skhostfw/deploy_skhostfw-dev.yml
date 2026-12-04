@@ -143,52 +143,54 @@
       when: fw.STATE == 'present'
       tags: [config]
 
+    - name: Check where the tailnet-only SSH connection comes in (remote runs)
+      command: >-
+        {{ ansible_playbook_python }} {{ playbook_dir }}/src/guard/skhostfw_guard.py
+        hostcheck {{ ansible_host | default(inventory_hostname) }} {{ fw.TAILNET_CIDRS | join(' ') }}
+      register: skhostfw_hostcheck
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet' and skhostfw_remote | bool
+      tags: [config]
+
     - name: Refuse tailnet-only SSH when this play does not connect over the tailnet
       assert:
         that:
-          - skhostfw_remote | bool == false or (ansible_host | default(inventory_hostname)) | skhostfw_in_cidrs(fw.TAILNET_CIDRS)
+          - skhostfw_hostcheck.stdout | default('') | trim == 'inside'
         fail_msg: >-
           ERROR: skhostfw.SSH_ALLOW_FROM is tailnet but this play reaches the host
           at '{{ ansible_host | default(inventory_hostname) }}', which is not inside
           TAILNET_CIDRS. Applying it would cut this connection. Point ansible_host
           at the host's tailnet address, or run the play on the host itself.
-      when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
+      when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet' and skhostfw_remote | bool
       tags: [config]
 
     - name: Refuse a multi-node play unless the Swarm ports between nodes are open
       assert:
         that:
           - skhostfw_multi_node_ok | default(false) | bool
-            or (['tcp/2377', 'tcp/7946', 'udp/4789', 'udp/7946'] | difference(fw.EXTRA_ALLOW | skhostfw_extra_keys)) | length == 0
+            or (fw.EXTRA_ALLOW | selectattr('from', 'equalto', 'any') | selectattr('proto', 'equalto', item.proto) | selectattr('port', 'equalto', item.port) | list | length) > 0
         fail_msg: >-
-          ERROR: this play targets {{ skhostfw_nodes | default(ansible_play_hosts_all | length) }} hosts. skhostfw
+          ERROR: this play targets {{ skhostfw_nodes | default(ansible_play_hosts_all | length) }} hosts
+          and EXTRA_ALLOW does not open {{ item.port }}/{{ item.proto }} to everyone. skhostfw
           closes the Swarm ports between nodes (2377/tcp, 7946/tcp, 7946/udp,
           4789/udp), which would split the cluster. List all four in EXTRA_ALLOW
-          (from: any, or from the other nodes' CIDR on a private network, and
-          close them at the network edge), or pass -e skhostfw_multi_node_ok=true
-          when something else carries them.
+          (from: any, and close them at the network edge), or pass
+          -e skhostfw_multi_node_ok=true when something else carries them.
+      loop:
+        - {proto: tcp, port: 2377}
+        - {proto: tcp, port: 7946}
+        - {proto: udp, port: 7946}
+        - {proto: udp, port: 4789}
       when: fw.STATE == 'present' and (skhostfw_nodes | default(ansible_play_hosts_all | length)) | int > 1
       tags: [config]
 
-    - name: Read the host addresses (tailnet range overlap check)
-      command: ip -j addr show
-      register: skhostfw_ip_addr
-      changed_when: false
-      failed_when: false
-      when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
-      tags: [config]
-
-    - name: Read the default route
-      command: ip -j route show default
-      register: skhostfw_ip_route
-      changed_when: false
-      failed_when: false
-      when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
-      tags: [config]
-
-    - name: Read the resolvers
-      command: cat /etc/resolv.conf /run/systemd/resolve/resolv.conf
-      register: skhostfw_resolv
+    - name: Look for host addresses inside the tailnet ranges (gateway, resolvers, interfaces)
+      script: "{{ playbook_dir }}/src/guard/skhostfw_guard.py cgnat {{ fw.TAILNET_INTERFACE }} {{ fw.TAILNET_CIDRS | join(' ') }}"
+      args:
+        executable: python3
+      register: skhostfw_overlap
       changed_when: false
       failed_when: false
       when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
@@ -197,15 +199,14 @@
     - name: Refuse when the host's own network lives inside the tailnet ranges
       assert:
         that:
-          - skhostfw_overlap | length == 0
+          - skhostfw_overlap.stdout | default('') | trim == ''
         fail_msg: >-
           ERROR: the anti-spoof rule drops tailnet-range sources that do not arrive
           on {{ fw.TAILNET_INTERFACE }}, but this host already uses that space:
-          {{ skhostfw_overlap | join('; ') }}. The default tailnet range is also carrier-grade NAT
-          space at some providers. Set skhostfw.TAILNET_CIDRS to the ranges your tailnet really uses
-          (a narrower list that excludes these addresses), or do not enable the tailnet rules here.
-      vars:
-        skhostfw_overlap: "{{ skhostfw_ip_addr.stdout | default('') | skhostfw_cgnat_conflicts(skhostfw_ip_route.stdout | default(''), skhostfw_resolv.stdout | default(''), fw.TAILNET_CIDRS, fw.TAILNET_INTERFACE) }}"
+          {{ skhostfw_overlap.stdout_lines | default([]) | join('; ') }}. The default tailnet range is also
+          carrier-grade NAT space at some providers. Set skhostfw.TAILNET_CIDRS to the ranges
+          your tailnet really uses (a narrower list that excludes these addresses), or do
+          not enable the tailnet rules here.
       when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
       tags: [config]
 

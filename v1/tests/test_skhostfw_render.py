@@ -363,8 +363,7 @@ def test_multi_node_play_is_refused_unless_swarm_ports_are_covered(tmp_path):
 
 
 def test_play_refuses_when_the_host_network_overlaps_the_tailnet_ranges(tmp_path, monkeypatch):
-    route = '[{"dst": "default", "gateway": "198.51.100.1", "dev": "eth0"}]'
-    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_ip_route", route)
+    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_overlap", "default gateway 198.51.100.1")
     vault = {"TAILNET_ENABLED": True, "TAILNET_CIDRS": ["198.51.100.0/24"]}
     assert "default gateway 198.51.100.1" in fails(tmp_path / "a", "skhostfw", vault)
     # the overlap only matters when the tailnet rules are rendered
@@ -374,10 +373,11 @@ def test_play_refuses_when_the_host_network_overlaps_the_tailnet_ranges(tmp_path
 
 
 def _filters():
-    spec = importlib.util.spec_from_file_location("skhostfw_filters", ROLE / "filter_plugins/skhostfw.py")
+    spec = importlib.util.spec_from_file_location("skhostfw_guard", ROLE / "src/guard/skhostfw_guard.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.FilterModule().filters()
+    return {"skhostfw_in_cidrs": mod.skhostfw_in_cidrs,
+            "skhostfw_cgnat_conflicts": mod.skhostfw_cgnat_conflicts, "main": mod.main}
 
 
 def test_cgnat_filter_finds_gateway_nameserver_and_interface_address():
@@ -401,9 +401,14 @@ def test_in_cidrs_filter_for_the_tailnet_ssh_guard():
     assert not f("no-such-host.invalid", cidrs)
 
 
-def test_extra_keys_filter_counts_only_open_to_everyone_entries():
-    f = _filters()["skhostfw_extra_keys"]
-    assert f(SWARM + [{"proto": "tcp", "port": 80, "from": "tailnet"}]) == ["tcp/2377", "tcp/7946", "udp/4789", "udp/7946"]
+def test_guard_script_cli(capsys):
+    main = _filters()["main"]
+    assert main(["g", "hostcheck", "192.0.2.9", "192.0.2.0/24"]) == 0
+    assert capsys.readouterr().out.strip() == "inside"
+    assert main(["g", "hostcheck", "192.0.2.9", "198.51.100.0/24"]) == 0
+    assert capsys.readouterr().out.strip() == "outside"
+    assert main(["g"]) == 2
+    assert main(["g", "bogus", "x"]) == 2
 
 
 def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
@@ -426,5 +431,7 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     assert "{{ skhostfw_confdir }}" in absent["loop"]
     pre = {x["name"]: x for x in play["pre_tasks"]}
     guard = pre["Refuse tailnet-only SSH when this play does not connect over the tailnet"]
-    assert "skhostfw_in_cidrs" in guard["assert"]["that"][0]
+    assert "inside" in guard["assert"]["that"][0]
+    check = pre["Check where the tailnet-only SSH connection comes in (remote runs)"]
+    assert check["delegate_to"] == "localhost" and "skhostfw_remote | bool" in check["when"]
     assert "ansible_connection" in pre["Note whether this play runs over a remote connection"]["set_fact"]["skhostfw_remote"]

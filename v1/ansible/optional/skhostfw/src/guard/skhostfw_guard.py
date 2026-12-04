@@ -12,8 +12,9 @@
 #
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-# skhostfw lockout guards, pure Python (ipaddress and socket only) so the deploy
-# plays and v1/tests/test_skhostfw_render.py share one implementation.
+# skhostfw lockout guards, pure Python (standard library only). The deploy plays run
+# this script (cgnat on the host, hostcheck on the controller) and
+# v1/tests/test_skhostfw_render.py imports it, so there is one implementation.
 import ipaddress
 import json
 import re
@@ -30,11 +31,6 @@ def _inside(addr, nets):
     except ValueError:
         return False
     return any(ip.version == n.version and ip in n for n in nets)
-
-
-def skhostfw_extra_keys(extra):
-    """EXTRA_ALLOW entries open to everyone, as 'proto/port' strings."""
-    return sorted("%s/%s" % (e.get("proto"), e.get("port")) for e in (extra or []) if e.get("from") == "any")
 
 
 def skhostfw_in_cidrs(host, cidrs):
@@ -77,10 +73,45 @@ def skhostfw_cgnat_conflicts(addr_json, route_json, resolv_text, cidrs, tailnet_
     return found
 
 
-class FilterModule(object):
-    def filters(self):
-        return {
-            "skhostfw_extra_keys": skhostfw_extra_keys,
-            "skhostfw_in_cidrs": skhostfw_in_cidrs,
-            "skhostfw_cgnat_conflicts": skhostfw_cgnat_conflicts,
-        }
+def _run(*cmd):
+    import subprocess
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _read(*paths):
+    out = ""
+    for p in paths:
+        try:
+            with open(p) as fh:
+                out += fh.read() + "\n"
+        except OSError:
+            pass
+    return out
+
+
+def main(argv):
+    """cgnat IFACE CIDR...  : print what on THIS host lives inside the ranges (one per line).
+    hostcheck HOST CIDR...  : print 'inside' or 'outside' for HOST (run on the controller)."""
+    if len(argv) < 3:
+        print(main.__doc__)
+        return 2
+    cmd, rest = argv[1], argv[2:]
+    if cmd == "cgnat":
+        for line in skhostfw_cgnat_conflicts(
+                _run("ip", "-j", "addr", "show"), _run("ip", "-j", "route", "show", "default"),
+                _read("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"), rest[1:], rest[0]):
+            print(line)
+        return 0
+    if cmd == "hostcheck":
+        print("inside" if skhostfw_in_cidrs(rest[0], rest[1:]) else "outside")
+        return 0
+    print(main.__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv))
