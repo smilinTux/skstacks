@@ -6,6 +6,16 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### skai: the default SSO host follows CLOUDFLARED
+
+- `skai.OIDC_SSO_HOST` defaulted to `sso[-<env>].<cluster>.<domain>` even with
+  `skai.CLOUDFLARED: true`, where the skai host and sksso both use `<domain>` without the
+  cluster. Open WebUI then fetched OIDC discovery from a name that does not resolve and
+  `/oauth/oidc/login` answered 500. The default is now `sso[-<env>].<base domain>`, the
+  same base the skai host uses. Without CLOUDFLARED nothing changes.
+- **Instance action**: none. An estate that set `OIDC_SSO_HOST` by hand to work around this
+  can drop it.
+
 ### sksec: optional CrowdSec AppSec (WAF) behind the Traefik plugin
 
 - New `sksec.APPSEC_ENABLED` (default `false`, plugin mode only; refused with
