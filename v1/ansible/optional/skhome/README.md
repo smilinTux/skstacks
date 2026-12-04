@@ -122,12 +122,12 @@ the user must change it on first login.
 
 `TRAEFIK_MIDDLEWARES` is the router's whole middleware chain, default
 `default-no-error-pages@file` (skfenceha: rate limit, security headers,
-gzip) **not** the usual `default@file`/`default-no-crowdsec@file`: those
+gzip, plus CrowdSec when the edge has `CROWDSEC_ENABLED`) **not** the usual `default@file`/`default-no-crowdsec@file`: those
 include skfenceha's `error-pages` middleware, which replaces every 400 and
 402-599 response body with an HTML page, and HomeCenter's own API routes
 (login, receipt parsing, the assistant) return JSON errors that the app's
-own UI needs to read. On an instance running sksec, set
-`TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"`.
+own UI needs to read. On an instance running sksec, the chain's bouncer covers it
+(`CROWDSEC_ENABLED: true` on the edge; listing `crowdsec-bouncer@file` yourself is no longer needed).
 `TLS_OPTIONS` defaults to `none`, which omits the label (Traefik default options, identical to intermediate; skstacks #463).
 
 ### Health checks

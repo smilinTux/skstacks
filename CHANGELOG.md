@@ -75,6 +75,49 @@ Each entry says what an instance must do, if anything.
   estate that does not run `sk-estate` is unaffected. Tests: `tools/test_sk_estate_down.py`.
 - **Instance action**: none
 
+### skfence, skfenceha: the CrowdSec bouncer is on `default-no-error-pages` (security fix)
+
+- **Bug.** The shared chain `default-no-error-pages@file` exists only to keep raw HTTP status
+  codes (no `error-pages` middleware). It also dropped the CrowdSec bouncer, which
+  `default@file` carries, so a banned client was still served on every route that uses it:
+  sksso's machine router (`/application/o/`, `/api/v3/`, `/-/`, `/.well-known/`), the `-api`
+  router of every app that swaps `default@file` for it (skaegis, skai, skboard, skbook, skflow,
+  skgallery, skgit, skhub, skorch, skpayment, skpdf, skpeek, skport, skpulse, skrac, skseek,
+  skstream), and the apps that default to it (skstor, skvector, skwhoami, skgym, skhome, sknet,
+  skbom, skpatch-hosts, sksec-web, skpayment's webhook router, skgit's runner RPC router).
+  `default-no-crowdsec@file` is the explicit bypass; this chain was never meant to be one.
+- **Fix.** Both skfence (with `SHARED_CHAINS_ENABLED`) and skfenceha now put
+  `crowdsec-bouncer@file` in `default-no-error-pages`, under the same switch
+  (`CROWDSEC_ENABLED`), with the same name and in the same place as in `default`: first in
+  skfence, after the optional allow list and before the rate limit in skfenceha. It is the same
+  middleware instance sksec defines, so it has the same plugin settings and failure behaviour
+  as `default@file` (a failed LAPI pull keeps the last list enforced, and the default
+  `BOUNCER_UPDATE_MAX_FAILURE: -1` never refuses traffic because the LAPI is down). With
+  `CROWDSEC_ENABLED` off or unset the chain renders exactly as before, so no router is left
+  naming a middleware that does not exist. There is still no error-pages middleware on it and
+  the rate limit stays.
+- **Docs.** The READMEs and `docs/v1-service-catalog.md` said this chain had no CrowdSec; they
+  now say what it carries. skgym, skhome: listing `crowdsec-bouncer@file` yourself in
+  `TRAEFIK_MIDDLEWARES` is no longer needed (it is harmless if kept).
+- **Tests.** `test_default_no_error_pages_bouncer.py`: both templates, bouncer on and off,
+  no error-pages middleware, same name and place as `default`, rate limit kept or off, no
+  dangling reference, and `default-no-crowdsec` still without the bouncer.
+- **Instance action**: only estates with `CROWDSEC_ENABLED: true` on skfence or skfenceha
+  change behaviour (everyone else: nothing to do). After the next skfence or skfenceha deploy,
+  a client with a CrowdSec ban is refused on the routes above as well, including the SSO
+  machine paths. Before redeploying, check that nothing internal that calls those routes can
+  be banned: sksec's `ALLOWLIST_CIDRS` is empty by default in the role (the starter estate
+  fills it with the private ranges, and the tailnet range when it is on), and neither the
+  Docker bridge, the Swarm overlay and ingress ranges nor a tailnet or VPN range is
+  allow-listed unless you list it. Put in `sksec.ALLOWLIST_CIDRS` the ranges your callers
+  reach Traefik from: the overlay and ingress subnets (Authentik outposts, apps calling the SSO
+  API, CI runners), the node addresses, your tailnet or VPN range and the site's own public
+  address, then redeploy sksec. If your swarm masks client addresses at the ingress, the
+  bouncer sees the node address, so allow-list the node addresses. An app whose main chain is
+  `default-no-crowdsec@file` (a deliberate bypass) also gets the bouncer on its `-api` router,
+  because that swap lands on this chain: set that app's `API_MIDDLEWARES` to keep the bypass
+  there. No other config change is needed.
+
 ### sk-estate: `up --execute` on a starter install (four fixes)
 
 - **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus

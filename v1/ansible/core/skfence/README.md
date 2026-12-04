@@ -21,7 +21,9 @@ skfence:
 **CrowdSec (opt-in)**: `CROWDSEC_ENABLED: true` puts `crowdsec-bouncer@file` first
 in the `default@file` chain, the same switch skfenceha has. Deploy sksec first: the
 middleware is defined by sksec's `dynamic/sksec.yml`, and the bouncer fails closed, so
-every router on `default@file` then depends on it. `dashboard-chain` never gets it.
+every router on `default@file` then depends on it. `default-no-error-pages` (rendered with
+`SHARED_CHAINS_ENABLED`) gets it too, in the same place, so the routes that keep raw status codes
+are still refused to a banned client; `default-no-crowdsec` and `dashboard-chain` never get it.
 Default `false` renders the chain exactly as before.
 
 **CrowdSec bouncer plugin**: `CROWDSEC_PLUGIN_ENABLED` (default `true`) installs the

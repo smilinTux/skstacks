@@ -729,6 +729,6 @@ The router chain usually ends in `error-pages@file`, which replaces any backend 
 replays the original method there, so API clients never see the app's own status or JSON error. `skhub-api` carries the
 machine paths (`/ocs/`, `/index.php/ocs/`, `/remote.php/`, `/public.php/`, `/status.php`, `/.well-known/`, `/index.php/login/v2`, `/apps/<app>/api/`) through the same chain with each error-pages-bearing chain swapped for its
 no-error-pages form; anything else in the chain (CrowdSec, SSO, custom middlewares) is kept. Vault key
-`API_MIDDLEWARES` replaces the derived chain whole. `default-no-error-pages@file` has neither `default@file`'s
-optional IP allowlist nor CrowdSec: set `API_MIDDLEWARES` if the main chain relies on them. See "API routers" in
+`API_MIDDLEWARES` replaces the derived chain whole. `default-no-error-pages@file` carries CrowdSec (when the edge has
+`CROWDSEC_ENABLED`) but not `default@file`'s optional IP allowlist: set `API_MIDDLEWARES` if the main chain relies on it. See "API routers" in
 `docs/v1-service-catalog.md`.

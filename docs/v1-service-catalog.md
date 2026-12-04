@@ -129,12 +129,15 @@ ORIGINAL method there. API clients, webhook senders, WebDAV and S3 clients, git,
 then never see the app's real status or JSON error. Every app with machine traffic therefore has a second,
 higher-priority router (`-api`) for its machine paths. Its default chain is the main chain with each
 error-pages-bearing chain swapped for its no-error-pages form: `default@file` and `default-no-crowdsec@file`
-become `default-no-error-pages@file` (rate limit, security headers, gzip), the upload chains become
+become `default-no-error-pages@file` (rate limit, security headers, gzip, and CrowdSec when the edge has
+`CROWDSEC_ENABLED`), the upload chains become
 `large-upload-buffering@file,default-security-headers@file`, and every other middleware in the chain
-(CrowdSec bouncer, SSO, an app's own limits) is kept. The `API_MIDDLEWARES` knob replaces it whole. Two caveats:
-`default-no-error-pages@file` carries neither `default@file`'s optional IP allowlist nor CrowdSec, so an instance
-whose main chain is `default@file` with `WHITELIST_IPS` or `CROWDSEC_ENABLED` and wants the same on the API router
-sets `API_MIDDLEWARES` explicitly; and an app whose chain comes from the instance vault (`router_middlewares`:
+(CrowdSec bouncer, SSO, an app's own limits) is kept. The `API_MIDDLEWARES` knob replaces it whole. Three caveats:
+`default-no-error-pages@file` carries CrowdSec (same switch and place as `default@file`) but not `default@file`'s
+optional IP allowlist, so an instance whose main chain is `default@file` with `WHITELIST_IPS` and wants the same on
+the API router sets `API_MIDDLEWARES` explicitly; an app whose main chain is `default-no-crowdsec@file` (a deliberate CrowdSec
+bypass) gets CrowdSec on its `-api` router, because the swap lands on `default-no-error-pages@file`, so set
+`API_MIDDLEWARES` to keep the bypass there; and an app whose chain comes from the instance vault (`router_middlewares`:
 skbook, skstream, sksso, skhub) only gets the API router when that chain is set. skstor, skvector and skwhoami
 are API-only, so their default chain simply has no error pages. `v1/tests/test_error_pages_api_paths.py` asserts
 the real machine paths of each app and fails a new app that routes through error-pages without declaring its
