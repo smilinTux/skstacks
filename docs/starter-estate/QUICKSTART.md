@@ -460,28 +460,30 @@ Read these before you rely on it.
 - A full run from a blank machine against a live Cloudflare zone and a live tailnet. The lab
   runs are offline, with a self-hosted Tailscale control server.
 - `sk-estate down` followed by `up` again, and resuming an `up` that was killed midway.
-- Behaviour across Docker upgrades. A reboot of the whole machine is recorded in the lab: the
-  estate came back healthy.
+- Behaviour across Docker upgrades. A reboot of the whole machine is recorded in the lab: all
+  services came back at full replicas and `doctor` passed, apart from the checks that need a
+  live Cloudflare zone and one known issue in the CrowdSec ban check.
 
 ## Footprint (measured in the lab)
 
 Measured on one lab virtual machine with 4 CPUs, 5.8 GiB of RAM and a 40 GB disk, in two
 clean runs from a blank OS. The estate was the starter set: the edge, the shield, the gate, the
-door (a Cloudflare tunnel) and one small example app.
+door (a Cloudflare tunnel) and up to three small example apps. The runs used two lab-only
+patches for known issues, so they are close to, but not exactly, this release.
 
 | Measure | Result |
 |---|---|
 | Blank OS to healthy (`up --execute`, first run, image pulls included) | 658 s and 675 s |
-| RAM in use at idle | 1.7 to 2.0 GiB |
+| RAM in use once healthy | 1.6 to 2.0 GiB |
 | Lowest free memory (free plus cache) during the first `up` | 3.9 GiB |
 | CPU during the first `up`, averaged | about 9% user, 3% system |
 | Load at idle | about 0.5 |
-| Disk used after `up` | 7.3 GB on `/`, of which Docker 4.9 GB and `/var/data` 92 MB |
+| Disk used after `up` | 7.3 to 7.4 GiB on `/`, of which Docker 4.9 GiB and `/var/data` 92 MiB |
 
-The largest users of memory at idle are the gate's server (about 560 to 690 MB) and its worker
-(about 300 MB).
+The largest users of memory are the gate's server (about 470 to 690 MiB) and its worker
+(about 300 MiB).
 
-Not measured yet: growth over days of use, the time of each stage, a re-run, `doctor`, and any
+Not measured yet: growth over days of use, the time of each stage and of a re-run, `doctor`, and any
 machine smaller than the one above. The sizes `preflight` checks (warn below 4 CPUs, 4 GiB of
 RAM and 20 GiB free; refuse below 2 CPUs, 3 GiB and 10 GiB) are guard rails, and the numbers
 above fit inside the warning level.
