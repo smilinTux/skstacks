@@ -134,7 +134,13 @@ def test_the_pin_predicate_matches_the_frameworks_own_test_over_every_real_image
     test_no_latest_images.py: there a digest makes any tag pinned; here a floating tag stays floating."""
     sys.path.insert(0, str(HERE.parent / "v1" / "tests"))
     import test_no_latest_images as fw  # noqa: PLC0415
-    rows = fw.run_list_images(fw.REPO_ROOT)
+    import subprocess
+    res = subprocess.run([sys.executable, str(fw.SCRIPT), str(fw.REPO_ROOT)], capture_output=True, text=True)
+    assert res.returncode == 0, f"list_images.py exited {res.returncode}: {res.stderr[-1500:]}"  # e.g. jinja2 missing in CI
+    rows = {}
+    for line in res.stdout.splitlines():
+        services, image = line.split("\t")
+        rows[image] = services
     assert len(rows) > 50
 
     def expected(im):

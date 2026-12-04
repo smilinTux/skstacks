@@ -129,7 +129,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: '3.12' }
-      - run: pip install pytest pyyaml
+      # jinja2: tools/test_sk_estate_doctor.py runs v1/scripts/list_images.py (it renders the role templates)
+      # to compare sk-estate's image-pin rule with v1/tests/test_no_latest_images.py over every real image.
+      - run: pip install pytest pyyaml jinja2
       - run: python -m pytest -q tools
 
   gate:
