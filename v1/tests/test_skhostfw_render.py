@@ -368,7 +368,8 @@ def test_play_refuses_when_the_host_network_overlaps_the_tailnet_ranges(tmp_path
     assert "default gateway 198.51.100.1" in fails(tmp_path / "a", "skhostfw", vault)
     # the overlap only matters when the tailnet rules are rendered
     ok(tmp_path / "b", "skhostfw", {})
-    # a narrower TAILNET_CIDRS that excludes it passes
+    # a narrower TAILNET_CIDRS that excludes it passes (the host script then reports nothing)
+    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_overlap", "")
     ok(tmp_path / "c", "skhostfw", {"TAILNET_ENABLED": True, "TAILNET_CIDRS": ["203.0.113.0/24"]})
 
 
