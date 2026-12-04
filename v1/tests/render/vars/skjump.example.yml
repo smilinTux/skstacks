@@ -1,0 +1,9 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). example.test only; no real secrets.
+# Base pass: AUTH_MODE unset, sksso's vault beside this one (skjump.with.sksso.yml)
+# so the default resolves to oidc.
+skjump:
+  CLUSTERNAME: render
+  DOMAIN: example.test
+  DB_PASSWORD: "example-db-password-not-a-secret-0123"
+  ADMIN_PASSWORD: "example-admin-password-not-a-secret-0123"

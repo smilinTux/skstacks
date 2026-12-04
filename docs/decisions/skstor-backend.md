@@ -1,6 +1,6 @@
 # Decision: skstor's S3 backend, post-MinIO
 
-**Status: recommended, needs Chef decision to merge.** No `docs/decisions/`
+**Status: decided; Garage shipped as the skstor backend.** No `docs/decisions/`
 convention existed in this repo before this file; starting one here.
 
 ## Problem
@@ -35,7 +35,7 @@ legacy v1 Ansible/Swarm layer, so the framework has one answer, not two.
 |---|---|---|---|---|
 | **Garage** (dxflrs/garage) | `dxflrs/garage:v2.4.1`, multi-arch, pullable anonymously. AGPLv3, Deuxfleurs (non-profit, small self-hosting collective; not a bait-and-switch vendor). | S3 API covers what skhub (s3fs mount), skform (tofu S3 backend), skblock/skfile (JuiceFS backing) need: buckets, multipart, presigned. No bucket versioning/Object-Lock. | `replication_factor=1` single node (drop-in for today's single-manager skstor) or `=3` for HA later; no CSI/K8s needed. | **Recommended.** Already the ratified v2 answer; single node today, same binary scales to the v2 pattern later. |
 | SeaweedFS | `chrislusf/seaweedfs`, multi-arch, pullable. Apache-2.0. | Broader S3 coverage, incl. Object-Lock/WORM (Garage lacks this per `SKSTORAGE.md`). | Needs master+volume(+filer) topology; heavier for one node. | Keep as the fallback **only if** a consumer needs WORM/Object-Lock immutability. None of skhub/skform/skblock/skfile need it today. |
-| Chainguard MinIO (`cgr.dev/chainguard/minio`) | Image exists and pulls today. | Same MinIO S3 API prod already depends on (zero consumer-side change). | Drop-in replacement for the exact same compose. | **Rejected.** Chainguard's free/public tier does not reliably retain superseded digests (their own stated "we don't delete images" policy conflicts with observed free-tier GC of old digests on routine rebuilds) — pinning by digest, the whole point of this exercise, is not dependable on the free tier. It is also still MinIO upstream, i.e. still subject to the same commercial-pressure trajectory that killed the previous image. |
+| Chainguard MinIO (`cgr.dev/chainguard/minio`) | Image exists and pulls today. | Same MinIO S3 API prod already depends on (zero consumer-side change). | Drop-in replacement for the exact same compose. | **Rejected.** Chainguard's free/public tier does not reliably retain superseded digests (their own stated "we don't delete images" policy conflicts with observed free-tier GC of old digests on routine rebuilds). Pinning by digest, the whole point of this exercise, is not dependable on the free tier. It is also still MinIO upstream, i.e. still subject to the same commercial-pressure trajectory that killed the previous image. |
 | Bitnami / other MinIO forks, pinned last-available tag | Exists as a frozen artifact only. | Same MinIO API. | Drop-in. | **Rejected.** A frozen last-known-good tag never gets a CVE patch again; this only buys time, it doesn't solve the problem, and Bitnami's own catalog has been through its own restructuring (paid-only images for many tags) this year. |
 
 ## Recommendation
@@ -46,8 +46,8 @@ legacy v1 Ansible/Swarm layer, so the framework has one answer, not two.
 single-manager skstor deploy pattern.
 
 Reasons, in order:
-1. **Already ratified for v2** — one backend, not two, across the framework.
-2. **Free-tier-durable pinning** — Docker Hub keeps `dxflrs/garage` tags
+1. **Already ratified for v2**: one backend, not two, across the framework.
+2. **Free-tier-durable pinning**: Docker Hub keeps `dxflrs/garage` tags
    (unlike Chainguard's free tier), and AGPLv3/Deuxfleurs is not a vendor with
    a commercial upsell to retreat toward.
 3. **No consumer needs what only SeaweedFS offers** (Object-Lock/WORM); Garage
@@ -55,7 +55,7 @@ Reasons, in order:
    scale-up path to the v2 skobject pattern (RF=3, multi-node) if/when this
    estate grows workers.
 
-## Consumer impact (prod, `~/work/smilinTux/SKStacks`)
+## Consumer impact (an existing instance)
 
 - **skhub** (`v1/ansible/optional/skhub/src/skhub/mnt/setup-s3fs-data.sh.j2`):
   s3fs mount using `s3_access_key`/`s3_secret_key` from vault. Same s3fs
@@ -73,14 +73,14 @@ Reasons, in order:
   already describe Garage/SeaweedFS as `skobject`'s backing store; no change.
 - **Biggest operational difference**: MinIO's root user/password functioned as
   a single set of admin S3 credentials every consumer reused. Garage has no
-  such root credential — each consumer needs its own key
+  such root credential: each consumer needs its own key
   (`garage key create <name>`) granted to its own bucket
   (`garage bucket create <bucket>; garage bucket allow --read --write <bucket>
   --key <name>`), a one-time manual step per consumer per environment. See
   `v1/ansible/optional/skstor/README.md` (this PR) for the exact commands.
 - No bucket needs Object-Lock/WORM today; revisit SeaweedFS if that changes.
 
-## What a skstack06 test stage needs
+## What a test stage needs
 
 - A fresh skstor-{env} deploy on an idle manager, confirming `garage status`
   reports the single node healthy after the one-time `garage layout assign
@@ -92,5 +92,5 @@ Reasons, in order:
   the bucket over the `skstor{-env}.<cluster>.<domain>` Traefik hostname, the
   same way `test_env_playbook_parity.py`-style stages already smoke other
   optional services.
-- No change to skstack06's network/subnet allocation beyond the
+- No change to the test cluster's network/subnet allocation beyond the
   `skstor-<env>` / `172.16.80.0/24` overlay this module registers.

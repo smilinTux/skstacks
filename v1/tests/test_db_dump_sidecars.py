@@ -73,6 +73,18 @@ SIDECARS = {
                        "skflow": dict(DB_PASSWORD="x", **knobs)},
         "BACKUP_KEEP_DAYS", "BACKUP_NUM_KEEP",
     ),
+    "skjump": (
+        "skjump/src/config/skjump/skjump.yml.j2",
+        "postgres-db-backup",
+        "skjump/src/config/skjump/postgres-backup.env.j2",
+        ".sql.gz",
+        lambda knobs: {"app": "skjump", "env": "prod",
+                       "skj_pg_path": "/var/data/runtime/skjump-prod/postgres",
+                       "skj_dump_path": "/var/data/skjump-prod/database-dump",
+                       "skj_data_node": "", "skj_recording_enabled": False,
+                       "skjump": dict(DB_PASSWORD="x", **knobs)},
+        "BACKUP_KEEP_DAYS", "BACKUP_NUM_KEEP",
+    ),
     "skmesh": (
         "skmesh/src/config/skmesh/skmesh.yml.j2",
         "postgres-db-backup",
@@ -86,6 +98,8 @@ SIDECARS = {
 
 def _render(rel, variables):
     env = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)
+    # Ansible's `bool` filter, for templates that test a resolved flag.
+    env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
     return env.from_string((OPTIONAL / rel).read_text()).render(**variables)
 
 

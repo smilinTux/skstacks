@@ -145,6 +145,8 @@ FAKE_STDOUT = {
     "sksso_fa_attach": "attach: ok (attached to outpost 'authentik Embedded Outpost', which now has 1 provider(s))",
     # skstream: the converge prints booleans only
     "skstream_converge": '{"dumb_changed": false, "cli_changed": false}',
+    # skjump: psql's answer to "does the Guacamole schema exist?" (f renders the first-install path)
+    "skj_schema": "f",
 }
 
 

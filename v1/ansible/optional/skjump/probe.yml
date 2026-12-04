@@ -1,0 +1,21 @@
+# skstacks-deploy probe declaration. Format documented at the framework root, tools dir, deploy-tool docs.
+services: [guacd, guacamole, postgres, postgres-db-backup]
+
+mode: swarm
+
+# A Guacamole release can ship a schema upgrade (upgrade-pre-<version>.sql)
+# that an older image cannot read back. Never auto-restore; restore the
+# newest database dump by hand instead (SOP.md).
+schema_changing: true
+
+# Checked against "<base_url><path>" (base_url comes from the instance's
+# skstacks-deploy.yml: services.skjump.base_url).
+http_checks:
+  - name: login-page
+    path: /
+    method: GET
+    expect_status: 200
+  - name: api-languages
+    path: /api/languages
+    method: GET
+    expect_status: 200

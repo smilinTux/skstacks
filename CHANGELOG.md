@@ -16,6 +16,41 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.39 - 2026-12-03
 
+### skjump: Apache Guacamole browser jump host, new optional role
+
+- New `v1/ansible/optional/skjump`: an agentless browser jump host for SSH, RDP and VNC on
+  Apache Guacamole **1.6.0** (web app and guacd at the same release), Postgres **18.7**, every
+  image pinned by tag and multi-arch digest. Services: `guacd` (overlay only), `guacamole` (the
+  only service on the edge, one replica), `postgres`, a nightly `pg_dumpall` sidecar
+  (`BACKUP_KEEP_DAYS`, 7) and, with `RECORDING_ENABLED`, a `recordings-prune` loop
+  (`RECORDING_KEEP_DAYS`, 30). Data under `/var/data` (`runtime/skjump-<env>/postgres`,
+  `skjump-<env>/{database-dump,recordings}`); a local path needs `DATA_NODE`. Subnets
+  `172.16.87.0/24`, `.88`, `.89` (prod, staging, dev).
+- Schema from the pinned image's own `initdb.sh`, applied on first install in **one transaction**
+  with a bootstrap SQL that sets the break-glass `guacadmin` password from `ADMIN_PASSWORD`, so
+  the upstream default `guacadmin`/`guacadmin` is never committed. The bootstrap runs on every
+  deploy (idempotent): the vault stays the source of truth for that password, and
+  `LOCAL_ADMIN_DISABLED` locks the account. `DB_PASSWORD` and `ADMIN_PASSWORD` are required
+  (16+ characters); the play fails closed without them.
+- Sign-in: `AUTH_MODE: oidc` (default when sksso's vault sits beside skjump's) uses Guacamole's
+  OpenID extension against sksso. The extension implements the implicit flow, so the role
+  provisions its own Authentik OAuth2 provider as a **public client with no client secret**
+  (implicit grant on Authentik 2026.2+, strict redirect URI, claims in the id_token) and the
+  application with the same slug; the portal tile binds who may sign in (`SSO_ACCESS`, default
+  admin-only). `skadmin` and `app-skjump-admins` become Guacamole groups with ADMINISTER.
+  `AUTH_MODE: local` is Guacamole accounts only; a local-mode vault with OIDC keys is refused.
+- Traefik: the UI router (websocket tunnel included) and a `/api/` router, both on
+  `default-no-error-pages@file` (Guacamole reads its JSON error bodies). `SSO_MIDDLEWARE` adds
+  forward auth on the UI router only; forward auth in `TRAEFIK_MIDDLEWARES` is refused.
+- Docs: role README and SOP, catalog entry, `docs/decisions/skjump.md` (Guacamole against
+  Nexterm, Warpgate, Teleport Community Edition and ShellHub, with screenshots). Tests:
+  `v1/tests/test_skjump_render.py`, `v1/tests/test_skjump_authentik_provision.py`, the render
+  gate, and skjump in `test_db_dump_sidecars.py`.
+- **Instance action**: none for existing services (opt-in, nothing renders until
+  `deploy_skjump-<env>.yml` runs). To adopt: create the `skjump:` vault block with
+  `DB_PASSWORD` and `ADMIN_PASSWORD`, deploy sksso first if you want SSO, then deploy skjump and
+  add connections (grant them to groups) in the web UI.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth

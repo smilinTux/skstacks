@@ -1,0 +1,45 @@
+#!/bin/bash
+set -e
+
+# skjump (Apache Guacamole) Deploy Script
+# Environment: {{ env }}
+APPNAME=skjump
+STACK_NAME=skjump-{{ env }}
+CONFIG_DIR="/var/data/config/${STACK_NAME}"
+COMPOSE_FILE="${CONFIG_DIR}/skjump.yml"
+WEB="${STACK_NAME}_guacamole"
+
+if [ ! -f "${COMPOSE_FILE}" ]; then
+    echo "Error: Compose file not found: ${COMPOSE_FILE}"
+    exit 1
+fi
+
+cd "${CONFIG_DIR}"
+
+# env_file values are copied into the service spec here, so a changed
+# setting or password rolls the affected services without a forced restart.
+docker stack deploy \
+    -c "${COMPOSE_FILE}" \
+    --prune \
+    --with-registry-auth \
+    "${STACK_NAME}"
+
+# The schema is initialised by the play right after this script, and the
+# web app answers its login page without it, so this only waits for the
+# web app to come up (HEALTH_WAIT_SECONDS, default 300). A slow start is a
+# warning, never a failed deploy.
+echo "Waiting for ${WEB} to converge..."
+WAIT=${HEALTH_WAIT_SECONDS:-300}
+for _ in $(seq 1 $(( (WAIT + 4) / 5 ))); do
+    REPLICAS=$(docker service ls --filter "name=${WEB}" --format "{% raw %}{{.Replicas}}{% endraw %}")
+    [[ -n "$REPLICAS" && "${REPLICAS%%/*}" == "${REPLICAS##*/}" && "${REPLICAS##*/}" != 0 ]] && break
+    sleep 5
+done
+if [[ -n "$REPLICAS" && "${REPLICAS%%/*}" == "${REPLICAS##*/}" && "${REPLICAS##*/}" != 0 ]]; then
+    echo "${WEB} is running (${REPLICAS})"
+else
+    echo "${WEB} not converged: ${REPLICAS}"
+    docker service logs --tail 20 "${WEB}" || true
+fi
+echo "Guacamole: https://{{ skj_host }}/"
+echo "Deployment complete!"
