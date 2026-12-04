@@ -360,7 +360,20 @@ def test_multinode_layout_untouched():
 
 
 def test_template_carries_no_tailnet_literals():
-    pat = re.compile(r"100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|fd7a:115c", re.I)
+    """No carrier-grade NAT (the IPv4 tailnet block) or IPv6 unique-local address
+    anywhere in the starter. Judged by the ipaddress module, not by a literal."""
+    import ipaddress
+    token = re.compile(r"[0-9a-fA-F:.]{3,}(?:/\d{1,3})?")
     for p in STARTER.rglob("*"):
-        if p.is_file():
-            assert not pat.search(p.read_text()), p
+        if not p.is_file():
+            continue
+        for m in token.findall(p.read_text()):
+            try:
+                net = ipaddress.ip_network(m, strict=False)
+            except ValueError:
+                continue
+            if net.version == 4:
+                shared = not net.is_private and not net.is_global and not net.is_multicast
+                assert not shared, (p, m)
+            else:
+                assert not net.is_private or net.is_loopback or net.is_link_local, (p, m)
