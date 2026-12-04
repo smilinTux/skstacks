@@ -628,25 +628,16 @@ _STUB_LOCK = threading.Lock()
 
 
 def skapp_check_stdout(vault: dict, app_file: Path, env: str) -> str:
-    """What `app_schema.py` would print for this run: the stand-in for the dropped command task,
-    computed by the real validator so the gate renders the visibility the vault implies."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("skapp_schema_render", ANSIBLE / "optional" / "skapp" / "app_schema.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    """What `app_schema.py` prints for this run: the stand-in for the dropped command task is
+    the real command, run with the arguments the play passes."""
     ns = vault.get("skapp") or {}
-    data = yaml.safe_load(app_file.read_text())
-    errors = mod.validate(data, app_file.stem)
     defaults = yaml.safe_load((ANSIBLE / "optional" / "skapp" / "vars" / "defaults.yml").read_text())
-    cidrs = ns.get("PRIVATE_CLIENT_CIDRS", defaults["skapp_default_private_cidrs"])
-    effective, err = mod.effective_visibility(data.get("visibility", "sso"), bool(ns.get("TAILNET_ONLY", False)), cidrs)
-    if err:
-        errors.append(err)
-    host = None
-    if not errors:
-        host = mod.fqdn(data.get("hostname", data["name"]), env, bool(ns.get("CLOUDFLARED", False)),
-                        ns.get("DOMAIN") or DOMAIN, ns.get("CLUSTERNAME") or CLUSTER)
-    return json.dumps({"ok": not errors, "errors": errors, "warnings": [], "effective": effective, "fqdn": host})
+    cmd = [sys.executable, str(ANSIBLE / "optional" / "skapp" / "app_schema.py"), str(app_file),
+           "--tailnet-only", str(bool(ns.get("TAILNET_ONLY", False))).lower(),
+           "--private-cidrs", json.dumps(ns.get("PRIVATE_CLIENT_CIDRS", defaults["skapp_default_private_cidrs"])),
+           "--env", env, "--cloudflared", str(bool(ns.get("CLOUDFLARED", False))).lower(),
+           "--domain", str(ns.get("DOMAIN") or DOMAIN), "--cluster", str(ns.get("CLUSTERNAME") or CLUSTER)]
+    return subprocess.run(cmd, capture_output=True, text=True, check=False).stdout
 
 
 def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str) -> dict:

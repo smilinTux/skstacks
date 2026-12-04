@@ -164,9 +164,9 @@
               - --cloudflared
               - "{{ skapp_vault.CLOUDFLARED | default(false) | bool | string | lower }}"
               - --domain
-              - "{{ skapp_vault.DOMAIN | default(domain, true) }}"
+              - "{{ skapp_vault.DOMAIN | default(domain | default(''), true) }}"
               - --cluster
-              - "{{ skapp_vault.CLUSTERNAME | default(cluster_name, true) }}"
+              - "{{ skapp_vault.CLUSTERNAME | default(cluster_name | default(''), true) }}"
           delegate_to: localhost
           become: false
           register: skapp_check
@@ -223,6 +223,19 @@
                  (' && (ClientIP(`' ~ (skapp_cidrs | join('`) || ClientIP(`')) ~ '`))'
                   if skapp_effective in ['private', 'private-sso'] else '') }}
             skapp_file_middlewares: "{{ skapp_middlewares | select('match', '.*@file$') | map('regex_replace', '@file$', '') | list }}"
+          tags:
+            - config
+
+        - name: Refuse an app that has no usable hostname (no domain, or no cluster name for a nested name)
+          assert:
+            that:
+              - skapp_fqdn is string
+              - skapp_fqdn | length > 0
+              - skapp_fqdn is not search('None')
+            fail_msg: >-
+              no hostname could be built: set the inventory domain (and cluster_name unless skapp.CLOUDFLARED
+              is true), or skapp.DOMAIN and skapp.CLUSTERNAME in the vault
+            quiet: true
           tags:
             - config
 

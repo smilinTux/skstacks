@@ -1,5 +1,6 @@
 """skapp: what the deploy play renders for an app file, for both kinds and every visibility,
 and the secret handling. Facts come from the play's own set_fact tasks (see skapp_support)."""
+import json
 import re
 
 import pytest
@@ -388,13 +389,14 @@ def test_the_play_runs_the_validator_from_its_own_directory():
 def test_no_other_role_is_touched_or_references_skapp():
     """Only skfence may name skapp, and only for its reserved route prefix (SE-01)."""
     ansible = ROLE.parents[1]
-    allowed = re.compile(r"skapp-|SKAPP_ROUTES_ENABLED")
     for path in ansible.glob("*/*/deploy_*.yml"):
         if path.parent.name == "skapp":
             continue
         lines = [ln for ln in path.read_text().splitlines() if "skapp" in ln.lower()]
         if path.parent.name == "skfence":
-            lines = [ln for ln in lines if not allowed.search(ln)]
+            # the reserved-prefix input (and the comment above it), nothing else
+            lines = [ln for ln in lines
+                     if not (ln.strip().startswith("#") or ln.strip().startswith("extra_dynamic_reserved_prefixes:"))]
         assert not lines, (path, lines)
 
 
@@ -460,3 +462,62 @@ def test_skapp_app_must_match_to_the_end_of_the_string():
     env = __import__("skapp_support")._env(True)
     assert env.from_string("{{ " + cond + " }}").render(skapp_app="notes")
     assert not env.from_string("{{ " + cond + " }}").render(skapp_app="notes\n")
+
+
+# ------------------------------------------------------------ review round 2
+NOHOST = "Refuse an app that has no usable hostname (no domain, or no cluster name for a nested name)"
+
+
+def _argv(dep):
+    import skapp_support as sup
+    env = sup._env(False)
+    dep._facts("Resolve the estate's settings")
+    task = dep.tasks["Validate the app file and decide its effective visibility"]
+    return [env.from_string(a).render(**dep.ctx) for a in task["command"]["argv"]]
+
+
+def test_a_flat_estate_needs_neither_cluster_name_nor_clustername(tmp_path):
+    """CLOUDFLARED true, no cluster_name in the inventory, no skapp.CLUSTERNAME: still valid."""
+    dep = Deployment(tmp_path, container(), {"CLOUDFLARED": True}, cluster="")
+    dep.ctx.pop("cluster_name")
+    argv = _argv(dep)  # StrictUndefined: raises if the play reads an undefined variable
+    assert argv[argv.index("--cluster") + 1] == ""
+
+
+def test_the_check_runs_for_a_flat_estate_without_a_cluster_name(tmp_path):
+    import subprocess, sys
+    dep = Deployment(tmp_path, container(), {"CLOUDFLARED": True}, cluster="")
+    dep.ctx.pop("cluster_name")
+    argv = _argv(dep)
+    proc = subprocess.run([sys.executable] + argv[1:], capture_output=True, text=True)
+    out = json.loads(proc.stdout)
+    assert proc.returncode == 0 and out["fqdn"] == "notes.example.com"
+
+
+def test_a_nested_hostname_without_a_cluster_name_is_refused_not_none(tmp_path):
+    dep = Deployment(tmp_path, container(), {}, cluster="").run()
+    assert dep.ctx["skapp_fqdn"] is None
+    assert dep.fail_for(NOHOST)
+
+
+def test_an_empty_domain_is_refused_before_a_rule_is_built(tmp_path):
+    dep = Deployment(tmp_path, container(), {"CLOUDFLARED": True}, domain="").run()
+    assert dep.fail_for(NOHOST)
+    ok = Deployment(tmp_path, container(), {"CLOUDFLARED": True}).run()
+    assert ok.fail_for(NOHOST) is None
+
+
+def test_every_volume_source_is_created_before_the_stack_deploys(tmp_path):
+    """Stands in for test_bind_mount_sources_created, which only reads src/config."""
+    import skapp_support as sup
+    app = container(volumes=["data:/data", "conf:/etc/x:ro", "cache.d:/var/cache/x"])
+    dep = Deployment(tmp_path, app, VAULT).run()
+    sources = {v.split(":")[0] for v in dep.compose()["services"]["app"]["volumes"]}
+    task = dep.tasks["Ensure the app's volume directories exist"]
+    created = sup._env(True).from_string(task["loop"]).render(**dep.ctx)
+    paths = {task["file"]["path"].replace("{{ env }}", "prod").replace("{{ skapp_def.name }}", "notes").replace("{{ item }}", i)
+             for i in created}
+    assert sources == paths and len(sources) == 3
+    assert task["file"]["state"] == "directory"
+    names = [t["name"] for t in _flat_tasks()]
+    assert names.index(task["name"]) < names.index("Deploy the app stack and wait for it to converge")

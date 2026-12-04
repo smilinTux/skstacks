@@ -431,7 +431,7 @@ def main(argv=None) -> int:
         if err:
             errors.append(err)
     host = None
-    if not errors and args.domain:
+    if not errors and args.domain and (_truthy(args.cloudflared) or args.cluster):
         host = fqdn(data.get("hostname", data["name"]), args.env, _truthy(args.cloudflared), args.domain, args.cluster)
     result = {"ok": not errors, "errors": errors, "warnings": [] if errors else warnings(data),
               "effective": effective, "fqdn": host}

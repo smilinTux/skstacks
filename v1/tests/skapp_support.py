@@ -144,6 +144,7 @@ class Deployment:
         self.ctx = {"env": env, "domain": domain, "cluster_name": cluster, "skapp": self.vault,
                     "skapp_app": app.get("name"), "skapp_state": "present", "playbook_dir": str(ROLE),
                     "skapp_apps_dir": str(tmp), "skapp_app_path": str(app_file)}
+        self.ctx["skapp_default_private_cidrs"] = default_cidrs()
         self.ctx["skapp_def"] = yaml.safe_load(app_file.read_text())
         self.ctx["skapp_check"] = run_check(
             app_file, bool(self.vault.get("TAILNET_ONLY", False)),
