@@ -56,7 +56,7 @@ A change is applied with `systemctl reload`, so there is no moment without rules
 | `TAILNET_TCP_PORTS` | list of int | `[80, 443]` | The only new TCP connections accepted on the tailnet interface (input, and forward by `ct original proto-dst`), besides SSH and `EXTRA_ALLOW`. |
 | `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | New connections arriving on these are accepted. A trailing `*` is a wildcard. **Never the tailnet interface**: the play refuses any entry that covers it, wildcards included. |
 | `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | `proto` is `tcp` or `udp`, `port` 1 to 65535, `from` is `any`, `tailnet` (the tailnet interface only, needs `TAILNET_ENABLED`) or a CIDR (IPv4 or IPv6). |
-| `STATE` | `present`, `absent` | `present` | `absent` stops and disables the unit, deletes the table and removes both files. |
+| `STATE` | `present`, `absent` | `present` | `absent` stops and disables the unit, deletes the table and removes the unit, the rules file and `/etc/skhostfw/`. |
 
 ### Shapes
 
@@ -101,7 +101,7 @@ Three base chains in `table inet skhostfw` (IPv4 and IPv6 together):
 |---|---|---|
 | `prerouting` | `prerouting`, `raw` | only when `TAILNET_ENABLED`: drop tailnet-range sources that did not arrive on the tailnet interface or `lo` |
 | `input` | `input`, `filter - 10` | drop invalid; accept established and related; accept `TRUSTED_INTERFACES`; accept ICMP and ICMPv6; accept DHCP replies (`udp sport 67 udp dport 68`, and `ip6 saddr fe80::/10 udp sport 547 udp dport 546`); SSH per `SSH_ALLOW_FROM`; UDP 41641 (when `TAILNET_ENABLED`); `PUBLIC_TCP_PORTS`; `TAILNET_TCP_PORTS` on the tailnet interface; `EXTRA_ALLOW`; **drop every other new connection** |
-| `forward` | `forward`, `filter - 10` | the same shape without SSH, DHCP and 41641: published container ports are matched on `ct original proto-dst`, the port the client dialled before Docker translated it |
+| `forward` | `forward`, `filter - 10` | the same shape without SSH, DHCP and 41641: published container ports are accepted only for connections Docker translated (`ct status dnat`) and matched on `ct original proto-dst`, the port the client dialled before the translation |
 
 The DHCP accepts are explicit because the reply to a broadcast or multicast request is not
 reliably matched by conntrack as related, so "established, related" alone would let a lease
@@ -131,6 +131,8 @@ only ends that chain, so the later Docker and UFW chains still run on what this 
 accepts and can never undo what it drops. Because the table is not Docker's, Docker
 restarts and Swarm redeploys leave it alone and nothing in this role needs `DOCKER-USER`.
 It is loaded at boot by its own unit, before the network comes up.
+
+**Only translated connections pass the forward accepts.** Every forward port accept starts with `ct status dnat`. Without it a neighbour on the same network could route straight to a container's bridge address (for example port 80 of a container) and skip the edge, which only newer Docker versions block themselves. Host-mode and ingress-mode publishing are both DNATed in the host namespace, so neither is affected.
 
 **Published ports are matched on the published port.** `ct original proto-dst` is the
 destination port before DNAT. Port 8082 published to a container's 8080 is matched as 8082,
@@ -165,10 +167,19 @@ both only makes the picture harder to read. The play also warns when `nftables.s
 enabled and `/etc/nftables.conf` contains `flush ruleset`, which would delete this table
 at boot if it ran after `skhostfw.service`.
 
-**Several nodes.** A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
+**Several nodes.** The play refuses when it targets more than one host unless `EXTRA_ALLOW` opens all four Swarm ports (`tcp/2377`, `tcp/7946`, `udp/7946`, `udp/4789`) or `-e skhostfw_multi_node_ok=true` is passed. A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
 between nodes, which this role closes. Add them to `EXTRA_ALLOW` with the other nodes'
 CIDR as `from`, or do not run the role on a multi-node cluster until you have. The
 single-node starter needs none of them.
+
+## Carrier-grade NAT warning
+
+Tailscale's CGNAT range is also the address space many ISPs use for carrier-grade NAT (and
+some cloud and VPN providers use it internally). The anti-spoof rule drops tailnet-range
+sources that do not arrive on the tailnet interface, so a default gateway, nameserver or
+interface address inside that range would be cut off. With `TAILNET_ENABLED` the play reads the
+default route, the resolvers and the interface addresses and refuses, naming what it found. The
+fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding those addresses.
 
 ## Safety
 
@@ -177,7 +188,20 @@ single-node starter needs none of them.
 - SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
   unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
   one has to come over the tailnet: run the play from a tailnet peer or the console.
-- `STATE: absent` removes the table, the unit and the rules file; nothing else is touched.
+- Commit-confirm: over a remote connection the play arms `systemd-run --on-active=120 --unit
+  skhostfw-rollback nft delete table inet skhostfw` before it loads the rules, reconnects
+  (`meta: reset_connection`), runs a trivial task and then stops the timer. If the new rules cut
+  the connection, the play fails and, two minutes later, the table is deleted and the host is
+  reachable again. It is skipped when `ansible_connection` is `local`.
+- The play refuses when `ansible_port` differs from `SSH_PORT`, and, with `SSH_ALLOW_FROM:
+  tailnet`, when `ansible_host` is not inside `TAILNET_CIDRS` (a remote play must come over the
+  tailnet).
+- Tailnet-only SSH needs console access as a way back: if Tailscale does not come up after a
+  reboot, nothing else accepts SSH.
+- A failed load at boot leaves no table, which fails open (everything the host and Docker
+  allow is reachable). `doctor` should check `systemctl is-failed skhostfw` and `nft list table
+  inet skhostfw`.
+- `STATE: absent` removes the table, the unit, the rules file and `/etc/skhostfw/`; nothing else is touched.
 
 ## Verification
 

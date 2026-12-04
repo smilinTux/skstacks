@@ -7,6 +7,8 @@ anything). That needs netlink privileges, so it runs unprivileged only inside
 a user namespace; otherwise set SKHOSTFW_NFT_SUDO=1 to use `sudo -n nft -c`.
 The check is skipped, with that reason, only when none of these work.
 """
+import contextlib
+import importlib.util
 import os
 import re
 import shutil
@@ -66,6 +68,30 @@ def assert_nft_accepts(path: Path):
     assert r.returncode == 0, r.stderr
 
 
+@contextlib.contextmanager
+def inventory(host_vars=None, extra_hosts=0):
+    """Add vars to the gate's one inventory host, and optionally more hosts."""
+    real = rp.write_inventory
+
+    def patched(path, group):
+        real(path, group)
+        doc = yaml.safe_load(path.read_text())
+        host = doc["all"]["hosts"]["localhost"]
+        host.update(host_vars or {})
+        for n in range(extra_hosts):
+            name = f"localhost{n + 2}"
+            doc["all"]["hosts"][name] = dict(host)
+            for g in doc["all"]["children"].values():
+                g["hosts"][name] = None
+        path.write_text(yaml.safe_dump(doc))
+
+    rp.write_inventory = patched
+    try:
+        yield
+    finally:
+        rp.write_inventory = real
+
+
 @pytest.fixture(scope="module")
 def shapes(tmp_path_factory):
     """Render each shape once: {name: out_dir}."""
@@ -87,7 +113,9 @@ def shapes(tmp_path_factory):
     }
     out = {}
     for i, (name, vault) in enumerate(vaults.items()):
-        out[name] = ok(base / str(i), "skhostfw", vault)
+        port = {"ansible_port": vault["SSH_PORT"]} if "SSH_PORT" in vault else {}
+        with inventory(port):
+            out[name] = ok(base / str(i), "skhostfw", vault)
     return out
 
 
@@ -118,7 +146,7 @@ def test_tunnel_shape_opens_only_ssh(shapes):
 def test_direct_shape_adds_public_ports_to_input_and_forward(shapes):
     c = chains((shapes["direct"] / RULES).read_text())
     assert "tcp dport { 80, 443 } accept" in c["input"]
-    assert "meta l4proto tcp ct original proto-dst { 80, 443 } accept" in c["forward"]
+    assert "ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } accept" in c["forward"]
     assert c["prerouting"] == []
     # the public rules sit between SSH and the final drop, so nothing else opens
     i = c["input"]
@@ -141,7 +169,7 @@ def test_tailnet_shape_ssh_only_on_the_tailnet_and_anti_spoof(shapes):
     ]
     assert "tcp dport 22 accept" not in [r for r in c["input"] if not r.startswith("iifname")]
     assert c["forward"][4:] == [
-        'iifname "tailscale0" meta l4proto tcp ct original proto-dst { 80, 443 } accept',
+        'iifname "tailscale0" ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } accept',
         "ct state new drop",
     ]
 
@@ -175,7 +203,7 @@ def test_tailnet_with_public_ports_custom_interface_and_ssh_port(shapes):
     assert "tcp dport 2222 accept" in c["input"]
     assert 'iifname "ts0" tcp dport { 443, 8443 } accept' in c["input"]
     assert "tcp dport { 80, 443 } accept" in c["input"]
-    assert 'iifname "ts0" meta l4proto tcp ct original proto-dst { 443, 8443 } accept' in c["forward"]
+    assert 'iifname "ts0" ct status dnat meta l4proto tcp ct original proto-dst { 443, 8443 } accept' in c["forward"]
 
 
 def test_extra_allow_by_source_kind(shapes):
@@ -187,10 +215,10 @@ def test_extra_allow_by_source_kind(shapes):
         "tcp dport 25 accept",
     ]
     assert c["forward"][-5:-1] == [
-        'iifname "tailscale0" meta l4proto tcp ct original proto-dst 9100 accept',
-        "ip saddr 192.0.2.0/24 meta l4proto udp ct original proto-dst 514 accept",
-        "ip6 saddr 2001:db8::/32 meta l4proto tcp ct original proto-dst 5432 accept",
-        "meta l4proto tcp ct original proto-dst 25 accept",
+        'iifname "tailscale0" ct status dnat meta l4proto tcp ct original proto-dst 9100 accept',
+        "ip saddr 192.0.2.0/24 ct status dnat meta l4proto udp ct original proto-dst 514 accept",
+        "ip6 saddr 2001:db8::/32 ct status dnat meta l4proto tcp ct original proto-dst 5432 accept",
+        "ct status dnat meta l4proto tcp ct original proto-dst 25 accept",
     ]
 
 
@@ -228,6 +256,17 @@ def test_state_absent_renders_nothing(shapes):
     assert not (shapes["absent"] / UNIT).exists()
 
 
+SWARM = [{"proto": "tcp", "port": 2377, "from": "any"}, {"proto": "tcp", "port": 7946, "from": "any"},
+         {"proto": "udp", "port": 7946, "from": "any"}, {"proto": "udp", "port": 4789, "from": "any"}]
+
+
+def test_forward_accepts_all_require_dnat(shapes):
+    for name in ("direct", "tailnet", "tailnet_public", "extra"):
+        for rule in chains((shapes[name] / RULES).read_text())["forward"]:
+            if "ct original proto-dst" in rule:
+                assert "ct status dnat" in rule, (name, rule)
+
+
 def test_play_source_modes_and_markers():
     for env in ("dev", "staging", "prod"):
         play = (ROLE / f"deploy_skhostfw-{env}.yml").read_text()
@@ -257,7 +296,7 @@ def test_play_source_modes_and_markers():
     ({"PUBLIC_TCP_PORTS": [80, 70000]}, "PUBLIC_TCP_PORTS must be a list of integers"),
     ({"PUBLIC_TCP_PORTS": ["80"]}, "PUBLIC_TCP_PORTS must be a list of integers"),
     ({"EXTRA_ALLOW": [{"proto": "icmp", "port": 1, "from": "any"}]}, "EXTRA_ALLOW entries are"),
-    ({"EXTRA_ALLOW": [{"proto": "tcp", "port": 80, "from": "10.0.0.0/33"}]}, "EXTRA_ALLOW entries are"),
+    ({"EXTRA_ALLOW": [{"proto": "tcp", "port": 80, "from": "192.0.2.0/33"}]}, "EXTRA_ALLOW entries are"),
     ({"SSH_ALLOW_FROM": "everyone"}, "SSH_ALLOW_FROM any or tailnet"),
     ({"TAILNET_INTERFACE": "tailscale0; drop"}, "TAILNET_INTERFACE"),
     ({"TAILNET_CIDRS": ["198.51.100.0/24", "not-a-cidr"]}, "TAILNET_CIDRS"),
@@ -274,7 +313,8 @@ def test_tailnet_ssh_is_refused_when_tailscale_is_not_running(tmp_path, monkeypa
 
 def test_tailnet_ssh_is_accepted_when_tailscale_runs(tmp_path):
     # the gate's stand-in answers Running
-    out = ok(tmp_path, "skhostfw", {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet", "SSH_PORT": 2200})
+    with inventory({"ansible_port": 2200}):
+        out = ok(tmp_path, "skhostfw", {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet", "SSH_PORT": 2200})
     assert 'iifname "tailscale0" tcp dport 2200 accept' in (out / RULES).read_text()
 
 
@@ -300,3 +340,91 @@ def test_readme_documents_every_key_and_the_docker_interaction():
         assert f"`{key}`" in readme, key
     for must in ("DOCKER-USER", "DNAT", "ct original proto-dst", "UFW"):
         assert must in readme, must
+
+
+# ---- lockout guards ---------------------------------------------------------
+
+def test_play_refuses_when_the_connection_port_is_not_ssh_port(tmp_path):
+    with inventory({"ansible_port": 2200}):
+        assert "connects on port 2200" in fails(tmp_path, "skhostfw", {})
+    with inventory({"ansible_port": 2200}):
+        ok(tmp_path / "ok", "skhostfw", {"SSH_PORT": 2200})
+
+
+def test_multi_node_play_is_refused_unless_swarm_ports_are_covered(tmp_path):
+    with inventory(extra_hosts=1):
+        assert "targets 2 hosts" in fails(tmp_path / "a", "skhostfw", {})
+    with inventory(extra_hosts=1):
+        assert "targets 2 hosts" in fails(tmp_path / "b", "skhostfw", {"EXTRA_ALLOW": SWARM[:3]})
+    with inventory(extra_hosts=1):
+        ok(tmp_path / "c", "skhostfw", {"EXTRA_ALLOW": SWARM})
+    with inventory({"skhostfw_multi_node_ok": True}, extra_hosts=1):
+        ok(tmp_path / "d", "skhostfw", {})
+
+
+def test_play_refuses_when_the_host_network_overlaps_the_tailnet_ranges(tmp_path, monkeypatch):
+    route = '[{"dst": "default", "gateway": "198.51.100.1", "dev": "eth0"}]'
+    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_ip_route", route)
+    vault = {"TAILNET_ENABLED": True, "TAILNET_CIDRS": ["198.51.100.0/24"]}
+    assert "default gateway 198.51.100.1" in fails(tmp_path / "a", "skhostfw", vault)
+    # the overlap only matters when the tailnet rules are rendered
+    ok(tmp_path / "b", "skhostfw", {})
+    # a narrower TAILNET_CIDRS that excludes it passes
+    ok(tmp_path / "c", "skhostfw", {"TAILNET_ENABLED": True, "TAILNET_CIDRS": ["203.0.113.0/24"]})
+
+
+def _filters():
+    spec = importlib.util.spec_from_file_location("skhostfw_filters", ROLE / "filter_plugins/skhostfw.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.FilterModule().filters()
+
+
+def test_cgnat_filter_finds_gateway_nameserver_and_interface_address():
+    f = _filters()["skhostfw_cgnat_conflicts"]
+    cidrs = ["198.51.100.0/24", "2001:db8:100::/48"]
+    addr = ('[{"ifname": "lo", "addr_info": [{"local": "198.51.100.9"}]},'
+            ' {"ifname": "tailscale0", "addr_info": [{"local": "198.51.100.7"}]},'
+            ' {"ifname": "eth0", "addr_info": [{"local": "198.51.100.5"}, {"local": "192.0.2.5"}, {"local": "2001:db8:100::5"}]}]')
+    got = f(addr, '[{"gateway": "198.51.100.1"}]', "nameserver 198.51.100.53\nnameserver 192.0.2.53\n", cidrs, "tailscale0")
+    assert got == ["default gateway 198.51.100.1", "nameserver 198.51.100.53",
+                   "address 198.51.100.5 on eth0", "address 2001:db8:100::5 on eth0"]
+    assert f("", "", "", cidrs, "tailscale0") == []
+    assert f("not json", "{", "", cidrs, "tailscale0") == []
+
+
+def test_in_cidrs_filter_for_the_tailnet_ssh_guard():
+    f = _filters()["skhostfw_in_cidrs"]
+    cidrs = ["198.51.100.0/24", "2001:db8:100::/48"]
+    assert f("198.51.100.20", cidrs) and f("2001:db8:100::7", cidrs)
+    assert not f("192.0.2.20", cidrs) and not f("2001:db8:200::7", cidrs)
+    assert not f("no-such-host.invalid", cidrs)
+
+
+def test_extra_keys_filter_counts_only_open_to_everyone_entries():
+    f = _filters()["skhostfw_extra_keys"]
+    assert f(SWARM + [{"proto": "tcp", "port": 80, "from": "tailnet"}]) == ["tcp/2377", "tcp/7946", "udp/4789", "udp/7946"]
+
+
+def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
+    play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
+    names = [t["name"] for t in play["tasks"]]
+    arm = next(i for i, n in enumerate(names) if n.startswith("Arm the rollback"))
+    load = next(i for i, n in enumerate(names) if n.startswith("Load or reload"))
+    reset = next(i for i, n in enumerate(names) if n.startswith("Reconnect"))
+    ping = next(i for i, n in enumerate(names) if n.startswith("Confirm the connection"))
+    cancel = next(i for i, n in enumerate(names) if n.startswith("Cancel the rollback"))
+    assert arm < load < reset < ping < cancel
+    t = play["tasks"]
+    assert "systemd-run --on-active=120 --unit skhostfw-rollback" in " ".join(t[arm]["command"].split())
+    assert t[arm]["command"].strip().endswith("delete table inet skhostfw")
+    assert t[reset]["meta"] == "reset_connection"
+    for i in (arm, reset, ping, cancel):
+        assert "skhostfw_remote | bool" in t[i]["when"]
+    assert "skhostfw_remote" not in t[load]["when"]
+    absent = next(x for x in t if x["name"].startswith("Remove the unit"))
+    assert "{{ skhostfw_confdir }}" in absent["loop"]
+    pre = {x["name"]: x for x in play["pre_tasks"]}
+    guard = pre["Refuse tailnet-only SSH when this play does not connect over the tailnet"]
+    assert "skhostfw_in_cidrs" in guard["assert"]["that"][0]
+    assert "ansible_connection" in pre["Note whether this play runs over a remote connection"]["set_fact"]["skhostfw_remote"]

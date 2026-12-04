@@ -3,7 +3,6 @@
 # source kind.
 skhostfw:
   PUBLIC_TCP_PORTS: [80, 443]
-  SSH_PORT: 2222
   SSH_ALLOW_FROM: tailnet
   TAILNET_ENABLED: true
   TAILNET_TCP_PORTS: [80, 443, 8443]

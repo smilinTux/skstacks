@@ -60,7 +60,9 @@ table inet skhostfw {
 
   # Packets routed through the host, which is where published container ports
   # arrive: Docker DNATs them in the nat table first, so the destination here
-  # is the container. `ct original proto-dst` is the port that was dialled.
+  # is the container. `ct original proto-dst` is the port that was dialled, and
+  # `ct status dnat` limits the accepts to connections Docker translated, so a
+  # neighbour routing straight to a container address does not skip the edge.
   chain forward {
     type filter hook forward priority filter - 10; policy accept;
     ct state invalid drop
@@ -68,18 +70,18 @@ table inet skhostfw {
     iifname { {% for i in fw.TRUSTED_INTERFACES %}"{{ i }}"{{ ', ' if not loop.last }}{% endfor %} } accept
     meta l4proto { icmp, ipv6-icmp } accept
 {% if fw.PUBLIC_TCP_PORTS %}
-    meta l4proto tcp ct original proto-dst { {{ fw.PUBLIC_TCP_PORTS | join(', ') }} } accept
+    ct status dnat meta l4proto tcp ct original proto-dst { {{ fw.PUBLIC_TCP_PORTS | join(', ') }} } accept
 {% endif %}
 {% if fw.TAILNET_ENABLED | bool and fw.TAILNET_TCP_PORTS %}
-    iifname "{{ tn }}" meta l4proto tcp ct original proto-dst { {{ fw.TAILNET_TCP_PORTS | join(', ') }} } accept
+    iifname "{{ tn }}" ct status dnat meta l4proto tcp ct original proto-dst { {{ fw.TAILNET_TCP_PORTS | join(', ') }} } accept
 {% endif %}
 {% for r in fw.EXTRA_ALLOW %}
 {% if r.from == 'any' %}
-    meta l4proto {{ r.proto }} ct original proto-dst {{ r.port }} accept
+    ct status dnat meta l4proto {{ r.proto }} ct original proto-dst {{ r.port }} accept
 {% elif r.from == 'tailnet' %}
-    iifname "{{ tn }}" meta l4proto {{ r.proto }} ct original proto-dst {{ r.port }} accept
+    iifname "{{ tn }}" ct status dnat meta l4proto {{ r.proto }} ct original proto-dst {{ r.port }} accept
 {% else %}
-    {{ 'ip6' if ':' in r.from else 'ip' }} saddr {{ r.from }} meta l4proto {{ r.proto }} ct original proto-dst {{ r.port }} accept
+    {{ 'ip6' if ':' in r.from else 'ip' }} saddr {{ r.from }} ct status dnat meta l4proto {{ r.proto }} ct original proto-dst {{ r.port }} accept
 {% endif %}
 {% endfor %}
     ct state new drop

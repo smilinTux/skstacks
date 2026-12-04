@@ -126,6 +126,89 @@
       when: fw.STATE | default('present') == 'present'
       tags: [config]
 
+    - name: Note whether this play runs over a remote connection
+      set_fact:
+        skhostfw_remote: "{{ (ansible_connection | default('ssh')) != 'local' }}"
+      tags: [config]
+
+    - name: Refuse when the SSH port the play connects on is not SSH_PORT
+      assert:
+        that:
+          - ansible_port | default(22) | int == fw.SSH_PORT | int
+        fail_msg: >-
+          ERROR: this play connects on port {{ ansible_port | default(22) }} but
+          skhostfw.SSH_PORT is {{ fw.SSH_PORT }}. The firewall would open only
+          SSH_PORT and the next connection would be refused. Make them agree
+          (set SSH_PORT, or ansible_port in the inventory).
+      when: fw.STATE == 'present'
+      tags: [config]
+
+    - name: Refuse tailnet-only SSH when this play does not connect over the tailnet
+      assert:
+        that:
+          - skhostfw_remote | bool == false or (ansible_host | default(inventory_hostname)) | skhostfw_in_cidrs(fw.TAILNET_CIDRS)
+        fail_msg: >-
+          ERROR: skhostfw.SSH_ALLOW_FROM is tailnet but this play reaches the host
+          at '{{ ansible_host | default(inventory_hostname) }}', which is not inside
+          TAILNET_CIDRS. Applying it would cut this connection. Point ansible_host
+          at the host's tailnet address, or run the play on the host itself.
+      when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
+      tags: [config]
+
+    - name: Refuse a multi-node play unless the Swarm ports between nodes are open
+      assert:
+        that:
+          - skhostfw_multi_node_ok | default(false) | bool
+            or (['tcp/2377', 'tcp/7946', 'udp/4789', 'udp/7946'] | difference(fw.EXTRA_ALLOW | skhostfw_extra_keys)) | length == 0
+        fail_msg: >-
+          ERROR: this play targets {{ ansible_play_hosts_all | length }} hosts. skhostfw
+          closes the Swarm ports between nodes (2377/tcp, 7946/tcp, 7946/udp,
+          4789/udp), which would split the cluster. List all four in EXTRA_ALLOW
+          (from: any, or from the other nodes' CIDR on a private network, and
+          close them at the network edge), or pass -e skhostfw_multi_node_ok=true
+          when something else carries them.
+      when: fw.STATE == 'present' and ansible_play_hosts_all | length > 1
+      tags: [config]
+
+    - name: Read the host addresses (tailnet range overlap check)
+      command: ip -j addr show
+      register: skhostfw_ip_addr
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
+      tags: [config]
+
+    - name: Read the default route
+      command: ip -j route show default
+      register: skhostfw_ip_route
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
+      tags: [config]
+
+    - name: Read the resolvers
+      command: cat /etc/resolv.conf /run/systemd/resolve/resolv.conf
+      register: skhostfw_resolv
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
+      tags: [config]
+
+    - name: Refuse when the host's own network lives inside the tailnet ranges
+      assert:
+        that:
+          - skhostfw_overlap | length == 0
+        fail_msg: >-
+          ERROR: the anti-spoof rule drops tailnet-range sources that do not arrive
+          on {{ fw.TAILNET_INTERFACE }}, but this host already uses that space:
+          {{ skhostfw_overlap | join('; ') }}. The default tailnet range is also carrier-grade NAT
+          space at some providers. Set skhostfw.TAILNET_CIDRS to the ranges your tailnet really uses
+          (a narrower list that excludes these addresses), or do not enable the tailnet rules here.
+      vars:
+        skhostfw_overlap: "{{ skhostfw_ip_addr.stdout | default('') | skhostfw_cgnat_conflicts(skhostfw_ip_route.stdout | default(''), skhostfw_resolv.stdout | default(''), fw.TAILNET_CIDRS, fw.TAILNET_INTERFACE) }}"
+      when: fw.STATE == 'present' and fw.TAILNET_ENABLED | bool
+      tags: [config]
+
     - name: Read the Tailscale state (only when SSH is limited to the tailnet)
       command: tailscale status --json
       register: skhostfw_tailscale_status
@@ -187,20 +270,58 @@
       when: fw.STATE == 'present'
       tags: [units]
 
-    - name: Enable and start the firewall unit
+    - name: Enable the firewall unit (it loads at boot)
       systemd:
         name: skhostfw.service
         enabled: true
-        state: started
         daemon_reload: true
       when: fw.STATE == 'present'
       tags: [units]
 
-    - name: Reload the ruleset (atomic, no gap) when it or the unit changed
-      systemd:
-        name: skhostfw.service
-        state: reloaded
-      when: fw.STATE == 'present' and (skhostfw_ruleset.changed | default(false) or skhostfw_unit_file.changed | default(false))
+    - name: Read whether the unit is active
+      command: systemctl is-active skhostfw.service
+      register: skhostfw_active
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present'
+      tags: [units]
+
+    - name: Clear a rollback timer left by an earlier interrupted run
+      command: systemctl stop skhostfw-rollback.timer skhostfw-rollback.service
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Arm the rollback (commit-confirm, deletes only this table in 120 s)
+      command: >-
+        systemd-run --on-active=120 --unit skhostfw-rollback
+        {{ skhostfw_nft_bin }} delete table inet skhostfw
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Load or reload the ruleset (atomic, no gap)
+      command: systemctl reload-or-restart skhostfw.service
+      when: >-
+        fw.STATE == 'present'
+        and (skhostfw_ruleset.changed | default(false) or skhostfw_unit_file.changed | default(false)
+        or skhostfw_active.stdout | default('') | trim != 'active')
+      tags: [units]
+
+    - name: Reconnect (fails, and the rollback fires, if the new rules cut this connection)
+      meta: reset_connection
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Confirm the connection works under the new rules
+      ping:
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Cancel the rollback
+      command: systemctl stop skhostfw-rollback.timer
+      changed_when: false
+      when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
     - name: Check the table is loaded
@@ -273,13 +394,14 @@
       when: fw.STATE == 'absent'
       tags: [units]
 
-    - name: Remove the unit and the rules file (STATE is absent)
+    - name: Remove the unit, the rules file and /etc/skhostfw (STATE is absent)
       file:
         path: "{{ item }}"
         state: absent
       loop:
         - "{{ skhostfw_unit }}"
         - "{{ skhostfw_rules }}"
+        - "{{ skhostfw_confdir }}"
       when: fw.STATE == 'absent'
       tags: [units]
 

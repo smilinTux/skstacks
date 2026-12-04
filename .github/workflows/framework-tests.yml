@@ -64,11 +64,12 @@ jobs:
       - run: pip install pytest pytest-xdist pyyaml ansible jsonschema 'fastapi==0.135.1' 'httpx==0.28.1'  # skcorpus app tests (the runtime image's pins)
       # skbackup's engine tests drive a real local restic repository; shellcheck
       # and jq ship with the runner image.
-      - run: sudo apt-get update -q && sudo apt-get install -y -q restic
+      - run: sudo apt-get update -q && sudo apt-get install -y -q restic nftables
       - run: python -m pytest -q -n 4 -p ci_shard --durations=15 v1/tests v2/platform/swarm/tests v2/platform/k3d/tests
         env:
           CI_SHARD: ${{ matrix.shard }}/4
           PYTHONPATH: .github/pytest
+          SKHOSTFW_NFT_SUDO: '1'  # skhostfw's `nft -c` ruleset check needs netlink privileges
 
   ansible-render:
     # Renders every v1 deploy_<svc>-<env>.yml through REAL Ansible (not the
