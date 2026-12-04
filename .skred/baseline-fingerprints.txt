@@ -13,3 +13,7 @@ abbebd122b19006884a27719c964bf7abd02ff27:v1/ansible/optional/skorch/src/gpg-sign
 # An early feat/sknet commit used a random-looking dummy there; the value is now an obvious
 # low-entropy placeholder, and the squash merge drops that history. Any-commit form.
 *:v1/tests/render/vars/sknet.example.yml:generic-api-key:8
+# sktailnet vars/defaults.yml:15 is Tailscale's PUBLIC package signing key fingerprint
+# (pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg), compared with the fetched key before apt
+# trusts it. Not a credential; the variable name APT_KEY_FINGERPRINT matched the generic rule.
+*:v1/ansible/optional/sktailnet/vars/defaults.yml:generic-api-key:15
