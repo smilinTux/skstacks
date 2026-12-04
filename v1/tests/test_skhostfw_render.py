@@ -352,13 +352,13 @@ def test_play_refuses_when_the_connection_port_is_not_ssh_port(tmp_path):
 
 
 def test_multi_node_play_is_refused_unless_swarm_ports_are_covered(tmp_path):
-    with inventory(extra_hosts=1):
+    with inventory({"skhostfw_nodes": 2}):
         assert "targets 2 hosts" in fails(tmp_path / "a", "skhostfw", {})
-    with inventory(extra_hosts=1):
+    with inventory({"skhostfw_nodes": 2}):
         assert "targets 2 hosts" in fails(tmp_path / "b", "skhostfw", {"EXTRA_ALLOW": SWARM[:3]})
-    with inventory(extra_hosts=1):
+    with inventory({"skhostfw_nodes": 2}):
         ok(tmp_path / "c", "skhostfw", {"EXTRA_ALLOW": SWARM})
-    with inventory({"skhostfw_multi_node_ok": True}, extra_hosts=1):
+    with inventory({"skhostfw_multi_node_ok": True, "skhostfw_nodes": 2}):
         ok(tmp_path / "d", "skhostfw", {})
 
 

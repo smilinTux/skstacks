@@ -161,13 +161,13 @@
           - skhostfw_multi_node_ok | default(false) | bool
             or (['tcp/2377', 'tcp/7946', 'udp/4789', 'udp/7946'] | difference(fw.EXTRA_ALLOW | skhostfw_extra_keys)) | length == 0
         fail_msg: >-
-          ERROR: this play targets {{ ansible_play_hosts_all | length }} hosts. skhostfw
+          ERROR: this play targets {{ skhostfw_nodes | default(ansible_play_hosts_all | length) }} hosts. skhostfw
           closes the Swarm ports between nodes (2377/tcp, 7946/tcp, 7946/udp,
           4789/udp), which would split the cluster. List all four in EXTRA_ALLOW
           (from: any, or from the other nodes' CIDR on a private network, and
           close them at the network edge), or pass -e skhostfw_multi_node_ok=true
           when something else carries them.
-      when: fw.STATE == 'present' and ansible_play_hosts_all | length > 1
+      when: fw.STATE == 'present' and (skhostfw_nodes | default(ansible_play_hosts_all | length)) | int > 1
       tags: [config]
 
     - name: Read the host addresses (tailnet range overlap check)

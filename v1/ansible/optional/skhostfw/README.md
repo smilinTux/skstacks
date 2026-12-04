@@ -167,7 +167,7 @@ both only makes the picture harder to read. The play also warns when `nftables.s
 enabled and `/etc/nftables.conf` contains `flush ruleset`, which would delete this table
 at boot if it ran after `skhostfw.service`.
 
-**Several nodes.** The play refuses when it targets more than one host unless `EXTRA_ALLOW` opens all four Swarm ports (`tcp/2377`, `tcp/7946`, `udp/7946`, `udp/4789`) or `-e skhostfw_multi_node_ok=true` is passed. A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
+**Several nodes.** The play refuses when it targets more than one host (or `-e skhostfw_nodes=N` says the cluster has N, which you need when you `--limit` to one node) unless `EXTRA_ALLOW` opens all four Swarm ports (`tcp/2377`, `tcp/7946`, `udp/7946`, `udp/4789`) or `-e skhostfw_multi_node_ok=true` is passed. A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
 between nodes, which this role closes. Add them to `EXTRA_ALLOW` with the other nodes'
 CIDR as `from`, or do not run the role on a multi-node cluster until you have. The
 single-node starter needs none of them.
