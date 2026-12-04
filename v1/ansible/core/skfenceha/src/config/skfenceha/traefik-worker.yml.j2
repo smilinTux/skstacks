@@ -60,9 +60,11 @@ certificatesResolvers:
       storage: /acme/acme.json
 
 {# skfenceha.ALIAS_HEADERS_STRATEGY instance var (keep|delete|reject, default
-   delete), rendered as http.aliasHeadersStrategy on EVERY entrypoint
-   (the TCP-only ones too: Traefik builds an HTTP handler and logs the
-   startup warning for each). A
+   delete), rendered as http.aliasHeadersStrategy on every entrypoint that
+   serves HTTP (web, websecure, metrics). The TCP passthrough ones (ssh and
+   the MAIL_ENTRYPOINTS) stay plain: their HostSNI(`*`) TCP routers take all
+   traffic, so no HTTP request reaches them (Traefik still logs its startup
+   warning for them). A
    header name such as X_Auth_User or X.Auth.User aliases X-Auth-User for
    backends that derive variable names from header names (PHP, WSGI, CGI,
    nginx), so a client could spoof the identity headers a forwardAuth
@@ -162,8 +164,6 @@ entryPoints:
   # 222 avoids colliding with the host's own SSH on 22.
   ssh:
     address: ":222"
-    http:
-      aliasHeadersStrategy: {{ _alias_headers_strategy }}
 {% if (skfenceha.MAIL_ENTRYPOINTS | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
   # skfenceha.MAIL_ENTRYPOINTS instance var (default false): plain TCP
   # entrypoints for skmail with skmail.VIA_TRAEFIK (see the skmail README,
@@ -173,24 +173,14 @@ entryPoints:
   # v2 transport they use is in dynamic/services.yml (skmail-proxy-v2).
   smtp:
     address: ":25"
-    http:
-      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   submissions:
     address: ":465"
-    http:
-      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   submission:
     address: ":587"
-    http:
-      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   imap:
     address: ":143"
-    http:
-      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   imaps:
     address: ":993"
-    http:
-      aliasHeadersStrategy: {{ _alias_headers_strategy }}
 {% endif %}
   metrics:
     address: ":8082"

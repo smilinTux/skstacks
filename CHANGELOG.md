@@ -22,17 +22,18 @@ Each entry says what an instance must do, if anything.
   identity headers a forwardAuth middleware (Authentik) sets. Traefik v3.7.12+ has the
   entrypoint option `http.aliasHeadersStrategy`, but its default `keep` does not protect and it
   logs a startup warning for every entrypoint left without it.
-- skfence and skfenceha now render `http.aliasHeadersStrategy` on every entrypoint of every
-  static config: skfence `traefik.yml` (`web`, `websecure`, `metrics`), skfenceha
-  `traefik-worker.yml` (`web`, `websecure`, `ssh`, the `MAIL_ENTRYPOINTS` ones, `metrics`) and
-  the ACME master's `traefik.yml` (`websecure`, `metrics`). Existing `http:` blocks
+- skfence and skfenceha now render `http.aliasHeadersStrategy` on every HTTP entrypoint of
+  every static config: skfence `traefik.yml` (`web`, `websecure`, `metrics`), skfenceha
+  `traefik-worker.yml` (`web`, `websecure`, `metrics`) and
+  the ACME master's `traefik.yml` (`websecure`, `metrics`). The TCP passthrough entrypoints
+  (`ssh`, `MAIL_ENTRYPOINTS`) stay plain, since no HTTP request reaches them. Existing `http:` blocks
   (redirections, encodedCharacters, the DROP_FORWARDED_HEADERS middleware) are kept.
 - New knob per role, `skfence.ALIAS_HEADERS_STRATEGY` / `skfenceha.ALIAS_HEADERS_STRATEGY`:
   `delete` (default; drops every request header whose name has a character other than a
   letter, digit or dash, so legitimate `X_Request_Id` style headers are dropped too), `reject`
   (400) or `keep` (the old behavior). Any other value fails the play right after the vault
   loads. The deprecated `underscoreHeadersStrategy` is never set. Both READMEs document it.
-- Tests: `v1/tests/test_traefik_alias_headers_strategy.py` (every static entrypoint carries the
+- Tests: `v1/tests/test_traefik_alias_headers_strategy.py` (every static HTTP entrypoint carries the
   knob value, every static config in the tree is covered, existing `http:` keys survive, the
   validation through `ansible-playbook`, the default Traefik image is v3.7.12 or later);
   `test_skfence_timeouts.py` ignores the new lines in its byte-identical comparison.

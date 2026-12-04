@@ -31,6 +31,10 @@ PLAYBOOKS = [(role, CORE / role / f"deploy_{role}-{e}.yml") for role in ("skfenc
 
 # Knobs that add entrypoints or touch an entrypoint's http: block, so the
 # strategy is checked next to every one of them.
+# TCP passthrough entrypoints (HostSNI(`*`) routers): no HTTP reaches them,
+# so they stay plain {address} (test_skmail_via_traefik.py).
+TCP_ONLY = {"ssh", "smtp", "submissions", "submission", "imap", "imaps"}
+
 EVERYTHING = {
     "MAIL_ENTRYPOINTS": True,
     "TRUSTED_PROXIES": ["192.0.2.0/24"],
@@ -63,21 +67,24 @@ def test_default_is_delete_on_every_entrypoint(role, tpl, knobs):
     eps = _render(tpl, role, **knobs)
     assert eps
     for name, ep in eps.items():
-        assert ep["http"]["aliasHeadersStrategy"] == "delete", name
+        if name in TCP_ONLY:
+            assert "http" not in ep, name
+        else:
+            assert ep["http"]["aliasHeadersStrategy"] == "delete", name
 
 
 @pytest.mark.parametrize("role,tpl", STATIC, ids=_ids)
 @pytest.mark.parametrize("value", ["keep", "delete", "reject", "Reject"])
 def test_knob_value_on_every_entrypoint(role, tpl, value):
     eps = _render(tpl, role, ALIAS_HEADERS_STRATEGY=value, **EVERYTHING)
-    assert {ep["http"]["aliasHeadersStrategy"] for ep in eps.values()} == {value.lower()}
+    assert {ep["http"]["aliasHeadersStrategy"] for n, ep in eps.items() if n not in TCP_ONLY} == {value.lower()}
 
 
 @pytest.mark.parametrize("role,tpl", STATIC, ids=_ids)
 @pytest.mark.parametrize("value", ["", None])
 def test_empty_knob_means_default(role, tpl, value):
     eps = _render(tpl, role, ALIAS_HEADERS_STRATEGY=value)
-    assert {ep["http"]["aliasHeadersStrategy"] for ep in eps.values()} == {"delete"}
+    assert {ep["http"]["aliasHeadersStrategy"] for n, ep in eps.items() if n not in TCP_ONLY} == {"delete"}
 
 
 @pytest.mark.parametrize("role,tpl", STATIC, ids=_ids)
@@ -94,7 +101,8 @@ def test_existing_http_blocks_are_kept():
     assert worker["websecure"]["http"]["encodedCharacters"]["allowEncodedHash"] is True
     assert worker["websecure"]["forwardedHeaders"] == {"trustedIPs": ["192.0.2.0/24"]}
     assert worker["websecure"]["transport"] == {"respondingTimeouts": {"readTimeout": "7200s"}}
-    assert {"smtp", "submissions", "submission", "imap", "imaps", "ssh", "metrics"} <= set(worker)
+    assert TCP_ONLY | {"metrics"} <= set(worker)
+    assert all(worker[n] == {"address": worker[n]["address"]} for n in TCP_ONLY)
     single = _render(STATIC[0][1], "skfence", **EVERYTHING)
     assert single["web"]["http"]["redirections"]["entryPoint"]["scheme"] == "https"
     assert single["websecure"]["http"]["encodedCharacters"]["allowEncodedSlash"] is True

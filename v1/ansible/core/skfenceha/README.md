@@ -77,9 +77,10 @@ configuration: restart the workers after changing them. Unset: nothing
 renders differently.
 
 **Header name aliases (`ALIAS_HEADERS_STRATEGY`, default `delete`)**: rendered as
-`http.aliasHeadersStrategy` on every entrypoint of both static configs (the worker's `traefik-worker.yml`:
-`web`, `websecure`, `ssh`, the `MAIL_ENTRYPOINTS` ones and `metrics`; the ACME
-master's `traefik.yml`: `websecure`, `metrics`). Backends that turn
+`http.aliasHeadersStrategy` on every HTTP entrypoint of both static configs (the
+worker's `traefik-worker.yml`: `web`, `websecure`, `metrics`; the ACME master's
+`traefik.yml`: `websecure`, `metrics`). The TCP passthrough entrypoints (`ssh`,
+`MAIL_ENTRYPOINTS`) stay plain: no HTTP request reaches them. Backends that turn
 header names into variable names (PHP, WSGI, CGI, nginx) read `X_Auth_User`,
 `X.Auth.User` or `X!Auth!User` as `X-Auth-User`, so a client could send a header
 that aliases one a forwardAuth middleware (Authentik) or another middleware sets and
