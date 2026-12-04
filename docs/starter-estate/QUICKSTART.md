@@ -1,0 +1,498 @@
+# Starter Estate quickstart
+
+One machine, one domain, a login gate in front of your apps, and a way to add your
+own. This page takes you from a blank server to a working estate and tells you what to do
+when a step fails. It assumes you have never seen this repository.
+
+If you are an AI agent doing this for someone, read the "Starter Estate: agent runbook"
+section of [AGENTS.md](../../AGENTS.md) first. It lists what to ask the human and what you
+must never do.
+
+Status, stated plainly: the kit is new. Its pieces are tested one by one and in a lab
+against stand-ins, but a run from a blank machine against a live Cloudflare zone and a live
+tailnet is not recorded yet. Expect rough edges and read "What the kit does not do" below
+before you trust it with anything you cannot rebuild.
+
+## What you get
+
+- Traefik as the front door (TLS certificates, one hostname per service).
+- CrowdSec watching the door (the shield).
+- Authentik as the login gate (the "sso" visibility).
+- A host firewall that closes everything you did not ask to open.
+- A way to reach the machine: Cloudflare Tunnel (no open ports needed), your own
+  Tailscale network (nothing public), or a plain public address.
+- A sample app, `hello`, behind the login, and a command to add your own.
+
+It all runs on a single Docker Swarm node. There is no high availability and no off-machine
+backup (see the limits below).
+
+## What you need
+
+**A machine.**
+
+- Ubuntu 24.04 LTS or Debian 13, x86_64 or aarch64. Debian 12 and 32-bit ARM do not work.
+- Root access (`sudo`). Every `sk-estate` command must run as root.
+- A machine you can afford to rebuild. The tool installs Docker, turns on Swarm and loads
+  firewall rules. Do not run it on a machine that already hosts other Docker workloads.
+- Size: the tool warns below 4 CPUs, 4 GiB of RAM or 20 GiB of free disk, and refuses below
+  2 CPUs, 3 GiB or 10 GiB. These are guard rails, not measured needs (see "Footprint").
+- Free ports 80, 443 and 8082, and outbound HTTPS to Docker Hub, ghcr.io, download.docker.com,
+  github.com, pypi.org, files.pythonhosted.org, galaxy.ansible.com (and the download host it redirects to), api.cloudflare.com,
+  Let's Encrypt and, with Tailscale, Tailscale's servers.
+- A correct clock (the tool checks that it is synchronised).
+- With Tailscale, a container (LXC) needs `/dev/net/tun`; a full virtual machine is simpler.
+- Git, `python3-venv` and `python3-yaml`:
+
+  ```
+  sudo apt-get install -y git python3-venv python3-yaml
+  ```
+
+**A domain whose DNS is on Cloudflare.** A free Cloudflare account is enough. You need the
+domain's zone there in all three profiles: Cloudflare is where the certificates are proven
+and where the estate's DNS records live. Use a domain dedicated to this estate (the login
+cookie covers the whole domain).
+
+**Two Cloudflare API tokens**, created in Cloudflare under My Profile, API Tokens, Create
+Token. Two on purpose: the public-facing edge only ever holds the weaker one.
+
+| Token | Permissions | Limit it to |
+|---|---|---|
+| API token | Account / Cloudflare Tunnel / Edit, Zone / DNS / Edit, Zone / Zone / Read | your account and your one zone |
+| ACME token | Zone / DNS / Edit and nothing else | your one zone |
+
+The two must be different tokens. The first can be left without the Tunnel permission in the
+`direct` and `tailnet` profiles, which do not use a tunnel.
+
+**Tailscale, depending on the profile.** An account (or your own headscale server) and an
+auth key, for `tailnet`, and by default for `tunnel` too. See the table below.
+
+**An email address** for certificate notices, and one for the first login.
+
+## Pick a profile
+
+| Profile | Who can reach your apps | What you need | Pick it when |
+|---|---|---|---|
+| `tunnel` (default) | Anyone on the internet, through Cloudflare. No port is opened to the world. | Cloudflare zone and tokens. Tailscale optional (on by default; needed for `private` apps and for a private dashboard). | The machine is at home or behind NAT, or you do not want to open ports. |
+| `tailnet` | Only devices on your Tailscale network. Nothing is public. | Cloudflare zone and tokens (for certificates and DNS records), a Tailscale auth key. | The estate is for you and your team only. |
+| `direct` | Anyone, straight to the machine's public address. | Cloudflare zone and tokens, a public IP address. Tailscale optional. | The machine has a public address and you accept the exposure. |
+
+Every app gets a visibility. The default is `sso`.
+
+| Visibility | Who gets in |
+|---|---|
+| `sso` | People who log in with the gate, and are in the admin group (see the limits). |
+| `public` | Anyone, no login. |
+| `private` | Only devices on your tailnet. |
+| `private-sso` | Tailnet devices that also log in. |
+
+Two things to know about profiles. In `tunnel`, a `private` name is never listed on the
+tunnel: it resolves to your tailnet address and nothing else. In `tailnet`, the login page
+itself is private only because of DNS and the firewall, which is why the firewall cannot be
+turned off there.
+
+## The steps
+
+Get the code at a release tag that contains `tools/sk-estate`. The kit is new: if the newest
+release tag has no `tools/sk-estate` yet, it is not released and you should wait for one.
+
+```
+git clone --branch skstacks-vX.Y.Z https://github.com/smilinTux/skstacks.git
+cd skstacks
+```
+
+Replace `skstacks-vX.Y.Z` with the release tag. Run everything below from this directory,
+with `sudo`. In this page `sk-estate` means `sudo tools/sk-estate`; run it by that path
+(do not copy or symlink the script elsewhere, it finds its code next to itself).
+
+### 1. Put your secrets in files
+
+Secrets never go on a command line, in chat or in the answers file. Each one lives in a file
+only root can read. Do not paste the blocks below all at once: a pasted `sudo -i` or `read`
+swallows the lines after it. Run each block on its own, and type or paste one line at a time.
+The `read` lines take the value hidden (nothing shows as you type) and keep it out of your
+shell history.
+
+First, on its own, become root:
+
+```
+sudo -i
+```
+
+Then, one line at a time:
+
+```
+umask 077
+```
+
+```
+read -rs -p "Cloudflare API token: " T; printf %s "$T" > /root/cf-token; unset T; echo
+```
+
+```
+read -rs -p "Cloudflare ACME token: " T; printf %s "$T" > /root/cf-acme; unset T; echo
+```
+
+```
+read -rs -p "Tailscale auth key: " T; printf %s "$T" > /root/ts-key; unset T; echo
+```
+
+When done, leave the root shell:
+
+```
+exit
+```
+
+Skip the Tailscale line if you do not use Tailscale. The tool also reads
+`SK_ESTATE_CLOUDFLARE_API_TOKEN`, `SK_ESTATE_CLOUDFLARE_ACME_TOKEN`,
+`SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN` and `SK_ESTATE_TAILSCALE_AUTH_KEY` from the environment
+as an alternative, but note that `sudo` drops variables by default.
+
+### 2. Write your answers
+
+Copy the example and edit it:
+
+```
+sudo cp templates/config-repo/starter/answers.yml.example /root/answers.yml
+sudo nano /root/answers.yml
+```
+
+The keys you will change: `domain` (your zone, for example `example.com`), `cluster_name`,
+`profile` (`tunnel`, `tailnet` or `direct`), `acme_email`, `sso.admin_email`, and the
+`*_file` paths pointing at the files from step 1, so that they read:
+
+```yaml
+cloudflare:
+  api_token_file: /root/cf-token
+  acme_token_file: /root/cf-acme
+tailscale:
+  auth_key_file: /root/ts-key
+```
+
+The example file ships with Tailscale on. If you do not use Tailscale (`tunnel` or `direct`),
+set `enabled: false` under `tailscale:` and delete its `auth_key_file` line. A `*_file` path
+to a file that does not exist exits 65. For `direct`, set `public_address.ipv4` to
+your address or `auto`. An inline secret in this file is refused. Leave `sample_app: true`
+to get the `hello` app.
+
+You can skip the file: `sudo tools/sk-estate init` on a terminal asks the main questions and
+reads the secrets hidden.
+
+### 3. Create the instance: `init`
+
+```
+sk-estate init --answers /root/answers.yml
+```
+
+What it does: creates the instance directory (`/srv/estate` by default, root only, a git
+repository) with your settings file `estate.yml`, an `apps/` folder, an encrypted
+`secrets.vault.yml`, the generated inventory and role files, and the framework pinned as a
+submodule. It builds the tool's own Python environment there. It generates the first admin's
+password, the database password and the other secrets, and it never shows them. It does not
+touch the rest of the machine.
+
+It downloads Python packages (timing not yet measured). Safe to run again with the same
+answers. Different answers need `--update`.
+
+Important: it writes the vault password to `/etc/sk-estate/<cluster_name>.vault-pass`. Copy
+that file somewhere safe now. Without it nothing in `secrets.vault.yml` can be read again.
+
+To use another directory, add `--instance DIR` to every command, or set
+`SK_ESTATE_INSTANCE`.
+
+### 4. Check the machine and your tokens: `preflight`
+
+```
+sk-estate preflight
+```
+
+Read only. It checks the OS, size, free ports, clock, network access, address clashes with
+Docker's ranges, and, asking Cloudflare read-only questions, that both tokens work, that the
+zone exists and that none of the names the estate will use already have a record. Each check
+ends `pass`, `warn` or `fail`; a `fail` stops you and the line says what to fix (not yet
+measured: how long it takes).
+
+### 5. See the plan: `up` (dry run)
+
+```
+sk-estate up
+```
+
+Without `--execute` nothing is built. It reads the machine, shows what it would do and
+writes a masked diff of the generated files under `.sk-estate/runs/`. Read it once.
+
+### 6. Build it: `up --execute`
+
+```
+sk-estate up --execute
+```
+
+This is the long step. It runs, and checks after each one, these stages in order: the
+preflight again, the host packages, the tool's Ansible environment, the generated files,
+Docker, Swarm, the data folders, Tailscale, the host firewall, the edge (Traefik), the shield
+(CrowdSec), the gate (Authentik), the first admin, the edge again with the shield on, the
+door (the tunnel and DNS records), your apps and a final check.
+
+Time: it pulls several container images and starts a database, so expect it to be the
+longest step: about 11 minutes on the lab machine (see "Footprint"). It prints progress as it
+goes and writes each stage's full output to `.sk-estate/runs/<time>-up/<step>.log`.
+
+Things to know while it runs:
+
+- **It is resumable.** If it stops or you stop it, run the same command again. Finished
+  stages are skipped.
+- **Tailscale login.** With `tailscale.login: authkey` it joins by itself. In `url` mode it
+  stops with exit 75 and prints a link: open it in a browser, approve the machine, then run
+  `sk-estate up --execute` again.
+- **The firewall and your SSH session.** The firewall stage refuses to run if the rules
+  would cut the connection you are using. `--console` only changes anything when
+  `ssh.tailnet_only` is set and no SSH session can be found (you are on the machine's own
+  console): it tells the tool you can still reach the machine. Do not add it otherwise.
+- **One run at a time.** A second run exits 75.
+
+### 7. Check it: `doctor`
+
+```
+sk-estate doctor
+```
+
+It tries to prove the estate is closed and healthy, from inside and from outside: services
+at full strength, images pinned, certificates valid, the login gate really stopping
+strangers, private names refused, nothing listening that should not, the firewall loaded,
+secrets with the right permissions. Exit 0 means no check failed. Warnings are allowed;
+read them. `backups.status` always reports: a warning, or a failure when the nightly dump is
+missing or stale (see the limits). In `direct` expect three warnings: backups, the
+ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
+from the internet unless `ssh.tailnet_only` is set).
+
+If you do not want it to contact Cloudflare or your public names, add `--no-outside`.
+One check waits for the shield to pick up a test ban, so it is not instant (timing not yet
+measured).
+
+### 8. Sign in
+
+```
+sk-estate status
+```
+
+It lists your profile, every address, every service and where to sign in: `https://sso.<your
+domain>`, user `akadmin`. The password is not in that output. On a terminal on the machine:
+
+```
+sk-estate reveal sso-admin-password
+```
+
+It prints only to a terminal, never into a pipe or file. Log in, change the password and
+keep it in your password manager. Then open `https://hello.<your domain>`: you should be sent
+to the login first, then see the sample app. The Traefik dashboard is at
+`https://traefik.<your domain>` (with Tailscale on, only from your tailnet and behind the
+login; without it, behind the login).
+
+## Add your own app
+
+An app is one small file, `/srv/estate/apps/<name>.yml` (the instance is owned by root, mode
+0700, so use `sudo` to read or edit anything in it). The tool writes it for you:
+
+```
+sk-estate app add notes --image ghcr.io/example/notes:1.4.2@sha256:<digest> --port 8080 --visibility sso --health /healthz
+sk-estate app list
+sk-estate up --execute
+```
+
+- `--image` must be an exact version. `latest` and a bare name are refused; adding the
+  `@sha256:` digest is recommended.
+- `--port` is the port inside the container. Nothing is ever published on the machine: the
+  app is reached only through the front door, at `https://notes.<your domain>`.
+- `--visibility` is `sso` (the default), `public`, `private` or `private-sso`.
+- `--hostname LABEL` changes the name (one label). `--force` replaces an existing file.
+- For a process already running on the machine rather than a container, use `--kind host`
+  and no `--image`. The command prints the address your process must listen on. Listen
+  on that address, not on `127.0.0.1` (the edge cannot reach it) and not on `0.0.0.0` (it
+  would bypass the gate unless the host firewall closes it).
+
+`app add` only writes the file. `up --execute` deploys it, creates its DNS record and adds
+it to the tunnel. It skips everything already done, so this is quick.
+
+**Secrets for your app.** The app file can list the names of secrets it needs. Open it with
+`sudo nano /srv/estate/apps/notes.yml` and add:
+
+```
+secrets: [DB_PASSWORD]
+```
+
+Then store the value. It is read from standard input only, never from an argument:
+
+```
+sk-estate app secret set notes DB_PASSWORD
+```
+
+On a terminal it asks you, hidden. From a file: `sk-estate app secret set notes DB_PASSWORD < /root/db-password`.
+Run `up --execute` again. Your app receives it as the file `/run/secrets/DB_PASSWORD`, and
+the environment variable `DB_PASSWORD_FILE` names that file. (An image that cannot read
+files can opt into plain environment variables with `secret_env: true`, but the value is
+then visible to anyone with Docker access on the machine.)
+
+Other fields you can add by hand in the file: `env`, `volumes`, `command`, `replicas`,
+`resources`. The full list is in `v1/ansible/optional/skapp/README.md`. Unknown keys are
+refused.
+
+## Change a setting
+
+Edit it with `sudo nano /srv/estate/estate.yml` (plain text, no secrets in it) and run `sk-estate up --execute`.
+Changing the profile works the same way: the door stage switches over. Do not edit the
+generated inventory or role files in the instance, they are rewritten.
+
+## Check health later
+
+```
+sk-estate status
+sk-estate doctor
+sk-estate doctor --check gate.closed
+sk-estate doctor --no-outside
+```
+
+`--check ID` repeats to run only some checks. The full list of check ids is in
+[tools/README.md](../../tools/README.md#doctor). In the `direct` profile one check
+(`shield.ban_enforced`) only warns, "needs `--ban-public-address`", until you run it with that
+flag (`sk-estate doctor --check shield.ban_enforced --ban-public-address`). The test bans the
+machine's own public address for a few minutes: only do it when that is acceptable.
+
+## Tear down
+
+```
+sk-estate down
+sk-estate down --execute
+sk-estate down --execute --teardown-cloudflare
+```
+
+The first is a dry run. The second removes the apps, the door, the gate, the shield and the
+edge. It keeps your data (`/var/data`), Docker and the Swarm, Tailscale, the host firewall,
+the instance directory and its vault, so `sk-estate up --execute` brings it all back. The
+Cloudflare tunnel and DNS records stay too (your site is simply down). The third form also
+deletes the tunnel and the records this kit created, and nothing else. A `host` app is your
+own process and keeps running.
+
+There is no command that uninstalls Docker, Tailscale or the firewall rules, or that deletes
+`/var/data`. To wipe a machine completely, reinstall it. Revoke the Cloudflare tokens and
+the Tailscale key when you are done.
+
+## When a step fails
+
+Every command ends with an exit code. On a failure it names what to do: a line starting
+`next:` (most commands), or lines starting `fix <check id>:` (a failed `preflight` or `doctor`).
+Start there. A usage error (exit 64) prints its message on stderr, not stdout.
+
+| Exit | Meaning | What to do |
+|---|---|---|
+| 1 | A step or check failed. Progress is saved. | Read the cause. For `up`, open the log it names under `.sk-estate/runs/`, fix the cause, run `sk-estate up --execute` again (it prints the exact resume command, such as `sk-estate up --execute --from edge`). |
+| 64 | You used the tool wrongly: a bad flag, an inline secret, no terminal for `init`, `reveal` into a pipe. | Fix the command. |
+| 65 | Bad data: `estate.yml`, an app file, or answers that disagree with the instance. | Fix the file it names. For changed answers on an existing instance, add `--update`. |
+| 69 | The machine is unsupported or something is missing (Python 3.12, git, venv, PyYAML). | `sudo apt-get install -y git python3-venv python3-yaml`, or use a supported OS. |
+| 70 | An internal error. | Read the latest log under `.sk-estate/runs/`. Report it. |
+| 75 | Try again later: another run holds the lock, or a human step is pending (the Tailscale login link). | Wait for the other run, or finish the pending step and run again. |
+| 77 | Not root. | Use `sudo`. |
+| 78 | No instance at that path. | Run `init`, or pass the right `--instance`. |
+
+Common causes:
+
+- **`preflight` fails on `net.subnets`.** An address or route on the machine overlaps
+  ranges Docker or the estate uses. If it overlaps Docker's default pool, set
+  `swarm.default_addr_pool` in `estate.yml` to a free range and run `preflight` again.
+- **`cf.*` or `dns.conflicts` fail.** A token is wrong or short of a permission, the two
+  tokens are the same, the zone is not on this Cloudflare account, or a name the estate
+  needs already has a record you created. Delete or rename that record.
+- **A port is already in use.** Something else listens on 80 or 443. Stop it.
+- **`up` stops at the firewall stage.** It would have cut your SSH session. Read the message.
+  See the SSH note under "What the kit does not do".
+- **A certificate check fails right after `up`.** Certificates are requested once DNS exists.
+  Wait, then run `doctor --check tls.certs` again. If it keeps failing, the ACME token is the
+  first suspect.
+- **The tunnel is unhealthy.** `doctor --check tunnel.healthy` and the connector's logs
+  (`docker service logs skdoor-prod_cloudflared`).
+- **You lost the vault password file.** The secrets cannot be recovered. Rebuild with a fresh
+  `init` into a new directory.
+
+You can re-run any command. `preflight`, `status` and `doctor` never change anything (apart
+from the one test ban `doctor` removes itself).
+
+## What the kit does not do
+
+Read these before you rely on it.
+
+- **One machine.** No high availability. A reboot or a Docker upgrade is downtime.
+- **Backups.** Nothing leaves the machine. The only copy of the login database is its own
+  nightly dump, on the same machine. `doctor` warns about this every time. Back up
+  `/var/data`, the instance directory and the vault password file yourself.
+- **Cloudflare sees your traffic** in the `tunnel` profile (it ends TLS) and its free plan
+  limits request bodies to 100 MB and origin responses to 100 seconds. Large uploads and long
+  requests belong on `tailnet` or `direct`.
+- **Behind the tunnel, the visitor's address is only partly trustworthy.** The leftmost
+  entries of `X-Forwarded-For` come from the visitor. The shield reads the trusted one; an
+  app that reads the first entry can be fooled.
+- **Certificate names are public.** Certificate Transparency logs publish every hostname,
+  private ones included. Choose names that reveal nothing.
+- **The login cookie covers the whole domain.** Use a domain for this estate alone.
+- **`sso` means the admin group.** Only members of the `skadmin` group pass the gate.
+  Giving other people access to one app only needs an app-specific provider, which the kit
+  does not create yet.
+- **The default security headers include a Content Security Policy.** An app that loads
+  scripts or fonts from other sites is blocked until `skfence.SECURITY_HEADERS` is set
+  (an `overrides` entry in `estate.yml`).
+- **`private` trusts the whole tailnet,** including devices shared into it from other
+  tailnets and anything another node forwards. Restrict who may reach this machine's ports 80
+  and 443 with your tailnet's access rules, and do not share this node out.
+- **SSH.** In `direct`, SSH is open to the world unless you set `ssh.tailnet_only: true`
+  (needs Tailscale; do it only while connected over the tailnet).
+- **An app with `secret_env: true`** has its secret in its service definition, readable with
+  `docker service inspect`.
+- **The ACME token is readable by the edge's socket proxy.** That is why it can edit DNS in
+  one zone and nothing else.
+- **Add-on roles** from the wider catalog that lack the flat-hostname setting do not work on
+  a starter estate.
+- **Port 8082** (Traefik's health and metrics) is published on every interface by the
+  edge. The host firewall closes it. Keep the firewall on.
+- **Token-mode tunnels.** If you paste a tunnel token from the Cloudflare dashboard and the
+  API token lacks Tunnel Edit, the tunnel's ingress list is yours to enter and `doctor` cannot
+  verify it.
+- **Debian 12 and 32-bit ARM** are not supported.
+
+## Not yet proven
+
+- A full run from a blank machine against a live Cloudflare zone and a live tailnet. The lab
+  runs are offline, with a self-hosted Tailscale control server.
+- `sk-estate down` followed by `up` again, and resuming an `up` that was killed midway.
+- Behaviour across Docker upgrades. A reboot of the whole machine is recorded in the lab: all
+  services came back at full replicas and `doctor` passed, apart from the checks that need a
+  live Cloudflare zone and one known issue in the CrowdSec ban check.
+
+## Footprint (measured in the lab)
+
+Measured on one lab virtual machine with 4 CPUs, 5.8 GiB of RAM and a 40 GB disk, in two
+clean runs from a blank OS. The estate was the starter set: the edge, the shield, the gate, the
+door (a Cloudflare tunnel) and up to three small example apps. The runs used two lab-only
+patches for known issues, so they are close to, but not exactly, this release.
+
+| Measure | Result |
+|---|---|
+| First `up --execute` to healthy (image pulls and the host packages that `up` installs are included; creating the machine and `init` are not) | 658 s and 675 s |
+| RAM in use once healthy | 1.6 to 2.0 GiB |
+| Lowest free memory (free plus cache) during the first `up` | 3.9 GiB |
+| CPU during the first `up`, averaged | about 9% user, 3% system |
+| Load at idle | about 0.5 |
+| Disk used after `up` | 7.3 to 7.4 GiB on `/`, of which Docker 4.9 GiB and `/var/data` 92 MiB |
+
+The largest users of memory are the gate's server (about 470 to 690 MiB) and its worker
+(about 300 MiB).
+
+Not measured yet: growth over days of use, the time of each stage and of a re-run, `doctor`, and any
+machine smaller than the one above. The sizes `preflight` checks (warn below 4 CPUs, 4 GiB of
+RAM and 20 GiB free; refuse below 2 CPUs, 3 GiB and 10 GiB) are guard rails, and the numbers
+above fit inside the warning level.
+
+## Where to read more
+
+- [DESIGN.md](./DESIGN.md): why it is built this way, and every interface.
+- [tools/README.md](../../tools/README.md#sk-estate): every command, flag, check and exit code.
+- [v1/ansible/optional/skapp/README.md](../../v1/ansible/optional/skapp/README.md): the app file.
+- [v1/ansible/optional/skdoor/README.md](../../v1/ansible/optional/skdoor/README.md): the
+  Cloudflare door and token scopes.
+- [v1 service catalog](../v1-service-catalog.md): every service the kit uses.
