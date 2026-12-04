@@ -23,7 +23,7 @@ CFG = V1 / "ansible/core/skfence/src/config/skfence"
 HA_CFG = V1 / "ansible/core/skfenceha/src/config/skfenceha"
 ENVS = ["dev", "staging", "prod"]
 FALLBACK = ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
-TAILNET = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+TAILNET = ["198.51.100.0/24", "2001:db8:100::/48"]
 DROP = ["X-Forwarded-Host", "X-Forwarded-Uri", "X-Forwarded-Method", "X-Forwarded-Prefix",
         "X-Forwarded-Port", "X-Forwarded-Server", "X-Real-Ip"]
 SHARED_CHAINS = ["default-no-crowdsec", "default-no-error-pages", "error-pages-all",
@@ -169,7 +169,7 @@ def test_modes_match_skfenceha(mode):
 def test_dashboard_client_cidrs_add_a_clientip_clause_to_the_dashboard_routers_only(env):
     plain = routers(env)
     limited = routers(env, DASHBOARD_CLIENT_CIDRS=TAILNET)
-    clause = " && (ClientIP(`100.64.0.0/10`) || ClientIP(`fd7a:115c:a1e0::/48`))"
+    clause = " && (ClientIP(`198.51.100.0/24`) || ClientIP(`2001:db8:100::/48`))"
     for name in DASHBOARD_ROUTERS:
         assert limited[name]["rule"] == plain[name]["rule"] + clause
         assert limited[name]["rule"].startswith("Host(`")

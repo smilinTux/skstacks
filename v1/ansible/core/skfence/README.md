@@ -99,7 +99,8 @@ address list that is not a list of header names or CIDRs, a `SECURITY_HEADERS` t
 a map, or an `EXTRA_NETWORKS` entry without a valid name and subnet fails the run.
 
 A single-node estate behind a tunnel, gated by sksso (`<door subnet>` is the tunnel
-connector's own overlay):
+connector's own overlay; the tailnet ranges are the address ranges your tailnet hands
+out, by default Tailscale's IPv4 shared address space prefix and its IPv6 prefix):
 
 ```yaml
 skfence:
@@ -107,8 +108,8 @@ skfence:
   SHARED_CHAINS_ENABLED: true
   DASHBOARD_AUTH_MODE: sso
   DASHBOARD_HOST: traefik.example.com
-  DASHBOARD_CLIENT_CIDRS: [100.64.0.0/10, "fd7a:115c:a1e0::/48"]
-  PRIVATE_CLIENT_CIDRS: [100.64.0.0/10, "fd7a:115c:a1e0::/48"]
+  DASHBOARD_CLIENT_CIDRS: [<tailnet IPv4 range>, "<tailnet IPv6 range>"]
+  PRIVATE_CLIENT_CIDRS: [<tailnet IPv4 range>, "<tailnet IPv6 range>"]
   TRUSTED_PROXIES: [<door subnet>]
   DROP_FORWARDED_HEADERS: [X-Forwarded-Host, X-Forwarded-Uri, X-Forwarded-Method,
                            X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server, X-Real-Ip]

@@ -61,7 +61,7 @@ def _gate(tmp, env, skfence):
     return _run(tmp, _gate_pre_tasks(env), {"env": env, "skfence": skfence})
 
 
-TAILNET = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+TAILNET = ["198.51.100.0/24", "2001:db8:100::/48"]
 STARTER = {
     "SSO_MIDDLEWARE_ENABLED": True, "DASHBOARD_AUTH_MODE": "sso", "SHARED_CHAINS_ENABLED": True,
     "DASHBOARD_CLIENT_CIDRS": TAILNET,
