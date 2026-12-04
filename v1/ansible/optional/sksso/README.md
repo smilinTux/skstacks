@@ -102,11 +102,11 @@ sksso:
   email_password: "..."
   email_use_tls: false
   email_use_ssl: true
-  email_from: "..."                # may carry a display name: "NAM - Native Asset Management <sender@example.com>"
+  email_from: "..."                # may carry a display name: "Example Org <sender@example.com>"
                                    # (Gmail only accepts the authenticated account or a verified alias as the address)
 
   # branding pack under branding/ (optional, default off); see "Branding"
-  branding: nam
+  branding: skworld
 
   # GeoIP - optional, only rendered if both geoip vars below are set
   geoip_account_id: "..."
@@ -120,8 +120,8 @@ sksso:
 
 ## Branding
 
-Two packs ship: `nam` (below) and `skworld`. An instance can bring its own (see
-"Instance packs" below). A pack is optional parts only: the
+One pack ships: `skworld` (below). A pack that belongs to one instance lives in
+that instance's repo (see "Instance packs" below). A pack is optional parts only: the
 media dir is required, `templates/` and `nextcloud-theming.sh` are copied only when
 the pack has them, and a pack with `email.yml` gets the shared email set below.
 
@@ -141,7 +141,7 @@ on the controller. It writes `custom-templates/email/*.html|txt`, which override
 Authentik's stock `email/*.html` including `email/base.html`, so any stock
 template is covered as well. It also writes `media/public/<pack>/apply_email.py`
 and installs the `apply-email-branding [pack] [stack]` helper next to `deploy`.
-That helper (the skworld and nam `apply-branding` run it last) is idempotent and:
+That helper (a pack's `apply-branding` runs it last, as the skworld one does) is idempotent and:
 
 - points email stages at the shared templates by what they send (recovery, invite,
   confirmation) and sets the subjects from `email.yml`. Any other stage keeps its
@@ -186,28 +186,6 @@ Recovery email is sent through sksso's global email settings
 brand's logo, favicon, custom CSS and recovery flow in the admin UI, clear
 `recovery_flow` on the identification stage, and roll the emails back as above.
 
-### `branding: nam`
-
-`sksso.branding: nam` copies the NAM brand pack (`branding/nam/`) to shared
-storage on every deploy: logo, favicon, flow background and `nam.css` to
-`/var/data/sksso-<env>/media/public/nam/`, and renders the shared email set from
-`nam/email.yml` (NAM wording for invitations in `invite_intro`). The role
-also installs two helpers next to `deploy`:
-
-- `apply-branding [stack]` writes the brand into Authentik (idempotent, run
-  once after the stack is up): default brand title, logo, favicon, flow
-  background, custom CSS and dark UI theme, then runs `apply-email-branding nam`.
-  It never touches providers, flow logic or policies. Rollback: set the brand
-  fields back to `/static/dist/assets/...` defaults, and the emails as above.
-- `nextcloud-theming [stack] [media-dir]` runs `occ theming:config` (name,
-  slogan, color, logo, favicon, background) on the node hosting
-  `skhub-<env>_nextcloud`. No redeploy.
-
-The email sender display name comes from `sksso.email_from`; changing it needs
-a rolling update of `_server` and `_worker` (env change). The look is the
-NAMhub palette (teal `#00B4A0` on deep navy `#0D1A24`, leaf mark) restored from
-`namstacks/ansible/deployment/namhub-exapps/src/namhub-theme-notes.md`.
-
 ### Instance packs (`branding_dir`)
 
 A pack that belongs to one instance (its own logo, colours, wording) lives in
@@ -223,7 +201,24 @@ sksso:
 The directory has the same layout as a shipped pack: `media/` (required),
 `apply-branding.sh` (required), and optional `templates/`, `email.yml` (copy
 `branding/skworld/email.yml` and change the values; run
-`apply-email-branding <pack>` after the stack is up) and `nextcloud-theming.sh`. A relative `branding_dir` is resolved against the
+`apply-email-branding <pack>` after the stack is up) and `nextcloud-theming.sh`.
+
+The role installs the pack's helpers next to `deploy`:
+
+- `apply-branding [stack]` (from `apply-branding.sh`) writes the brand into Authentik
+  and is run once after the stack is up. Keep it idempotent, have it set only the
+  brand fields (title, logo, favicon, flow background, custom CSS, theme) and never
+  providers, flow logic or policies, and end it with `apply-email-branding <pack>`
+  when the pack has `email.yml`. `branding/skworld/apply-branding.sh` is the model.
+- `nextcloud-theming [stack] [media-dir]` (from `nextcloud-theming.sh`, only when the
+  pack has one) is for a pack that also themes Nextcloud: a script that runs
+  `occ theming:config` (name, slogan, color, logo, favicon, background) on the node
+  hosting `skhub-<env>_nextcloud`, with no redeploy.
+
+The email sender display name comes from `sksso.email_from`; changing it needs a
+rolling update of `_server` and `_worker` (env change).
+
+A relative `branding_dir` is resolved against the
 instance's inventory dir (`inventory_dir`, e.g. `envs/prod/`), never against the
 framework checkout, the same rule as skfence `EXTRA_DYNAMIC_FILES`.
 `sksso.branding` must be a plain name (letters, digits, `.`, `_`, `-`). Empty
