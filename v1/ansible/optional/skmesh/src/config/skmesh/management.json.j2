@@ -30,6 +30,17 @@
 {%- set _tbc = (_tbc_raw | string | lower) in ['true', 'yes', '1'] -%}
 {%- set _turn_domain = skmesh.TURN_DOMAIN | default('turn.' ~ _base_domain, true) -%}
 {%- set _stuns = skmesh.STUN_URIS | default(['stun:' ~ _turn_domain ~ ':3478']) -%}
+{#- ReverseProxy trust (see README "Reverse proxy trust"). NetBird reads the
+    client address from X-Forwarded-For / X-Real-Ip only when the connection
+    comes from a TrustedPeers prefix, and an EMPTY TrustedPeers means every
+    source (0.0.0.0/0 and ::/0), so any client could set its own address.
+    Default: the cloud-public-<env> overlay subnet from app_networks, the
+    network the Traefik routers reach management on (traefik.swarm.network).
+    skmesh.TRUSTED_PROXIES (list of CIDRs) replaces it; the playbook refuses
+    an empty result and a /0 prefix. TrustedHTTPProxies gets the same list,
+    so X-Forwarded-For is walked from the right past these hops. -#}
+{%- set _cloud_public = (app_networks | default([])) | selectattr('name', 'equalto', 'cloud-public-' ~ env) | selectattr('subnet', 'defined') | map(attribute='subnet') | list -%}
+{%- set _trusted_proxies = skmesh.TRUSTED_PROXIES if (skmesh.TRUSTED_PROXIES | default([], true) | length > 0) else _cloud_public -%}
 {
   "Stuns": [
 {% for _stun in _stuns %}
@@ -66,9 +77,9 @@
     "Password": null
   },
   "ReverseProxy": {
-    "TrustedHTTPProxies": [],
+    "TrustedHTTPProxies": {{ _trusted_proxies | list | tojson }},
     "TrustedHTTPProxiesCount": 0,
-    "TrustedPeers": ["0.0.0.0/0"]
+    "TrustedPeers": {{ _trusted_proxies | list | tojson }}
   },
   "DisableDefaultPolicy": false,
   "Datadir": "",

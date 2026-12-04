@@ -124,7 +124,7 @@
           - _alias_headers_strategy in ['keep', 'delete', 'reject']
         fail_msg: >-
           ERROR: skfenceha.ALIAS_HEADERS_STRATEGY must be keep, delete or reject
-          (got {{ skfenceha.ALIAS_HEADERS_STRATEGY | string }}). Default delete;
+          (got {{ _alias_headers_strategy }}). Default delete;
           see the skfenceha README, "Header name aliases".
         quiet: true
 

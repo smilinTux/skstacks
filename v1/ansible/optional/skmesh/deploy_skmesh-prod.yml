@@ -102,6 +102,31 @@
       tags:
         - networks
         - config
+    - name: Check skmesh.TRUSTED_PROXIES (management's reverse proxy trust)
+      # management.json renders this list (or, unset, the cloud-public-<env>
+      # subnet from app_networks) as ReverseProxy.TrustedPeers and
+      # TrustedHTTPProxies. NetBird treats an empty TrustedPeers as 0.0.0.0/0,
+      # so an empty result or a /0 prefix is refused. See README
+      # "Reverse proxy trust".
+      vars:
+        _tp_set: "{{ skmesh.TRUSTED_PROXIES | default([], true) }}"
+        _tp: "{{ _tp_set if (_tp_set | length > 0) else (app_networks | selectattr('name', 'equalto', 'cloud-public-' ~ env) | selectattr('subnet', 'defined') | map(attribute='subnet') | list) }}"
+      assert:
+        that:
+          - _tp_set is sequence and _tp_set is not string and _tp_set is not mapping
+          - _tp | length > 0
+          - _tp | map('string') | reject('match', '^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$|^[0-9A-Fa-f:]+/([0-9]{1,2}|1[01][0-9]|12[0-8])$') | list | length == 0
+          - _tp | map('string') | select('match', '.*/0$') | list | length == 0
+        fail_msg: >-
+          ERROR: skmesh.TRUSTED_PROXIES must be a YAML list of CIDRs (address/prefix,
+          never a /0) that Traefik reaches management from; unset, it is the
+          cloud-public-{{ env }} subnet from app_networks, which is missing here.
+          See the skmesh README "Reverse proxy trust".
+        quiet: true
+      tags:
+        - networks
+        - config
+        - templates
     - name: Deploying {{ app }}
       debug:
         msg: Running SKStacks deploy {{ app }} scripts...

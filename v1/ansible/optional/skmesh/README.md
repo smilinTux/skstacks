@@ -126,10 +126,61 @@ skmesh:
     - crowdsec-bouncer@file
 ```
 
-The bouncer fails closed: if it is down, peers cannot reach management, signal or
-the relay through Traefik, and logins fail. Put the operators' and the peers' usual
-ranges in `sksec.ALLOWLIST_CIDRS`. Peers already connected keep their WireGuard
-tunnels.
+What happens when CrowdSec is unavailable depends on sksec's `BOUNCER_MODE`
+(sksec README, "Bouncer mode"):
+
+- `plugin` (the default since v2.26.39): `crowdsec-bouncer@file` is the CrowdSec
+  bouncer plugin inside Traefik, in stream mode. With the default
+  `BOUNCER_UPDATE_MAX_FAILURE: -1` it fails open: a LAPI outage keeps the last
+  decision list enforced and never refuses traffic, so peers keep reaching
+  management, signal and the relay. A whole number N there fails closed after N
+  failed pulls instead.
+- `forwardauth` (the fallback container): fails closed. If the bouncer is down,
+  peers cannot reach management, signal or the relay through Traefik, and logins
+  fail.
+
+In both modes a ban is enforced: a peer or operator address that CrowdSec bans is
+refused like any other client. Put the operators' and the peers' usual ranges in
+`sksec.ALLOWLIST_CIDRS`. Peers already connected keep their WireGuard tunnels.
+
+## Reverse proxy trust (`TRUSTED_PROXIES`)
+
+Peers reach management through Traefik, so management reads the client address
+from `X-Forwarded-For` (or `X-Real-Ip`). NetBird only does that for connections
+from `ReverseProxy.TrustedPeers`, and since NetBird v0.79 an empty `TrustedPeers`
+means every source (`0.0.0.0/0` and `::/0`). The framework used to render
+`TrustedPeers: ["0.0.0.0/0"]`, so any client (one connecting straight to the
+published gRPC port 33073, for example) could send its own `X-Forwarded-For` and
+claim any address as the peer's connection IP, which geolocation posture checks
+read. NetBird's
+upgrade notes ("reverseProxy.trustedPeers") say to set both `trustedHTTPProxies`
+and `trustedPeers` to the reverse proxy's address or network.
+
+`management.json` therefore renders `TrustedPeers` and `TrustedHTTPProxies` as the
+same list:
+
+- unset (default): the `cloud-public-<env>` subnet from the play's network list
+  (`skmesh_<env>_networks`, default `172.16.200.0/24` in prod, `172.16.202.0/24`
+  in dev; `shared/networks`). That is the overlay the Traefik routers reach
+  management on (`traefik.swarm.network`). A connection from anywhere else is
+  taken at its own address, and its forwarded headers are ignored.
+- `skmesh.TRUSTED_PROXIES` (list of CIDRs) replaces it, for an estate whose
+  `cloud-public-<env>` was created with another subnet (check with
+  `docker network inspect cloud-public-<env> --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'`)
+  or that sits behind a tunnel or CDN (add the edge's ranges, so its hop in
+  `X-Forwarded-For` is skipped too).
+
+`TrustedHTTPProxiesCount` stays 0: NetBird walks `X-Forwarded-For` from the right
+and takes the first address outside the list, which with Traefik's default (it
+replaces `X-Forwarded-For` from an untrusted client) is the real client. The play
+refuses a list that is empty, is not CIDRs, or holds a `/0`. management restarts
+on every skmesh deploy, so a change applies on the next one.
+
+```yaml
+skmesh:
+  TRUSTED_PROXIES:
+    - 172.16.200.0/24
+```
 
 ## 503 while a backend is down (Traefik fallback router)
 
@@ -323,6 +374,7 @@ skmesh:
   STUN_URIS: []                  # default [stun:turn.<base>:3478]
   TURN_TIME_BASED_CREDENTIALS: false   # default true with DEPLOY_COTURN
   MANAGEMENT_IMAGE: ""           # SIGNAL_IMAGE, RELAY_IMAGE, POSTGRES_IMAGE, POSTGRES_BACKUP_IMAGE likewise
+  TRUSTED_PROXIES: []            # CIDRs management trusts X-Forwarded-For from; empty = cloud-public-<env> subnet (see "Reverse proxy trust")
   TURN_MAX_PORT: "65535"
   TURN_MIN_PORT: "49152"
   TURN_REALM: "skmesh."
