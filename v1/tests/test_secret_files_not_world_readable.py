@@ -24,6 +24,7 @@ bind-mounted into a container that runs as a non-root user keeps group read
 Proven non-secret files are listed in ALLOWED with the reason.
 """
 import glob
+import json
 import pathlib
 import re
 
@@ -82,6 +83,38 @@ def _basename(value):
 
 def _regex_replace(value, pattern, repl=""):
     return re.sub(pattern, repl, str(value))
+
+
+def _regex_search(value, pattern, *args, **kwargs):
+    # Ansible's `regex_search`: no match gives None; with no group argument the
+    # whole match; with `'\\1'`-style or `\\g<name>` arguments a list of those groups.
+    flags = re.I if kwargs.get("ignorecase") else 0
+    if kwargs.get("multiline"):
+        flags |= re.M
+    m = re.search(pattern, str(value), flags)
+    if not m:
+        return None
+    if not args:
+        return m.group()
+    groups = []
+    for arg in args:
+        g = re.match(r"\\(\d+)$|\\g<(\w+)>$", str(arg))
+        groups.append(m.group(int(g[1]) if g and g[1] else (g[2] if g else arg)))
+    return groups
+
+
+def _b64decode(value, encoding="utf-8"):
+    import base64
+    if not isinstance(value, (str, bytes)):  # an undefined value, as under this walker's lenient mode
+        return ""
+    return base64.b64decode(value).decode(encoding)
+
+
+def _combine(*dicts, **kwargs):
+    out = {}
+    for d in dicts:
+        out.update(d)
+    return out
 
 
 def _product(a, b):
@@ -149,7 +182,8 @@ def _env(native=False):
     cls = jinja2.nativetypes.NativeEnvironment if native else jinja2.Environment
     env = cls(undefined=_LenientUndefined)
     env.filters.update(basename=_basename, regex_replace=_regex_replace, product=_product, bool=_bool,
-                       difference=_difference)
+                       difference=_difference, regex_search=_regex_search, b64decode=_b64decode,
+                       combine=_combine, from_yaml=yaml.safe_load, from_json=json.loads, to_json=json.dumps)
     return env
 
 
