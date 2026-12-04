@@ -108,7 +108,7 @@
       set_fact:
         ska_host: "{{ skai.HOSTNAME | default('skai' + ('' if env == 'prod' else '-' + env) + '.' + ska_base_domain, true) }}"
         ska_oidc_client_id: "{{ skai.OIDC_CLIENT_ID | default(skai.AUTHENTIK_TILE_SLUG | default(app, true), true) | string }}"
-        ska_oidc_sso_host: "{{ skai.OIDC_SSO_HOST | default('sso' ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ (skai.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skai.DOMAIN | default(domain)), true) | string }}"
+        ska_oidc_sso_host: "{{ skai.OIDC_SSO_HOST | default('sso' ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ ska_base_domain, true) | string }}"
       tags: [always]
 
     - name: Resolve the OIDC discovery URL

@@ -213,7 +213,7 @@ skai:
   USERS_GROUP: skai-users           # Authentik group that may sign in; default allowed_groups of every corpus
   USER_GROUPS: []                   # default [USERS_GROUP]; groups Open WebUI lets in ("*": leave it to Authentik)
   OIDC_CLIENT_ID: ""                # default AUTHENTIK_TILE_SLUG, else skai
-  OIDC_SSO_HOST: ""                 # default sso[-<env>].<cluster>.<domain>
+  OIDC_SSO_HOST: ""                 # default sso[-<env>].<base domain> (follows CLOUDFLARED, like the skai host)
   OIDC_DISCOVERY_URL: ""            # full override
   OIDC_PROVIDER_NAME: ""            # login button label, default "SKStack SSO"
   PROVISIONER_EMAIL: ""             # default skai-provisioner@<DOMAIN>
