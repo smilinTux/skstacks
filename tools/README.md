@@ -220,8 +220,65 @@ Read-only API calls cannot prove write permission, so `cf.tunnel_access` and
 
 ### up
 
-Not implemented yet (SE-06b). `sk-estate up` currently exits 70 with
-"not implemented in this release".
+```
+sk-estate up [--execute] [--only STEP]... [--from STEP]
+```
+
+Builds the estate on this machine, one step at a time, and checks each step before it goes
+on. **Without `--execute` it is a dry run**: it reads the host (`docker info`, `nft list`,
+the Tailscale facts file, read-only Cloudflare GETs), renders the role vaults in memory and
+writes only a masked diff per role into the run directory (`.sk-estate/runs/<UTC>-plan/plan/`).
+It changes nothing else, not even `state.json`. With `--execute` it does the work. It runs
+`ansible-playbook` itself, from the instance's controller venv, with the instance inventory,
+`--vault-password-file` and `-e skstacks_vault_dir=<instance>/v1/ansible`; it does **not** call
+`skstacks-deploy`.
+
+| Step id | What it does | It is done when |
+|---|---|---|
+| `preflight` | the preflight checks | no check fails |
+| `host.packages` | apt: `ca-certificates curl gnupg git python3-venv python3-yaml nftables logrotate` | `dpkg -s` finds each |
+| `controller` | the controller venv and collections | `ansible-playbook --version` and the collection list equal the pins |
+| `render` | the inventory and every role vault, from `estate.yml`, `apps/` and `secrets.vault.yml` | each vault decrypts to what was rendered; `ansible-inventory --list` parses |
+| `docker` | Docker's apt repo (its signing key fingerprint is checked), `docker-ce`, enabled | `docker info` says 25.0 or later |
+| `swarm` | `docker swarm init --advertise-addr <default route IPv4>` (plus `--default-addr-pool` when `swarm.default_addr_pool` is set) | one node, manager, active |
+| `datadir` | `/var/data/{config,runtime,logs}`, root, 0755 | present |
+| `tailnet` | sktailnet (when `tailscale.enabled`) | `Running`, address inside `private_client_cidrs`; a pending login is exit 75 |
+| `firewall` | skhostfw (when `firewall.enabled`); refuses a change that would cut the SSH session you are on | the live table lists exactly like `/etc/skhostfw/skhostfw.nft` loaded in a throwaway namespace |
+| `edge` | skfence with CrowdSec off | `skfence-prod_traefik` 1/1, `:8082/ping` OK, HTTPS on 127.0.0.1 answers |
+| `shield` | sksec | `sksec-prod_crowdsec` 1/1 and its local API answers |
+| `gate` | sksso | server, worker, postgres, redis running; `curl -k --resolve sso.<domain>:443:127.0.0.1` gives 200 through the edge on the health URL and the probe's flow URL (no DNS exists yet) |
+| `gate.admin` | adds the bootstrap user `akadmin` to the admin group (`skadmin`) through `ak shell` in the worker | the membership query says member |
+| `edge.final` | skfence again with CrowdSec on | the `default` chain names the bouncer, the bouncer has pulled, a `default@file` route answers 200 |
+| `door` | skdoor (`tunnel` or `dns`); the vault now holds every app at its effective visibility and the tailnet address | connector 1/1 and ready, and `cf_api.py status` says ingress and DNS equal the plan |
+| `apps` | skapp per `apps/*.yml`; an app with no file is removed | each app runs (or its host port listens) and the edge treats it as its visibility says: `sso` redirects to the gate, `public` answers, `private` and `private-sso` answer 404 to a non-tailnet client |
+| `verify` | a final sweep | every service at full replicas, the gate and every app answer |
+
+Effective visibility and hostnames come from the framework's own
+`v1/ansible/optional/skapp/app_schema.py` (`effective_visibility`, `fqdn`), the same functions
+the play uses.
+
+- **Resumable.** Progress is `.sk-estate/state.json` (root 0600, written after every step, no
+  secret in it). A step is skipped when it is `done`, its fingerprint (the role's rendered
+  plaintext, the framework commit and the step's code version) is unchanged and its check still
+  passes. Kill the run anywhere and run `up --execute` again: it resumes. Delete the file and
+  everything is redone (each step is idempotent). `--only STEP` (repeatable) runs just those
+  steps, `--from STEP` runs that step and all after it; the two cannot be combined (exit 64).
+- **One run at a time.** An `fcntl.flock` on `.sk-estate/lock`: a second `--execute`, or a dry
+  run while one executes, exits 75 and names the holder. Two dry runs may overlap.
+- **Where output goes.** Playbook output goes to `.sk-estate/runs/<UTC>-up/<step>.log` (0600), not
+  the terminal; `commands.log` there lists every command. A failing step prints the cause, the
+  log path and the exact command that resumes (`sk-estate up --execute --from <step>`).
+- **Secrets.** They come from the instance vault only and reach a child process by file or
+  environment, never an argument: the vault password by `--vault-password-file`, the Cloudflare
+  token for the status check as `CF_API_TOKEN` in that one child's environment, and no
+  `SK_ESTATE_*` variable at all. Every known secret value is also masked in anything shown or
+  stored.
+- **Exit codes.** 0 done (or a dry run shown); 1 a step failed (state saved); 64 usage; 65 bad
+  data (an invalid app file, a corrupt state file); 69 the pinned framework lacks a role; 75
+  another run holds the lock, or a human action is pending (`needs_human`:
+  `{"kind": "tailscale_login", "url": "..."}`); 77 not root; 78 no instance.
+- `--json` adds `execute`, `changes` (steps that changed the host; 0 on an unchanged re-run) and
+  `run_dir`. `summary` counts `pass` (done or changed), `fail`, and `skip` (skipped, planned, pending).
 
 ### doctor, status, app, down
 
@@ -239,7 +296,7 @@ Not implemented yet (SE-06c): `doctor`, `status`, `app add|list|secret set`, `do
 | 65 | invalid data (`estate.yml`, answers that are wrong or contradict the instance, a missing required secret) |
 | 69 | host unsupported or a prerequisite missing (Python, git, venv, PyYAML, or no skapp validator in the framework) |
 | 70 | internal error, or the subcommand is not implemented in this release |
-| 75 | try again later (reserved for `up`) |
+| 75 | try again later: another run holds the lock, or a human action is pending (`up`) |
 | 77 | not root |
 | 78 | no instance at `--instance` (run `init`) |
 
