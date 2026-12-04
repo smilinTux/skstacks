@@ -105,8 +105,9 @@ def test_user_supplied_image_lines_are_guarded_by_the_app_schema():
         for pinned in ("nginx:1.27.0", "nginx@sha256:" + "a" * 64):
             assert schema.validate(dict(base, image=pinned), "demo") == [], pinned
         # and the play refuses to render when validation fails
-        play = (role / "deploy_skapp-prod.yml").read_text()
-        assert "(skapp_check.stdout | from_json).ok | bool" in play
+        for env in ("dev", "staging", "prod"):
+            play = (role / f"deploy_{svc}-{env}.yml").read_text()
+            assert "(skapp_check.stdout | from_json).ok | bool" in play, env
 
 
 def test_instance_pinned_images_are_guarded_and_alone():

@@ -55,7 +55,8 @@ KNOWN_KEYS = (
 CONTAINER_ONLY = ("secrets", "secret_env", "volumes", "command", "replicas")
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}[a-z0-9]$")
-LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+# One DNS label, at most 63 characters minus the longest env suffix ("-staging").
+LABEL_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,53}[a-z0-9])?")
 ENV_KEY_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 SECRET_WORDS = ("password", "secret", "token", "key")
 SUBDIR_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -67,8 +68,16 @@ TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 REPO_RE = re.compile(r"^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*$")
 CONTAINER_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]*$")
 
+# Ports a host app may never route to: Docker, Swarm, Traefik's ping and metrics, node exporter.
+FRAMEWORK_PORTS = (2375, 2376, 2377, 4789, 7946, 8082, 9100)
+
 # Names no app may take: they are the framework's own hostnames and roles.
 RESERVED_NAMES = ("sso", "traefik", "www", "capauth")
+
+# Client ranges a private rule may never include: the Swarm and Docker address pools (tunnel
+# visitors reach Traefik from the connector's overlay address), loopback and link-local.
+UNSAFE_CLIENT_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10"))
 
 # Defaults (kept next to the rules so the play and the docs have one place to look).
 DEFAULT_RESOURCES = {"cpus": "0.50", "memory": "512M"}
@@ -102,15 +111,15 @@ def _split_image(image: str):
     ref, digest = image, None
     if "@" in ref:
         ref, _, digest = ref.partition("@")
-        if not DIGEST_RE.match(digest):
+        if not DIGEST_RE.fullmatch(digest):
             return None
     tag = None
     last = ref.rsplit("/", 1)[-1]
     if ":" in last:
         ref, _, tag = ref.rpartition(":")
-        if not TAG_RE.match(tag):
+        if not TAG_RE.fullmatch(tag):
             return None
-    if not REPO_RE.match(ref):
+    if not REPO_RE.fullmatch(ref):
         return None
     return ref, tag, digest
 
@@ -122,7 +131,7 @@ def _tag_is_floating(tag: str) -> bool:
         return True
     if not any(ch.isdigit() for ch in tag):
         return True
-    return re.match(r"^\D*\d+(-\w+)?$", tag) is not None
+    return re.fullmatch(r"\D*\d+(-\w+)?", tag) is not None
 
 
 def _image_errors(image) -> list:
@@ -164,9 +173,9 @@ def _volume_errors(volumes) -> list:
             errors.append(f"volumes: {vol!r} must be '<subdir>:<container path>' or '<subdir>:<container path>:ro'")
             continue
         subdir, path = bits[0], bits[1]
-        if not SUBDIR_RE.match(subdir) or subdir in (".", "..") or ".." in subdir:
+        if not SUBDIR_RE.fullmatch(subdir) or subdir in (".", "..") or ".." in subdir:
             errors.append(f"volumes: subdir {subdir!r} must match {SUBDIR_RE.pattern} and hold no '..'")
-        if not CONTAINER_PATH_RE.match(path) or ".." in path.split("/") or path == "/":
+        if not CONTAINER_PATH_RE.fullmatch(path) or ".." in path.split("/") or path == "/":
             errors.append(f"volumes: container path {path!r} must be an absolute path with no '..'")
         if path in seen:
             errors.append(f"volumes: container path {path!r} is mounted twice")
@@ -181,11 +190,11 @@ def _resources_errors(resources) -> list:
     if "cpus" in resources:
         cpus = resources["cpus"]
         text = str(cpus) if isinstance(cpus, (int, float)) and not isinstance(cpus, bool) else cpus
-        if not isinstance(text, str) or not CPUS_RE.match(text) or float(text) <= 0:
-            errors.append("resources.cpus: must be a positive number, for example \"0.50\"")
+        if not isinstance(text, str) or not CPUS_RE.fullmatch(text) or float(text) < 0.01:
+            errors.append("resources.cpus: must be a number of at least 0.01, for example \"0.50\"")
     if "memory" in resources:
         mem = resources["memory"]
-        if not isinstance(mem, str) or not MEMORY_RE.match(mem):
+        if not isinstance(mem, str) or not MEMORY_RE.fullmatch(mem):
             errors.append("resources.memory: must look like 512M or 1G")
     return errors
 
@@ -206,7 +215,7 @@ def validate(data, stem: str) -> list:
         errors.append(f"schema: must be {SCHEMA_VERSION}")
 
     name = data.get("name")
-    if not isinstance(name, str) or not NAME_RE.match(name):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         errors.append("name: required, lower case letters, digits and '-', 2 to 32 characters, "
                       "starting with a letter and not ending with '-'")
     else:
@@ -235,18 +244,23 @@ def validate(data, stem: str) -> list:
     elif not _is_int(port) or not 1 <= port <= 65535:
         errors.append("port: must be an integer from 1 to 65535")
 
+    if kind == "host" and _is_int(port) and port in FRAMEWORK_PORTS:
+        errors.append(f"port: {port} is a framework or Docker port, a host app may not take it")
+
     visibility = data.get("visibility", "sso")
     if visibility not in VISIBILITIES:
         errors.append("visibility: must be one of " + ", ".join(VISIBILITIES))
 
     if "hostname" in data:
         host = data["hostname"]
-        if not isinstance(host, str) or not LABEL_RE.match(host):
-            errors.append("hostname: must be one DNS label (lower case letters, digits and '-')")
+        if not isinstance(host, str) or not LABEL_RE.fullmatch(host):
+            errors.append("hostname: must be one DNS label (lower case letters, digits and '-', at most 55 characters)")
+        elif host in RESERVED_NAMES or host in framework_role_names():
+            errors.append(f"hostname: {host!r} is reserved (a framework hostname or role name)")
 
     if "health" in data:
         health = data["health"]
-        if not isinstance(health, str) or not HEALTH_RE.match(health):
+        if not isinstance(health, str) or not HEALTH_RE.fullmatch(health):
             errors.append("health: must be a path starting with '/' (no spaces or quotes)")
 
     env = data.get("env", {})
@@ -254,7 +268,7 @@ def validate(data, stem: str) -> list:
         errors.append("env: must be a mapping of NAME to string value")
         env = {}
     for key, value in env.items():
-        if not isinstance(key, str) or not ENV_KEY_RE.match(key):
+        if not isinstance(key, str) or not ENV_KEY_RE.fullmatch(key):
             errors.append(f"env: key {key!r} must match {ENV_KEY_RE.pattern}")
             continue
         if _looks_secret(key):
@@ -273,7 +287,7 @@ def validate(data, stem: str) -> list:
     if isinstance(secrets, list) and all(isinstance(s, str) for s in secrets):
         seen = set()
         for var in secrets:
-            if not ENV_KEY_RE.match(var):
+            if not ENV_KEY_RE.fullmatch(var):
                 errors.append(f"secrets: {var!r} must match {ENV_KEY_RE.pattern}")
                 continue
             if var in seen:
@@ -346,10 +360,29 @@ def effective_visibility(visibility, tailnet_only, private_cidrs):
                           "(this estate has no private network)")
         for cidr in cidrs:
             try:
-                ipaddress.ip_network(str(cidr), strict=False)
+                net = ipaddress.ip_network(str(cidr), strict=False)
             except ValueError:
                 return None, f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} is not a network"
+            if net.prefixlen == 0:
+                return None, f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} matches every address, a private app would be public"
+            for bad in UNSAFE_CLIENT_NETS:
+                if net.version == bad.version and net.overlaps(bad):
+                    return None, (f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} overlaps {bad}, where the tunnel "
+                                  "connector, Docker networks and the node itself live: a request from there "
+                                  "would pass the private rule")
     return effective, None
+
+
+def fqdn(label, env, cloudflared, domain, cluster=None) -> str:
+    """The app's hostname (DESIGN D1). ``label`` is the app file's ``hostname``, or its ``name``.
+
+    ``cloudflared`` true gives ``<label>.<domain>`` (one label under the zone); otherwise
+    ``<label>.<cluster>.<domain>``. Outside ``prod`` the label gets ``-<env>``. ``cluster`` is
+    only used when ``cloudflared`` is false."""
+    host = label + ("" if env == "prod" else "-" + env)
+    if cloudflared:
+        return f"{host}.{domain}"
+    return f"{host}.{cluster}.{domain}"
 
 
 def _truthy(text: str) -> bool:
@@ -367,6 +400,10 @@ def main(argv=None) -> int:
     parser.add_argument("app_file")
     parser.add_argument("--tailnet-only", default="false")
     parser.add_argument("--private-cidrs", default="[]", help="JSON list of private client CIDRs")
+    parser.add_argument("--env", default="prod")
+    parser.add_argument("--cloudflared", default="false")
+    parser.add_argument("--domain", default="")
+    parser.add_argument("--cluster", default="")
     args = parser.parse_args(argv)
     try:
         cidrs = json.loads(args.private_cidrs)
@@ -393,8 +430,11 @@ def main(argv=None) -> int:
         effective, err = effective_visibility(data.get("visibility", "sso"), _truthy(args.tailnet_only), cidrs)
         if err:
             errors.append(err)
+    host = None
+    if not errors and args.domain:
+        host = fqdn(data.get("hostname", data["name"]), args.env, _truthy(args.cloudflared), args.domain, args.cluster)
     result = {"ok": not errors, "errors": errors, "warnings": [] if errors else warnings(data),
-              "effective": effective}
+              "effective": effective, "fqdn": host}
     print(json.dumps(result))
     return 0 if result["ok"] else 1
 

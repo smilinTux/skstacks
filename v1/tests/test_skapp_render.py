@@ -246,12 +246,30 @@ def test_a_secret_name_changes_with_its_value_and_not_otherwise(tmp_path):
     assert "test-token-not-real" not in name("test-token-not-real-1")
 
 
-def test_secret_env_is_an_opt_in_that_adds_plain_entries(tmp_path):
+ENV_FILE = "Write the secret_env env file (root only, never logged; the stack file only names it)"
+
+
+def test_secret_env_is_an_opt_in_that_uses_a_root_only_env_file_not_the_stack_file(tmp_path):
     off = Deployment(tmp_path, container(secrets=["DB_PASSWORD"]), APP_VAULT).run()
+    assert "env_file" not in off.compose()["services"]["app"]
     assert "DB_PASSWORD" not in off.compose()["services"]["app"]["environment"]
-    on = Deployment(tmp_path, container(secrets=["DB_PASSWORD"], secret_env=True), APP_VAULT).run()
-    env = on.compose()["services"]["app"]["environment"]
-    assert env["DB_PASSWORD"] == "test-token-not-real-1" and env["DB_PASSWORD_FILE"] == "/run/secrets/DB_PASSWORD"
+    on = Deployment(tmp_path, container(secrets=["DB_PASSWORD", "API_KEY"], secret_env=True), APP_VAULT).run()
+    svc = on.compose()["services"]["app"]
+    assert svc["env_file"] == ["/var/data/config/skapp-prod/notes/secrets.env"]
+    assert svc["environment"]["DB_PASSWORD_FILE"] == "/run/secrets/DB_PASSWORD"
+    assert "DB_PASSWORD" not in svc["environment"]
+    # the pre-pull and skpatch steps read the stack file: it must never hold a value
+    assert "test-token-not-real" not in on.compose_text()
+    body = on.secret_env_file()
+    assert "DB_PASSWORD=test-token-not-real-1\n" in body and "API_KEY=test-token-not-real-2\n" in body
+    task = on.tasks[ENV_FILE]
+    assert task["no_log"] is True and task["copy"]["mode"] == "0600" and task["copy"]["owner"] == "root"
+
+
+def test_a_multi_line_secret_is_refused_for_secret_env(tmp_path):
+    vault = {"apps": {"notes": {"secrets": {"DB_PASSWORD": "a\nb"}}}}
+    dep = Deployment(tmp_path, container(secrets=["DB_PASSWORD"], secret_env=True), vault).run()
+    assert dep.fail_for("Refuse a secret value an env file cannot carry (secret_env only)")
 
 
 def test_no_secret_value_is_in_the_command_or_any_label_by_default(tmp_path):
@@ -288,17 +306,19 @@ def test_no_secret_value_reaches_a_shell_command_or_a_logged_task():
         "Refuse a missing or empty secret (names only are shown)",
         "Refuse a command that carries a secret value",
         "Write the app's secret files (root only, never logged)",
+        "Refuse a secret value an env file cannot carry (secret_env only)",
+        ENV_FILE,
     }
     for name in ("Resolve this app's secret values", "Refuse a command that carries a secret value",
-                 "Write the app's secret files (root only, never logged)"):
+                 "Write the app's secret files (root only, never logged)", ENV_FILE,
+                 "Refuse a secret value an env file cannot carry (secret_env only)"):
         assert tasks[name]["no_log"] is True, name
     for name, task in tasks.items():
         body = task.get("shell")
         text = body if isinstance(body, str) else (body or {}).get("cmd", "") if isinstance(body, dict) else ""
         assert "secret_values" not in text and ".apps" not in text, name
-    stack = tasks["Render the stack file (it can carry secret values with secret_env, so root only)"]
+    stack = tasks["Render the stack file (it holds no secret value, the pre-pull and skpatch steps read it)"]
     assert stack["ansible.builtin.template"]["mode"] == "0600"
-    assert "secret_env" in str(stack["no_log"])
     copy = tasks["Write the app's secret files (root only, never logged)"]["copy"]
     assert copy["mode"] == "0600" and copy["owner"] == "root"
 
@@ -366,11 +386,16 @@ def test_the_play_runs_the_validator_from_its_own_directory():
 
 
 def test_no_other_role_is_touched_or_references_skapp():
+    """Only skfence may name skapp, and only for its reserved route prefix (SE-01)."""
     ansible = ROLE.parents[1]
+    allowed = re.compile(r"skapp-|SKAPP_ROUTES_ENABLED")
     for path in ansible.glob("*/*/deploy_*.yml"):
         if path.parent.name == "skapp":
             continue
-        assert "skapp" not in path.read_text(), path
+        lines = [ln for ln in path.read_text().splitlines() if "skapp" in ln.lower()]
+        if path.parent.name == "skfence":
+            lines = [ln for ln in lines if not allowed.search(ln)]
+        assert not lines, (path, lines)
 
 
 def test_only_skapp_uses_the_render_gates_extra_args_files():
@@ -384,3 +409,54 @@ def test_the_default_private_networks_live_only_in_the_roles_defaults_file():
     text = (ROLE / "deploy_skapp-prod.yml").read_text()
     assert "default(skapp_default_private_cidrs)" in text and "vars/defaults.yml" in text
     assert not hasattr(load_schema(), "DEFAULT_PRIVATE_CIDRS")
+
+
+# ------------------------------------------------------------ review round: hostnames, defence in depth
+DEPTH = "Refuse a visibility the estate's settings would weaken (defence in depth)"
+
+
+@pytest.mark.parametrize("vis", list(MAPPING))
+def test_defence_in_depth_accepts_every_consistent_deployment(tmp_path, vis):
+    assert Deployment(tmp_path, container(visibility=vis), VAULT).run().fail_for(DEPTH) is None
+    assert Deployment(tmp_path, container(visibility="sso"), dict(VAULT, TAILNET_ONLY=True)).run().fail_for(DEPTH) is None
+
+
+def test_defence_in_depth_refuses_a_weakened_effective_visibility(tmp_path):
+    dep = Deployment(tmp_path, container(visibility="private"), VAULT).run()
+    dep.ctx["skapp_effective"] = "sso"
+    assert dep.fail_for(DEPTH)
+    dep = Deployment(tmp_path, container(visibility="sso"), dict(VAULT, TAILNET_ONLY=True)).run()
+    dep.ctx["skapp_effective"] = "sso"
+    assert dep.fail_for(DEPTH)
+    dep = Deployment(tmp_path, container(visibility="private"), VAULT).run()
+    dep.ctx["skapp_rule"] = "Host(`notes.example.com`)"
+    assert dep.fail_for(DEPTH)
+
+
+def test_the_fqdn_comes_from_the_validator(tmp_path):
+    assert load_schema().fqdn("wiki", "dev", True, "example.com") == "wiki-dev.example.com"
+    assert load_schema().fqdn("wiki", "prod", False, "example.com", "web-01") == "wiki.web-01.example.com"
+    text = (ROLE / "deploy_skapp-prod.yml").read_text()
+    assert "skapp_fqdn: \"{{ (skapp_check.stdout | from_json).fqdn }}\"" in text
+
+
+def test_the_middleware_check_reads_only_middlewares_yml():
+    body = tasks_named()["Check skfence defines every middleware this app's router names"]["shell"]
+    assert '"$dir/middlewares.yml"' in body and '"$dir"/*.yml' not in body
+
+
+def test_a_gateway_that_is_loopback_or_link_local_is_refused():
+    task = tasks_named()["Refuse a gateway that is not an IPv4 address"]["assert"]
+    env = __import__("skapp_support")._env(True)
+    def ok(addr):
+        return all(env.from_string("{{ " + c + " }}").render(skapp_gateway=addr) for c in task["that"])
+    assert ok("198.51.100.1") and ok("172.18.0.1")
+    for bad in ("127.0.0.1", "169.254.1.1", "0.0.0.0", "::1", "fe80::1", "198.51.100.1\n", "256.1.1.1", "224.0.0.1", "x"):
+        assert not ok(bad), bad
+
+
+def test_skapp_app_must_match_to_the_end_of_the_string():
+    cond = tasks_named()["Validate the inputs of this run"]["assert"]["that"][1]
+    env = __import__("skapp_support")._env(True)
+    assert env.from_string("{{ " + cond + " }}").render(skapp_app="notes")
+    assert not env.from_string("{{ " + cond + " }}").render(skapp_app="notes\n")

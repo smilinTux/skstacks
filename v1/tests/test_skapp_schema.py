@@ -258,7 +258,7 @@ def run(args, **kw):
 def test_cli_accepts_the_sample_and_reports_the_effective_visibility():
     proc = run([str(FIXTURES / "whoami.yml")])
     out = json.loads(proc.stdout)
-    assert proc.returncode == 0 and out == {"ok": True, "errors": [], "warnings": [], "effective": "sso"}
+    assert proc.returncode == 0 and out == {"ok": True, "errors": [], "warnings": [], "effective": "sso", "fqdn": None}
 
 
 def test_cli_applies_the_tailnet_rule(tmp_path):
@@ -307,3 +307,70 @@ def test_the_module_imports_without_ansible_or_pyyaml_and_has_no_side_effects():
     )
     proc = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert proc.stdout.strip() == "ok", proc.stderr
+
+
+# ------------------------------------------------------------ review round
+@pytest.mark.parametrize("host_label", ["sso", "traefik", "www", "capauth", "skfence", "sksso"])
+def test_a_reserved_hostname_is_refused_even_when_the_name_is_free(host_label):
+    assert has(errs(container(hostname=host_label)), "hostname:") and has(errs(container(hostname=host_label)), "reserved")
+
+
+def test_hostname_is_capped_so_the_longest_env_suffix_still_fits_a_label():
+    assert errs(container(hostname="h" * 55)) == []
+    assert has(errs(container(hostname="h" * 56)), "hostname:")
+
+
+@pytest.mark.parametrize("field,value", [("name", "notes\n"), ("hostname", "wiki\n"), ("health", "/up\n"),
+                                         ("env", {"A\n": "x"}), ("secrets", ["A\n"])])
+def test_a_trailing_newline_never_passes_a_pattern(field, value):
+    data = container(**{field: value})
+    stem = "notes\n" if field == "name" else "notes"
+    assert S.validate(data, stem)
+
+
+def test_volume_subdir_and_resources_reject_a_trailing_newline():
+    assert S.validate(container(volumes=["data\n:/data"]), "notes")
+    assert S.validate(container(resources={"memory": "512M\n"}), "notes")
+    assert S.validate(container(resources={"cpus": "1\n"}), "notes")
+
+
+def test_cpus_has_a_floor():
+    assert errs(container(resources={"cpus": "0.01"})) == []
+    assert has(errs(container(resources={"cpus": "0.001"})), "resources.cpus")
+
+
+@pytest.mark.parametrize("port", [2375, 2376, 2377, 4789, 7946, 8082, 9100])
+def test_a_host_app_may_not_take_a_framework_port(port):
+    assert has(errs(host(port=port)), "framework or Docker port")
+    assert errs(container(port=port)) == []
+
+
+@pytest.mark.parametrize("cidr", ["0.0.0.0/0", "::/0", "10.0.0.0/8", "10.1.2.0/24", "172.16.0.0/12", "172.20.0.0/16",
+                                  "172.16.0.0/10", "0.0.0.0/1", "127.0.0.1/32", "169.254.0.0/16", "::1/128", "fe80::/10"])
+def test_private_client_ranges_that_would_admit_the_tunnel_or_the_node_are_refused(cidr):
+    effective, error = S.effective_visibility("private", False, [CIDRS[0], cidr])
+    assert effective is None and "PRIVATE_CLIENT_CIDRS" in error
+    effective, error = S.effective_visibility("sso", True, [cidr])
+    assert effective is None
+
+
+@pytest.mark.parametrize("cidr", ["198.51.100.0/24", "203.0.113.7/32", "2001:db8:100::/48", "8.8.8.0/24"])
+def test_ordinary_client_ranges_are_accepted(cidr):
+    assert S.effective_visibility("private", False, [cidr]) == ("private", None)
+
+
+def test_a_public_estate_without_private_apps_ignores_the_ranges():
+    assert S.effective_visibility("sso", False, ["0.0.0.0/0"]) == ("sso", None)
+
+
+def test_fqdn_follows_the_hostname_scheme():
+    assert S.fqdn("wiki", "prod", True, "example.com") == "wiki.example.com"
+    assert S.fqdn("wiki", "staging", True, "example.com") == "wiki-staging.example.com"
+    assert S.fqdn("wiki", "prod", False, "example.com", "web-01") == "wiki.web-01.example.com"
+    assert S.fqdn("wiki", "dev", False, "example.com", "web-01") == "wiki-dev.web-01.example.com"
+
+
+def test_cli_prints_the_fqdn(tmp_path):
+    proc = run([str(FIXTURES / "whoami.yml"), "--env", "dev", "--cloudflared", "true", "--domain", "example.com"])
+    assert json.loads(proc.stdout)["fqdn"] == "whoami-dev.example.com"
+    assert json.loads(run([str(FIXTURES / "whoami.yml")]).stdout)["fqdn"] is None

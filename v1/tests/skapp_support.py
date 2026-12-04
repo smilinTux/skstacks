@@ -85,7 +85,7 @@ FILTERS = {
     "split": lambda v, sep=None: str(v).split(sep),
     "trim": lambda v: str(v).strip(),
 }
-TESTS = {"match": _match, "equalto": lambda a, b: a == b}
+TESTS = {"search": lambda v, p: re.search(p, str(v)) is not None, "match": _match, "equalto": lambda a, b: a == b}
 
 
 def _env(native: bool):
@@ -113,9 +113,11 @@ def tasks_named(env_name: str = "prod") -> dict:
     return {t["name"]: t for t in _walk(play(env_name)) if "name" in t}
 
 
-def run_check(app_file: Path, tailnet_only: bool = False, cidrs=None) -> dict:
+def run_check(app_file: Path, tailnet_only: bool = False, cidrs=None, env="prod", cloudflared=False,
+              domain="example.com", cluster="web-01") -> dict:
     """The play's validation step: the real command line, its JSON answer."""
-    cmd = [sys.executable, str(SCHEMA_PATH), str(app_file), "--tailnet-only", str(tailnet_only).lower()]
+    cmd = [sys.executable, str(SCHEMA_PATH), str(app_file), "--tailnet-only", str(tailnet_only).lower(),
+           "--env", env, "--cloudflared", str(cloudflared).lower(), "--domain", domain, "--cluster", cluster]
     if cidrs is not None:
         cmd += ["--private-cidrs", json.dumps(cidrs)]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -145,7 +147,9 @@ class Deployment:
         self.ctx["skapp_def"] = yaml.safe_load(app_file.read_text())
         self.ctx["skapp_check"] = run_check(
             app_file, bool(self.vault.get("TAILNET_ONLY", False)),
-            self.vault.get("PRIVATE_CLIENT_CIDRS", default_cidrs()))
+            self.vault.get("PRIVATE_CLIENT_CIDRS", default_cidrs()), env=env,
+            cloudflared=bool(self.vault.get("CLOUDFLARED", False)),
+            domain=self.vault.get("DOMAIN") or domain, cluster=self.vault.get("CLUSTERNAME") or cluster)
         self.ctx["skapp_gateway_out"] = {"stdout": gateway}
         self.ctx["skapp_state"] = "present"
         self.check_ok = json.loads(self.ctx["skapp_check"]["stdout"])["ok"]
@@ -199,6 +203,11 @@ class Deployment:
     def compose_text(self) -> str:
         src = (ROLE / "src" / "stack" / "skapp.yml.j2").read_text()
         return _env(False).from_string(src).render(**self.ctx)
+
+    def secret_env_file(self) -> str:
+        """The content of the 0600 env file the play writes when secret_env is on."""
+        task = self.tasks["Write the secret_env env file (root only, never logged; the stack file only names it)"]
+        return _env(False).from_string(task["copy"]["content"]).render(**self.ctx)
 
     def route_text(self) -> str:
         self.ctx.setdefault("skapp_gateway", self.vault.get("HOST_GATEWAY") or self.ctx["skapp_gateway_out"]["stdout"])

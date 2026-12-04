@@ -69,7 +69,7 @@
       assert:
         that:
           - skapp_app is defined
-          - skapp_app | string is match('^[a-z][a-z0-9-]{0,30}[a-z0-9]$')
+          - skapp_app | string is match('^[a-z][a-z0-9-]{0,30}[a-z0-9]\\Z')
           - skapp_apps_dir is defined
           - skapp_apps_dir | string | length > 0
           - (skapp_state | default('present')) in ['present', 'absent']
@@ -159,6 +159,14 @@
               - "{{ skapp_tailnet_only | string | lower }}"
               - --private-cidrs
               - "{{ skapp_cidrs | to_json }}"
+              - --env
+              - "{{ env }}"
+              - --cloudflared
+              - "{{ skapp_vault.CLOUDFLARED | default(false) | bool | string | lower }}"
+              - --domain
+              - "{{ skapp_vault.DOMAIN | default(domain, true) }}"
+              - --cluster
+              - "{{ skapp_vault.CLUSTERNAME | default(cluster_name, true) }}"
           delegate_to: localhost
           become: false
           register: skapp_check
@@ -204,10 +212,7 @@
                 'private-sso': [skapp_mw_private, skapp_mw_default, skapp_mw_sso]
               }[skapp_effective] }}
             skapp_router: "skapp-{{ skapp_def.name }}{{ '' if env == 'prod' else '-' ~ env }}"
-            skapp_fqdn: >-
-              {{ (skapp_def.hostname | default(skapp_def.name)) ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~
-                 (skapp_vault.DOMAIN | default(domain, true) if (skapp_vault.CLOUDFLARED | default(false) | bool)
-                  else ((skapp_vault.CLUSTERNAME | default(cluster_name, true)) ~ '.' ~ (skapp_vault.DOMAIN | default(domain, true)))) }}
+            skapp_fqdn: "{{ (skapp_check.stdout | from_json).fqdn }}"
           tags:
             - config
 
@@ -218,6 +223,18 @@
                  (' && (ClientIP(`' ~ (skapp_cidrs | join('`) || ClientIP(`')) ~ '`))'
                   if skapp_effective in ['private', 'private-sso'] else '') }}
             skapp_file_middlewares: "{{ skapp_middlewares | select('match', '.*@file$') | map('regex_replace', '@file$', '') | list }}"
+          tags:
+            - config
+
+        - name: Refuse a visibility the estate's settings would weaken (defence in depth)
+          assert:
+            that:
+              - (skapp_def.visibility | default('sso')) not in ['private', 'private-sso'] or skapp_effective in ['private', 'private-sso']
+              - not (skapp_tailnet_only | bool) or skapp_effective in ['private', 'private-sso']
+              - (skapp_effective in ['private', 'private-sso']) == ('ClientIP(' in skapp_rule)
+              - skapp_effective not in ['private', 'private-sso'] or skapp_middlewares[0] == skapp_mw_private
+            fail_msg: "the effective visibility {{ skapp_effective }} does not match the router rule or the estate's settings, refusing to deploy"
+            quiet: true
           tags:
             - config
 
@@ -267,13 +284,13 @@
           shell: |
             set -u
             dir=/var/data/config/skfence-{{ env }}/dynamic
-            if ! ls "$dir"/*.yml >/dev/null 2>&1; then
-              echo "skfence-{{ env }} has no dynamic config in $dir: deploy skfence first" >&2
+            if [ ! -f "$dir/middlewares.yml" ]; then
+              echo "skfence-{{ env }} has no $dir/middlewares.yml: deploy skfence first" >&2
               exit 3
             fi
             missing=""
             for mw in {{ skapp_file_middlewares | join(' ') }}; do
-              grep -qE "^    ${mw}:[[:space:]]*$" "$dir"/*.yml || missing="$missing ${mw}@file"
+              grep -qE "^    ${mw}:[[:space:]]*$" "$dir/middlewares.yml" || missing="$missing ${mw}@file"
             done
             if [ -n "$missing" ]; then
               echo "skfence-{{ env }} does not define:$missing (see the skapp README, 'The edge it needs')" >&2
@@ -341,14 +358,45 @@
               tags:
                 - config
 
-            - name: Render the stack file (it can carry secret values with secret_env, so root only)
+            - name: Refuse a secret value an env file cannot carry (secret_env only)
+              no_log: true
+              assert:
+                that:
+                  - item | string is not search('[\\r\\n]')
+                fail_msg: "secret_env needs single-line secret values: one of them has a line break"
+                quiet: true
+              loop: "{{ skapp_secret_values.values() | list }}"
+              when: skapp_def.secret_env | default(false) | bool
+              tags:
+                - config
+
+            - name: Write the secret_env env file (root only, never logged; the stack file only names it)
+              no_log: true
+              copy:
+                content: "{% for k, v in skapp_secret_values.items() %}{{ k }}={{ v }}\n{% endfor %}"
+                dest: "{{ skapp_config_dir }}/secrets.env"
+                owner: root
+                group: root
+                mode: '0600'
+              when: skapp_def.secret_env | default(false) | bool
+              tags:
+                - config
+
+            - name: Remove a stale secret_env env file when secret_env is off
+              file:
+                path: "{{ skapp_config_dir }}/secrets.env"
+                state: absent
+              when: not (skapp_def.secret_env | default(false) | bool)
+              tags:
+                - config
+
+            - name: Render the stack file (it holds no secret value, the pre-pull and skpatch steps read it)
               ansible.builtin.template:
                 src: "{{ playbook_dir }}/src/stack/skapp.yml.j2"
                 dest: "{{ skapp_config_dir }}/skapp-{{ skapp_def.name }}.yml"
                 owner: root
                 group: root
                 mode: '0600'
-              no_log: "{{ skapp_def.secret_env | default(false) | bool }}"
               tags:
                 - compose
 
@@ -433,8 +481,9 @@
             - name: Refuse a gateway that is not an IPv4 address
               assert:
                 that:
-                  - skapp_gateway is match('^[0-9]{1,3}(\\.[0-9]{1,3}){3}$')
-                fail_msg: "no docker_gwbridge gateway address found: set skapp.HOST_GATEWAY"
+                  - skapp_gateway is match('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\Z')
+                  - skapp_gateway is not match('^(0\\.|127\\.|169\\.254\\.|22[4-9]\\.|2[3-5][0-9]\\.)')
+                fail_msg: "no usable docker_gwbridge gateway address (an IPv4 address that is not loopback, link-local or reserved): set skapp.HOST_GATEWAY"
                 quiet: true
               tags:
                 - config

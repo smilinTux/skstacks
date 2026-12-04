@@ -52,7 +52,7 @@ the edge, never by a published port.
 | `image` | string | required for `container`, forbidden for `host` | an exact version: no `latest`, no tag-less name, no major-only tag (`nginx:1`). Add `@sha256:<digest>` so the tag cannot be repointed (recommended; without it the play warns) |
 | `port` | int | required | 1 to 65535: the container port, or the host port for `host` |
 | `visibility` | `sso`, `public`, `private`, `private-sso` | `sso` | see "Who can open it" |
-| `hostname` | string | the `name` | one DNS label |
+| `hostname` | string | the `name` | one DNS label, at most 55 characters, and not a reserved name (`sso`, `traefik`, `www`, `capauth` or a framework role name): a private app could otherwise shadow the real SSO host |
 | `health` | string | none | a path starting with `/`; Traefik takes the app out of rotation while it fails |
 | `env` | map of string to string | `{}` | keys look like `LOG_LEVEL`; a key containing `password`, `secret`, `token` or `key` is refused, use `secrets` |
 | `secrets` | list of names | `[]` | container only; see "Secrets" |
@@ -110,6 +110,9 @@ The estate's own settings can tighten what a file asks for, without the file cha
 
 - `TAILNET_ONLY: true`: `sso` becomes `private-sso`, `private` stays, and `public` is refused.
 - `PRIVATE_CLIENT_CIDRS: []`: `private` and `private-sso` are refused (nobody could match).
+- `PRIVATE_CLIENT_CIDRS` may not match every address (a `/0`) or overlap the ranges Docker, Swarm
+  and the tunnel connector use (10.0.0.0/8, 172.16.0.0/12), loopback or link-local: a request from
+  the connector would then pass the private rule. Such a value stops the deploy.
 
 ## Hostnames
 
@@ -143,8 +146,11 @@ read their password that way (`POSTGRES_PASSWORD_FILE`, `MYSQL_ROOT_PASSWORD_FIL
 on). No value appears in `docker service inspect`, a process list or a log.
 
 An image that only reads a plain environment variable needs `secret_env: true`. The values are
-then ALSO set as `<NAME>` environment entries, which anyone with Docker access on the host can
-read with `docker service inspect`. Use it only when you must.
+then ALSO written to a root-only env file (`/var/data/config/skapp-<env>/<name>/secrets.env`,
+mode 0600, single-line values only) that the stack references with `env_file`, so they never
+appear in the stack file. They are still set as `<NAME>` environment entries on the service,
+which anyone with Docker access on the host can read with `docker service inspect`. Use it only
+when you must.
 
 Changing a value creates a new secret version and rolls the service onto it. The play then
 removes the versions no service uses any more. A missing or empty value stops the deploy,
@@ -159,7 +165,7 @@ give that user the directory once (`chown 1000:1000 /var/data/skapp-prod/<name>/
 
 ## The edge it needs
 
-Before routing anything the play checks that skfence's dynamic config defines every middleware
+Before routing anything the play checks that skfence's `dynamic/middlewares.yml` defines every middleware
 the router names (`default`, `authentik`, `private-allowlist` by default) and refuses to
 deploy otherwise, because a router naming a missing middleware silently drops the route. If
 that happens, deploy or update skfence first. A route file named `skapp-*.yml` is skapp's:
@@ -200,6 +206,10 @@ holding the app files), `skapp_state` (`present`, the default, or `absent`).
   third-party scripts or fonts is blocked until `skfence.SECURITY_HEADERS` is set.
 - `private` trusts the whole private network, including devices shared into it and anything
   another node forwards to this host's 80 and 443.
+- Containers on the node can reach a `host` app directly through `docker_gwbridge`, without the
+  edge or its gate. Do not rely on `visibility` to protect a host app from other containers.
+- A `host` app may not use a framework or Docker port (2375, 2376, 2377, 4789, 7946, 8082,
+  9100), and `skapp.HOST_GATEWAY` may not be loopback or link-local.
 - The play does not create DNS records or tunnel routes.
 
 ## Tests

@@ -15,9 +15,6 @@
 {% endfor %}
 {% for var in secret_vars %}
 {%   set _ = envs.update({var ~ '_FILE': '/run/secrets/' ~ var}) %}
-{%   if a.secret_env | default(false) | bool %}
-{%     set _ = envs.update({var: skapp_secret_values[var] | string}) %}
-{%   endif %}
 {% endfor %}
 {% set res = a.resources | default({}) %}
 version: '3.8'
@@ -53,6 +50,10 @@ services:
 {% for k in envs | sort %}
       {{ k }}: {{ envs[k] | replace('$', '$$') | to_json }}
 {% endfor %}
+{% endif %}
+{% if a.secret_env | default(false) | bool %}
+    env_file:
+      - {{ ('/var/data/config/skapp-' ~ env ~ '/' ~ a.name ~ '/secrets.env') | to_json }}
 {% endif %}
 {% if secret_vars %}
     secrets:

@@ -68,6 +68,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -146,7 +147,7 @@ FAKE_STDOUT = {
     "sksso_fa_worker_node": "render-node-1",
     "sksso_fa_attach": "attach: ok (attached to outpost 'authentik Embedded Outpost', which now has 1 provider(s))",
     # skapp: the validator's answer for the fixture app (sso), and the docker_gwbridge gateway
-    "skapp_check": '{"ok": true, "errors": [], "warnings": [], "effective": "sso"}',
+    # skapp_check is set per run from the real validator (see skapp_check_stdout)
     "skapp_gateway_out": "192.0.2.1",
     # skstream: the converge prints booleans only
     # sktailnet: the vendor signing key's primary fingerprint, as `gpg --show-keys --with-colons` prints it
@@ -623,6 +624,31 @@ def stage_companion_vaults(svc: str, env: str, vault_dir: Path, vars_dir: Path =
     return staged
 
 
+_STUB_LOCK = threading.Lock()
+
+
+def skapp_check_stdout(vault: dict, app_file: Path, env: str) -> str:
+    """What `app_schema.py` would print for this run: the stand-in for the dropped command task,
+    computed by the real validator so the gate renders the visibility the vault implies."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("skapp_schema_render", ANSIBLE / "optional" / "skapp" / "app_schema.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ns = vault.get("skapp") or {}
+    data = yaml.safe_load(app_file.read_text())
+    errors = mod.validate(data, app_file.stem)
+    defaults = yaml.safe_load((ANSIBLE / "optional" / "skapp" / "vars" / "defaults.yml").read_text())
+    cidrs = ns.get("PRIVATE_CLIENT_CIDRS", defaults["skapp_default_private_cidrs"])
+    effective, err = mod.effective_visibility(data.get("visibility", "sso"), bool(ns.get("TAILNET_ONLY", False)), cidrs)
+    if err:
+        errors.append(err)
+    host = None
+    if not errors:
+        host = mod.fqdn(data.get("hostname", data["name"]), env, bool(ns.get("CLOUDFLARED", False)),
+                        ns.get("DOMAIN") or DOMAIN, ns.get("CLUSTERNAME") or CLUSTER)
+    return json.dumps({"ok": not errors, "errors": errors, "warnings": [], "effective": effective, "fqdn": host})
+
+
 def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str) -> dict:
     t0 = time.monotonic()
     res = {"service": svc, "env": env, "pass": pass_name, "status": "PASS",
@@ -653,7 +679,16 @@ def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str
     (outdir / "_shell").mkdir(parents=True)
 
     render_pb = work / "ansible" / stype / svc / f"_render_{svc}-{env}-{pass_name}.yml"
-    build_render_playbook(pb, render_pb)
+    if svc == "skapp":
+        args_file = VARS / (f"{svc}.set.args.yml" if pass_name == "set" and (VARS / f"{svc}.set.args.yml").exists()
+                            else f"{svc}.args.yml")
+        extra = yaml.safe_load(args_file.read_text().replace("__FIXTURES__", str(inv_dir)))
+        app_file = Path(extra["skapp_apps_dir"]) / f"{extra['skapp_app']}.yml"
+        with _STUB_LOCK:  # FAKE_STDOUT is read while the playbook is built
+            FAKE_STDOUT["skapp_check"] = skapp_check_stdout(vault, app_file, env)
+            build_render_playbook(pb, render_pb)
+    else:
+        build_render_playbook(pb, render_pb)
     env_vars = dict(os.environ,
                     ANSIBLE_LOCAL_TEMP=str(run_dir / ".ansible_tmp"),
                     ANSIBLE_HOST_KEY_CHECKING="False",
