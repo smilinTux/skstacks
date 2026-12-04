@@ -1,0 +1,7 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). example.test only; no real secrets.
+sktunes:
+  CLUSTERNAME: render
+  DOMAIN: example.test
+  PASSWORD_ENCRYPTION_KEY: "example-encryption-key-not-a-secret-0123456789"
+  MUSIC_PATH: /var/data/skfetch-prod/media/music

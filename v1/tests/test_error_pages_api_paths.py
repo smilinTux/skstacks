@@ -73,6 +73,12 @@ PLAYBOOK_FACTS = {
                    skp_pg_path="/var/data/runtime/skpods-prod/postgres",
                    skp_redis_path="/var/data/runtime/skpods-prod/redis", skp_admin_user="skpods-admin",
                    skp_first_install_wait=1200, skp_trusted_proxies="172.16.200.0/24"),
+    "sktunes": dict(skt_router="sktunes", skt_host="sktunes.render.example.test",
+                    skt_ui_chain=["default-no-error-pages@file"], skt_api_chain=["default-no-error-pages@file"],
+                    skt_share=False, skt_tls_options="none", skt_extauth_on=False, skt_strip_mw="sktunes-strip-user",
+                    skt_extauth_user_header="X-authentik-username", skt_data_path="/var/data/sktunes-prod/data",
+                    skt_music_path="/var/data/skfetch-prod/media/music", skt_backup_path="/var/data/sktunes-prod/backup",
+                    skt_backup_enabled=True, skt_data_node="", skt_run_as="4533:4533"),
 }
 # Templates the plain-jinja harness cannot render (they need Ansible-only
 # filters); none of them route an app through the shared chains.
@@ -98,11 +104,11 @@ def example_vars(app):
     return (yaml.safe_load(f.read_text()) or {}).get(app, {}) if f.exists() else {}
 
 
-FACT_KEY = re.compile(r"^(sf|ska|skp|skr)_")
+FACT_KEY = re.compile(r"^(sf|ska|skp|skr|skt)_")
 
 
 def render(app, env="prod", **over):
-    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_* override the playbook facts."""
+    """Render the app's compose template. Keys like sf_*/ska_*/skp_*/skr_*/skt_* override the playbook facts."""
     facts = {k: v for k, v in over.items() if FACT_KEY.match(k)}
     over = {k: v for k, v in over.items() if not FACT_KEY.match(k)}
     ctx = dict(example_vars(app), **over)
@@ -229,6 +235,8 @@ MACHINE_PATHS = {
     "skpulse": ["/api/push/token", "/api/status-page/main", "/api/badge/1/status"],
     "skrac": ["/agent.ashx", "/meshrelay.ashx", "/meshagents", "/meshsettings.ashx", "/devicefile.ashx", "/health.ashx"],
     "skpayment": ["/checkout/app", "/portal/app", "/health", "/status", "/webhook/stripe"],
+    # Subsonic / OpenSubsonic API: phone and desktop apps
+    "sktunes": ["/rest/ping.view", "/rest/stream.view", "/rest/getCoverArt.view", "/rest/getAlbumList2"],
     "skstor": ["/", "/bucket/key"],
     "skvector": ["/collections", "/collections/x/points", "/healthz", "/readyz", "/qdrant.Points/Upsert"],
     "skwhoami": ["/health", "/api", "/data"],

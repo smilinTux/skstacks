@@ -1,0 +1,70 @@
+#!/bin/bash
+set -e
+
+# Never force-restart a service on its FIRST install (first-boot init and the
+# first library scan must finish); a redeploy restarts Navidrome when the play
+# changed its env file or navidrome.toml, which the stack spec cannot see
+# (env_file / a file inside a bind mount).
+PREEXISTING_SERVICES=" "
+record_preexisting() {
+    local svc
+    for svc in "$@"; do
+        if docker service inspect "$svc" >/dev/null 2>&1; then
+            PREEXISTING_SERVICES+="$svc "
+        fi
+    done
+}
+preexisted() {
+    case "$PREEXISTING_SERVICES" in *" $1 "*) return 0 ;; esac
+    echo "First install of $1: skipping forced restart (first-boot init must finish)"
+    return 1
+}
+
+# sktunes (Navidrome) Deploy Script
+# Environment: {{ env }}
+APPNAME=sktunes
+STACK_NAME=sktunes-{{ env }}
+CONFIG_DIR="/var/data/config/${STACK_NAME}"
+COMPOSE_FILE="${CONFIG_DIR}/sktunes.yml"
+NAVIDROME="${STACK_NAME}_navidrome"
+
+if [ -f "${CONFIG_DIR}/${APPNAME}.sh.env" ]; then
+    source "${CONFIG_DIR}/${APPNAME}.sh.env"
+fi
+
+if [ ! -f "${COMPOSE_FILE}" ]; then
+    echo "Error: Compose file not found: ${COMPOSE_FILE}"
+    exit 1
+fi
+
+cd "${CONFIG_DIR}"
+
+record_preexisting "${NAVIDROME}"
+docker stack deploy \
+    -c "${COMPOSE_FILE}" \
+    --prune \
+    --with-registry-auth \
+    "${STACK_NAME}"
+
+if [ "${RESTART_NAVIDROME:-0}" = 1 ]; then
+    echo "The play changed the env file or navidrome.toml of ${NAVIDROME}"
+    preexisted "${NAVIDROME}" && timeout "${SERVICE_UPDATE_TIMEOUT:-300}" docker service update --force --detach=true "${NAVIDROME}" || true
+fi
+
+echo "Waiting for ${NAVIDROME} to converge..."
+for _ in $(seq 1 36); do
+    REPLICAS=$(docker service ls --filter "name=${NAVIDROME}" --format "{% raw %}{{.Replicas}}{% endraw %}")
+    [[ "$REPLICAS" == "1/1" ]] && break
+    sleep 5
+done
+if [[ "$REPLICAS" == "1/1" ]]; then
+    echo "${NAVIDROME} is running"
+else
+    echo "${NAVIDROME} not converged: ${REPLICAS}"
+    # A missing music folder shows up here as "bind source path does not exist".
+    docker service ps --no-trunc --format "{% raw %}{{.CurrentState}} {{.Error}}{% endraw %}" "${NAVIDROME}" | head -3 || true
+    docker service logs --tail 20 "${NAVIDROME}" || true
+fi
+echo "Web UI: https://${SKTUNES_HOST:-unknown}/"
+echo "Subsonic API for phone apps: https://${SKTUNES_HOST:-unknown}/rest/"
+echo "Deployment complete!"

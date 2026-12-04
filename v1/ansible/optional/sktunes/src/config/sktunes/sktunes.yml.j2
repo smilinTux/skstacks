@@ -1,0 +1,106 @@
+version: '3.8'
+
+# sktunes: Navidrome, upstream image pinned by tag and digest (README.md).
+#   navidrome  web UI, native API and the Subsonic API (/rest/) on :4533.
+#              Exactly one replica: SQLite (WAL) in /data. The music library
+#              is mounted read-only at /music. Navidrome's own scheduler
+#              writes consistent SQLite backups into /backup.
+{% set hc_interval = sktunes.HEALTH_CHECK_INTERVAL | default('30s', true) %}
+{% set hc_timeout = sktunes.HEALTH_CHECK_TIMEOUT | default('10s', true) %}
+{% set hc_retries = sktunes.HEALTH_CHECK_RETRIES | default(3, true) | int %}
+{% set hc_start = sktunes.HEALTH_CHECK_START_PERIOD | default('60s', true) %}
+{% set constraints = (sktunes.PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true)) + (['node.hostname == ' + skt_data_node] if skt_data_node else []) %}
+
+networks:
+  cloud-public-{{ env }}:
+    external: true
+  sktunes-{{ env }}:
+    external: true
+
+services:
+  navidrome:
+    # Default = skt_default_image in the playbook (a test keeps them equal).
+    image: {{ sktunes.IMAGE | default('deluan/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4', true) }}
+    # RUN_AS (default 4533:4533): never root, as Navidrome's docs ask.
+    user: "{{ skt_run_as }}"
+    env_file:
+      - /var/data/config/sktunes-{{ env }}/sktunes.env
+    volumes:
+      - {{ skt_data_path }}:/data
+      - {{ skt_music_path }}:/music:ro
+{% if skt_backup_enabled | bool %}
+      - {{ skt_backup_path }}:/backup
+{% endif %}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4533/ping"]
+      interval: {{ hc_interval }}
+      timeout: {{ hc_timeout }}
+      retries: {{ hc_retries }}
+      start_period: {{ hc_start }}
+    networks:
+      - sktunes-{{ env }}
+      - cloud-public-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ sktunes.CPUS | default("1.00", true) }}'
+          memory: {{ sktunes.MEMORY_LIMIT | default("512M", true) }}
+        reservations:
+          memory: {{ sktunes.MEMORY_RESERVATION | default("96M", true) }}
+      # stop-first (the default): two tasks on one SQLite file in WAL mode
+      # would corrupt it.
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=sktunes"
+        - "com.skt.env={{ env }}"
+        - "traefik.enable=true"
+        - "traefik.swarm.network=cloud-public-{{ env }}"
+        # Subsonic and OpenSubsonic API (phone and desktop apps){{ ' and public shares' if skt_share | bool else '' }}.
+        # NEVER behind forward auth: the apps sign in with their own
+        # credentials and cannot follow an SSO login.
+{% if skt_share | bool %}
+        - "traefik.http.routers.{{ skt_router }}-api.rule=Host(`{{ skt_host }}`) && (PathPrefix(`/rest/`) || PathPrefix(`/share/`))"
+{% else %}
+        - "traefik.http.routers.{{ skt_router }}-api.rule=Host(`{{ skt_host }}`) && PathPrefix(`/rest/`)"
+{% endif %}
+        - "traefik.http.routers.{{ skt_router }}-api.entrypoints=websecure"
+        - "traefik.http.routers.{{ skt_router }}-api.tls=true"
+        - "traefik.http.routers.{{ skt_router }}-api.tls.certresolver=main"
+{% if skt_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skt_router }}-api.tls.options={{ skt_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skt_router }}-api.middlewares={{ skt_api_chain | join(',') }}"
+        - "traefik.http.routers.{{ skt_router }}-api.service={{ skt_router }}"
+        # Web UI and Navidrome's own API, behind SSO_MIDDLEWARE when set.
+        - "traefik.http.routers.{{ skt_router }}.rule=Host(`{{ skt_host }}`)"
+        - "traefik.http.routers.{{ skt_router }}.entrypoints=websecure"
+        - "traefik.http.routers.{{ skt_router }}.tls=true"
+        - "traefik.http.routers.{{ skt_router }}.tls.certresolver=main"
+{% if skt_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skt_router }}.tls.options={{ skt_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skt_router }}.middlewares={{ skt_ui_chain | join(',') }}"
+        - "traefik.http.routers.{{ skt_router }}.service={{ skt_router }}"
+{% if skt_extauth_on | bool %}
+        # Remove any client-sent copy of the user header Navidrome trusts (an
+        # empty value deletes it). First on both routers; forward auth then
+        # sets the real one on the UI router only.
+        - "traefik.http.middlewares.{{ skt_strip_mw }}.headers.customrequestheaders.{{ skt_extauth_user_header }}="
+{% endif %}
+        - "traefik.http.services.{{ skt_router }}.loadbalancer.server.port=4533"
+        - "traefik.http.services.{{ skt_router }}.loadbalancer.healthcheck.path=/ping"
+        - "traefik.http.services.{{ skt_router }}.loadbalancer.healthcheck.interval=30s"
+        - "traefik.http.services.{{ skt_router }}.loadbalancer.healthcheck.timeout=10s"

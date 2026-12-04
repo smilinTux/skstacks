@@ -16,6 +16,29 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.39 - 2026-12-03
 
+### sktunes: new optional role, Navidrome music streaming (web player + Subsonic API)
+
+- New `v1/ansible/optional/sktunes`: Navidrome **0.65.0** (GPL-3.0), pinned by digest
+  `sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4`. One service, runs as
+  `RUN_AS` (default `4533:4533`, non-root enforced), data under `/var/data/sktunes-<env>/data`,
+  the music folder (`MUSIC_PATH`) mounted read-only. Networks `sktunes-prod` 172.16.84.0/24,
+  `-staging` 172.16.85.0/24, `-dev` 172.16.86.0/24 (registry regenerated).
+- Two routers: `sktunes[-env]-api` for `/rest/` (and `/share/` with `ENABLE_SHARING`) never carries
+  SSO, so Subsonic apps keep working; the web UI router takes `SSO_MIDDLEWARE` (default none). With
+  SSO, `EXTAUTH` (default on) makes Navidrome trust `X-authentik-username` only from
+  `EXTAUTH_TRUSTED_SOURCES` (default the `cloud-public-<env>` subnet; `/0` is refused), and a header
+  middleware strips that header from client requests on both routers. Forward auth in
+  `TRAEFIK_MIDDLEWARES` or `API_MIDDLEWARES` is refused.
+- Consistent SQLite backups by Navidrome itself (`BACKUP_SCHEDULE` `0 3 * * *`, `BACKUP_COUNT` 7)
+  into `/var/data/sktunes-<env>/backup`; restore is RB-SKTUNES-04 in the role SOP. The password
+  encryption key is written to `navidrome.toml` (0600), never to the env file or the service spec.
+- Portal tile (`SKTunes`), catalog row and section, slot record `docs/decisions/sktunes.md`
+  (contenders gonic, Jellyfin, Ampache, Funkwhale, Airsonic-Advanced, Lyrion) with screenshots.
+- **Instance action**: none for existing services. To run it, add an `sktunes` vault block with
+  `PASSWORD_ENCRYPTION_KEY` (`openssl rand -hex 32`, keep it forever) and `MUSIC_PATH`, deploy
+  `deploy_sktunes-<env>.yml`, and, without SSO, create the admin account right away (the first
+  visitor does). Add the README's skbackup entry to copy the backups off the node.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth
