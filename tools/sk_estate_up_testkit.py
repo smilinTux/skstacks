@@ -82,10 +82,10 @@ class FakeWorld(Runner):
     kill_on: str | None = None                          # role: raise Killed when its playbook runs
     ak_replies: list = field(default_factory=list)      # queued `admin:` lines, then "ok (added)"
     curl_override: dict = field(default_factory=dict)   # (host, path) or host -> (code, redirect)
-    bouncer_state: str = "fresh"                        # fresh | stale | future | wrong_name | none | renamed | renamed_stale | other_fresh
+    bouncer_state: str = "fresh"                        # fresh | stale | future | wrong_name | none | renamed | renamed_stale | other_fresh | lookalike_fresh
     unshare_mode: str = "ok"                            # ok | missing | denied | nft_error
     ak_traceback: bool = False
-    outpost_host: str = ""                              # the embedded outpost's authentik_host in the fake Authentik
+    outpost_host: str = ""                              # the configured outpost's authentik_host in the fake Authentik
     outpost_present: bool = True                        # False: the outpost is not in Authentik yet
     outpost_reply: str = ""                             # a fixed `outpost:` line, when set
     outpost_traceback: bool = False                     # the outpost script fails inside `ak shell`
@@ -269,6 +269,7 @@ class FakeWorld(Runner):
                 "renamed": [("traefik", stale), ("traefik@192.0.2.15", fresh)],
                 "renamed_stale": [("traefik", stale), ("traefik@192.0.2.15", stale)],
                 "other_fresh": [("traefik", stale), ("traefik@192.0.2.15", stale), ("other", fresh)],
+                "lookalike_fresh": [("traefik", stale), ("mytraefik", fresh)],
             }.get(self.bouncer_state)
             if rows is None:
                 pull = {"fresh": fresh, "stale": stale, "future": (now + timedelta(hours=1)).strftime(fmt)}.get(self.bouncer_state, fresh)

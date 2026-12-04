@@ -391,13 +391,13 @@ class GateAdmin(Step):
 
 # The plugin registers itself as `traefik`. When Traefik restarts on a new overlay address CrowdSec keeps the old row
 # and registers the new instance as `traefik@<ip>`, so that form counts too and the freshest row decides.
-BOUNCER_NAME = re.compile(r"^traefik([-_.@].*)?$", re.I)
+BOUNCER_NAME = re.compile(r"traefik([-_.@].*)?", re.I)
 
 
 def bouncer_pull_problem(ctx: Context, rows: list) -> str | None:
     """None when the Traefik bouncer pulled within twice its update interval, else what is wrong."""
     interval = int(((ctx.settings["overrides"].get("sksec") or {}).get("BOUNCER_UPDATE_INTERVAL_SECONDS")) or 60)
-    mine = [r for r in rows if isinstance(r, dict) and BOUNCER_NAME.match(str(r.get("name", "")))]
+    mine = [r for r in rows if isinstance(r, dict) and BOUNCER_NAME.fullmatch(str(r.get("name", "")))]
     if not mine:
         names = ", ".join(str(r.get("name")) for r in rows if isinstance(r, dict)) or "none"
         return f"no bouncer named traefik is registered with CrowdSec (found: {names})"

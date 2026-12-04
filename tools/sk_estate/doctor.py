@@ -226,9 +226,10 @@ def parse_local_address(local: str) -> tuple[str, str, int] | None:
 
     ss prints `0.0.0.0:22`, `*:80`, `[::]:443`, `[::1]:631`, and for a socket bound to one interface
     `192.0.2.5%eth0:53` and `[2001:db8::2]%eth0:47166` (the scope sits after the closing bracket).
-    An unbracketed `2001:db8::2%eth0:47166` is accepted too. The scope is "" when absent."""
+    An unbracketed `2001:db8::2%eth0:47166` is accepted too. The scope is "" when absent; callers may use it
+    (`listeners()` drops it). A non-ASCII digit in the port returns None."""
     host, _, port = local.rpartition(":")
-    if not port.isdigit():
+    if not (port.isascii() and port.isdigit()):
         return None
     scope = ""
     if host.startswith("["):

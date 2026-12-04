@@ -452,6 +452,26 @@ def test_bouncer_live_follows_a_traefik_restart_on_a_new_address(env):
     assert env.run("shield.bouncer_live").status == FAIL
 
 
+def test_a_fresh_lookalike_bouncer_does_not_hide_stale_traefik_rows(env):
+    env.world.bouncer_state = "lookalike_fresh"
+    assert env.run("shield.bouncer_live").status == FAIL
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("traefik", True), ("TRAEFIK", True), ("traefik@192.0.2.1", True), ("traefik-1", True),
+    ("traefikx", False), ("mytraefik", False), ("crowdsec-firewall-bouncer", False),
+    ("traefik\n", False), ("", False),
+])
+def test_bouncer_name_pins_against_lookalikes(name, ok):
+    from sk_estate.steps.stacks import BOUNCER_NAME
+    assert bool(BOUNCER_NAME.fullmatch(name)) is ok
+
+
+def test_a_non_ascii_digit_port_is_not_a_listener():
+    assert doctor.parse_local_address("0.0.0.0:\u0662\u0662") is None
+    assert doctor.listeners(_FakeSs("0.0.0.0:\u0662\u0662")) == []
+
+
 def test_ban_is_enforced_and_lifted_and_leaves_no_decision(env):
     r = env.run("shield.ban_enforced")
     assert r.status == PASS
