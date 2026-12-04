@@ -6,6 +6,7 @@ import json
 import os
 import re
 from datetime import datetime
+from urllib.parse import urlsplit
 from pathlib import Path
 
 import yaml
@@ -484,7 +485,7 @@ def edge_answers(ctx: Context, app: AppInfo) -> Verdict:
         note = " (set `health:` in the app file for an exact check)" if code == 404 and not app.health else ""
         return Verdict(ok, f"{app.host} (public) answered {code}{note}")
     if app.effective == "sso":
-        ok = code in (301, 302, 303, 307, 308) and sso in redirect
+        ok = code in (301, 302, 303, 307, 308) and urlsplit(redirect).hostname == sso
         return Verdict(ok, f"{app.host} (sso) answered {code}" + ("" if ok else f", want a redirect to {sso}"))
     ok = code == 404  # private and private-sso match tailnet peers only: this machine is not one
     return Verdict(ok, f"{app.host} ({app.effective}) answered {code} to a non-tailnet client" +

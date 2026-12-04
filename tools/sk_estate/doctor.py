@@ -3,8 +3,10 @@
 Every check is a function `(ctx, opts) -> CheckResult` over the same `Context` that `up` uses, so
 every side effect goes through `ctx.runner` (a fake in tests) and `ctx.path` (host files). Nothing
 is changed on the host except one reversible probe: `shield.ban_enforced` adds a CrowdSec decision
-for a documentation address (192.0.2.x), checks that the edge answers 403 for it, and deletes the
-decision again (it also expires by itself after five minutes).
+for a documentation address (192.0.2.x, `tunnel` only), checks that the edge answers 403 for it, and
+deletes that one decision again (it also expires by itself after five minutes). It refuses to run
+when a decision for that address already exists. In `direct` it would have to ban this machine's own
+public address, so it only runs with `--ban-public-address`.
 
 `FAST` is the cheap, side-effect free subset that `up`'s final `verify` step runs.
 """
@@ -18,10 +20,12 @@ import re
 import socket
 import ssl
 import stat
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -48,13 +52,14 @@ ORIGIN = "https://skfence-prod_traefik:443"
 CERT_MIN_DAYS = 14
 SSO_PATH = "/-/health/live/"
 DUMP_MAX_AGE_H = 48
-LOCAL_PORTS = {80, 443, 8082, 2377, 7946}  # edge, metrics (closed by skhostfw), Swarm control and gossip
 SECRET_FILE_RE = re.compile(r"(secret|token|password|passwd|\.env$|\.key$|\.pem$|acme\.json$)", re.I)
 
 
 @dataclass
 class Opts:
     no_outside: bool = False
+    ban_public: bool = False
+    nonce: str | None = None
     tls: Callable[[str], dict] | None = None  # tests replace the TLS probe
 
 
@@ -95,16 +100,21 @@ def private_names(ctx: Context) -> list[str]:
     return sorted(set(names))
 
 
+ERROR_PAGES_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*-error-pages:[A-Za-z0-9_.-]+")
+
+
 def image_is_pinned(image: str) -> bool:
-    """The framework rule (v1/tests/test_no_latest_images.py): a digest, or an exact-version tag.
-    Images the framework builds itself (`...-error-pages:<tag>`) never come from a registry: exempt."""
-    if "-error-pages:" in image:
+    """The framework rule (v1/tests/test_no_latest_images.py), applied the way Swarm stores a reference.
+
+    Swarm keeps `name:tag@sha256:...` after `docker service update --image name:tag`, so a digest never
+    makes a floating tag pinned: the digest is stripped and the tag judged. A digest with no tag is pinned.
+    Images the framework builds itself (`<stack>-error-pages:<tag>`, no registry) are exempt."""
+    if ERROR_PAGES_RE.fullmatch(image):
         return True
-    if "@sha256:" in image:
-        return True
-    last = image.rsplit("/", 1)[-1]
+    ref, _, digest = image.partition("@")
+    last = ref.rsplit("/", 1)[-1]
     if ":" not in last:
-        return False  # no tag means latest
+        return bool(digest)  # no tag means latest unless only a digest names it
     tag = last.rsplit(":", 1)[-1]
     if tag.lower() in ("latest", "lts", "stable", "release", "edge", "main", "master", "nightly"):
         return False
@@ -286,6 +296,8 @@ def check_replicas(ctx: Context, o: Opts) -> CheckResult:
 
 def check_images(ctx: Context, o: Opts) -> CheckResult:
     names = sorted(service_replicas(ctx))
+    if not names:
+        return _r("images.pinned", WARN, "No service is running, so no image was checked", "", "run `sk-estate up --execute`")
     images = service_images(ctx, names)
     if names and not images:
         return _r("images.pinned", FAIL, "Cannot read the service images", "docker service inspect gave nothing",
@@ -365,7 +377,7 @@ def check_gate_closed(ctx: Context, o: Opts) -> CheckResult:
         sso = sso_host(ctx)
         for a in apps:
             code, redirect = http_status(ctx, a.host, a.health or "/", verify=True)
-            if not (code in (301, 302, 303, 307, 308) and sso in redirect):
+            if not (code in (301, 302, 303, 307, 308) and urlsplit(redirect).hostname == sso):
                 bad.append(f"from outside, {a.host} (sso) answered {code or 'nothing'}, want a redirect to {sso}")
     if bad:
         return _r("gate.closed", FAIL, "An app that needs a login answers without one", "; ".join(bad),
@@ -463,7 +475,7 @@ def check_private_tailnet(ctx: Context, o: Opts) -> CheckResult:
     bad = []
     for host, path, eff in targets:
         code, redirect = http_status(ctx, host, path, ip=ip)
-        ok = (code in (301, 302, 303, 307, 308) and sso_host(ctx) in redirect) if eff == "private-sso" else (200 <= code < 400 or code == 401)
+        ok = (code in (301, 302, 303, 307, 308) and urlsplit(redirect).hostname == sso_host(ctx)) if eff == "private-sso" else (200 <= code < 400 or code == 401)
         if not ok:
             bad.append(f"{host} answered {code or 'nothing'} on the tailnet address")
     if bad:
@@ -532,30 +544,54 @@ def check_bouncer(ctx: Context, o: Opts) -> CheckResult:
     return _r("shield.bouncer_live", PASS, "The Traefik bouncer is registered and pulling decisions")
 
 
-def _client_probe(ctx: Context, addr: str) -> Callable[[], int]:
+def _client_probe(ctx: Context, addr: str, path: str = SSO_PATH) -> Callable[[], int]:
     """A request to a default@file route that CrowdSec sees as coming from `addr`, and its status."""
     host = sso_host(ctx)
     if is_tunnel(ctx):
-        return lambda: probe_from_door(ctx, host, SSO_PATH, xff=addr)
-    return lambda: http_status(ctx, host, SSO_PATH, ip=addr)[0]
+        return lambda: probe_from_door(ctx, host, path, xff=addr)
+    return lambda: http_status(ctx, host, path, ip=addr)[0]
 
 
-def _ban_address(ctx: Context) -> str | None:
-    """tunnel: a documentation address sent in X-Forwarded-For; direct: this machine's public address."""
+def _ban_address(ctx: Context, o: Opts) -> str | None:
+    """tunnel: a documentation address sent in X-Forwarded-For; direct: this machine's own public address,
+    only when the operator asks (it is a real address: the estate's own requests to its names come from it)."""
     if is_tunnel(ctx):
         return BAN_IP
-    return public_ip(ctx) if _s(ctx)["profile"] == "direct" else None
+    return public_ip(ctx) if _s(ctx)["profile"] == "direct" and o.ban_public else None
+
+
+def existing_decisions(ctx: Context, cid: str, addr: str) -> list | None:
+    """CrowdSec decisions already on `addr` ([] none; None when they cannot be read)."""
+    p = ctx.runner.run(["docker", "exec", cid, "cscli", "decisions", "list", "--ip", addr, "-o", "json"], timeout=60)
+    if not p.ok:
+        return None
+    try:
+        rows = json.loads(p.out.strip() or "null")
+    except ValueError:
+        return None
+    return rows if isinstance(rows, list) else []
 
 
 def check_ban(ctx: Context, o: Opts) -> CheckResult:
-    addr = _ban_address(ctx)
     if _s(ctx)["profile"] == "tailnet":
         return _r("shield.ban_enforced", SKIP, "Nothing is public in the tailnet profile")
+    if _s(ctx)["profile"] == "direct" and not o.ban_public:
+        return _r("shield.ban_enforced", SKIP, "Needs --ban-public-address in the direct profile",
+                  "the test bans this machine's own public address for a few minutes, so requests the estate makes to its own names "
+                  "(sign-in callbacks, webhooks) and LAN clients behind hairpin NAT fail meanwhile",
+                  "run `sk-estate doctor --check shield.ban_enforced --ban-public-address` in a quiet moment")
+    addr = _ban_address(ctx, o)
     if not addr:
         return _r("shield.ban_enforced", SKIP, "This machine's public address is not known", "", "set public_address.ipv4 in estate.yml")
     cid = _container(ctx, "sksec-prod_crowdsec")
     if not cid:
         return _r("shield.ban_enforced", FAIL, "CrowdSec is not running", "", "run `sk-estate up --execute --from shield`")
+    have = existing_decisions(ctx, cid, addr)
+    if have is None:
+        return _r("shield.ban_enforced", FAIL, "Cannot list CrowdSec's decisions", "", "read `docker service logs sksec-prod_crowdsec`")
+    if have:
+        return _r("shield.ban_enforced", SKIP, f"A decision for {addr} already exists; doctor will not touch it", "",
+                  "remove it yourself (`cscli decisions delete --ip ...`) or wait for it to expire, then run this check again")
     ask = _client_probe(ctx, addr)
     wait = decision_wait(ctx)
     before = ask()
@@ -569,7 +605,7 @@ def check_ban(ctx: Context, o: Opts) -> CheckResult:
     banned = lifted = False
     try:
         banned = wait_until(ctx, lambda: Verdict(ask() == 403), wait, 5).ok
-    finally:  # always take the decision away again (it also expires after five minutes)
+    finally:  # always take our decision away again (nothing else existed on this address; it also expires after five minutes)
         ctx.runner.run(["docker", "exec", cid, "cscli", "decisions", "delete", "--ip", addr], timeout=60)
     if banned:
         lifted = wait_until(ctx, lambda: Verdict(ask() not in (0, 403)), wait, 5).ok
@@ -579,10 +615,11 @@ def check_ban(ctx: Context, o: Opts) -> CheckResult:
     if not lifted:
         return _r("shield.ban_enforced", FAIL, "A lifted ban is still enforced", f"{addr} still gets 403; the test decision expires by itself in five minutes",
                   "wait five minutes and run doctor again")
-    return _r("shield.ban_enforced", PASS, "A test address was banned, refused with 403, and let back in")
+    return _r("shield.ban_enforced", PASS, f"{addr} was banned, refused with 403, and let back in")
 
 
-def access_log_has(ctx: Context, addr: str) -> bool:
+def access_log_has(ctx: Context, addr: str, nonce: str) -> bool:
+    """A line of the current access log that this run's probe wrote: the nonce is in its path, ClientHost is `addr`."""
     base = ctx.path("/var/data/logs/skfence-prod/traefik")
     for f in sorted(base.glob("*/access.log")) if base.is_dir() else []:
         try:
@@ -594,7 +631,8 @@ def access_log_has(ctx: Context, addr: str) -> bool:
             continue
         for ln in reversed(lines):
             try:
-                if json.loads(ln).get("ClientHost") == addr:
+                row = json.loads(ln)
+                if row.get("ClientHost") == addr and nonce in str(row.get("RequestPath", "")):
                     return True
             except (ValueError, AttributeError):
                 continue
@@ -607,16 +645,18 @@ def check_real_ip(ctx: Context, o: Opts) -> CheckResult:
     addr = REALIP_IP if is_tunnel(ctx) else public_ip(ctx)
     if not addr:
         return _r("shield.real_ip", SKIP, "This machine's public address is not known", "", "set public_address.ipv4 in estate.yml")
-    _client_probe(ctx, addr)()
-    if wait_until(ctx, lambda: Verdict(access_log_has(ctx, addr)), 30, 3).ok:
+    nonce = o.nonce or uuid.uuid4().hex[:16]
+    _client_probe(ctx, addr, f"/sk-estate-probe-{nonce}")()
+    if wait_until(ctx, lambda: Verdict(access_log_has(ctx, addr, nonce)), 30, 3).ok:
         return _r("shield.real_ip", PASS, "The access log records the visitor's address")
-    return _r("shield.real_ip", FAIL, "The access log does not show the visitor's address", f"{addr} was not found as ClientHost",
+    return _r("shield.real_ip", FAIL, "The access log does not show the visitor's address", f"no line for this probe with ClientHost {addr}",
               "check skfence TRUSTED_PROXIES (the tunnel's subnet) and run `sk-estate up --execute --from edge`")
 
 
-def expected_ports(ctx: Context) -> set[int]:
+def expected_ports(ctx: Context, guarded: bool) -> set[int]:
+    """80 and 443 are the edge. 8082 and the Swarm ports are open to the world unless the host firewall closes them."""
     fw = (_s(ctx)["overrides"].get("skhostfw") or {})
-    ports = set(LOCAL_PORTS) | {int(fw.get("SSH_PORT", 22))}
+    ports = {80, 443} | ({8082, 2377, 7946} if guarded else set()) | {int(fw.get("SSH_PORT", 22))}
     ports |= {int(p) for p in fw.get("PUBLIC_TCP_PORTS") or [] if str(p).isdigit()}
     ports |= {int(r["port"]) for r in fw.get("EXTRA_ALLOW") or [] if isinstance(r, dict) and str(r.get("port", "")).isdigit()}
     ports |= {a.port for a in ctx.apps() if a.kind == "host"}
@@ -624,7 +664,8 @@ def expected_ports(ctx: Context) -> set[int]:
 
 
 def check_ports(ctx: Context, o: Opts) -> CheckResult:
-    want = expected_ports(ctx)
+    guarded = firewall_loaded(ctx)
+    want = expected_ports(ctx, guarded)
     tail = [ipaddress.ip_network(c, strict=False) for c in settings_mod.effective_private_client_cidrs(_s(ctx))]
     odd = []
     for addr, port in listeners(ctx):
@@ -639,7 +680,6 @@ def check_ports(ctx: Context, o: Opts) -> CheckResult:
     if not odd:
         return _r("ports.listening", PASS, "Nothing unexpected listens off loopback")
     odd = sorted(set(odd))
-    guarded = firewall_loaded(ctx)
     return _r("ports.listening", WARN if guarded else FAIL, "Something unexpected listens off loopback",
               ", ".join(odd) + ("; the host firewall refuses it from outside" if guarded else "; no host firewall protects it"),
               "stop it, bind it to 127.0.0.1, or add the port to overrides.skhostfw.EXTRA_ALLOW", listeners=odd)
@@ -811,7 +851,9 @@ def check_backups(ctx: Context, o: Opts) -> CheckResult:
     if d.is_dir():
         for f in d.iterdir():
             try:
-                newest = max(newest, f.stat().st_mtime)
+                st = f.stat()
+                if st.st_size > 0:  # an empty dump is not a backup
+                    newest = max(newest, st.st_mtime)
             except OSError:
                 pass
     age_h = (now.timestamp() - newest) / 3600 if newest else None
@@ -820,6 +862,10 @@ def check_backups(ctx: Context, o: Opts) -> CheckResult:
     if age_h is not None and age_h <= DUMP_MAX_AGE_H:
         return _r("backups.status", WARN, "Nothing leaves this machine", f"only SSO's database dump here ({int(age_h)} h old); not backed up: {NOT_BACKED_UP}",
                   "keep your own copy of the instance directory and /var/data until `sk-estate backup` exists")
+    if age_h is None and since is None:
+        return _r("backups.status", WARN, "Nothing leaves this machine", "there is no dump and no completed gate step in state (after `down`, "
+                  f"or a new state file), so doctor cannot tell whether the nightly dump is due; not backed up: {NOT_BACKED_UP}",
+                  "run `sk-estate up --execute`, then run doctor again tomorrow")
     if age_h is None and gate_age_h <= DUMP_MAX_AGE_H:
         return _r("backups.status", WARN, "Nothing leaves this machine", f"SSO's first nightly dump has not run yet; not backed up: {NOT_BACKED_UP}",
                   "run doctor again tomorrow")
@@ -862,6 +908,14 @@ FAST = ("swarm.single_node", "services.replicas", "images.pinned", "gate.sso_up"
 OUTSIDE = ("tunnel.healthy", "dns.records", "private.ingress_clean", "gate.closed")
 
 
+def _masked(ctx: Context, r: CheckResult) -> CheckResult:
+    """Every known secret value is masked in what a check reports."""
+    r.title, r.detail = ctx.redact(r.title), ctx.redact(r.detail)
+    if r.next_action:
+        r.next_action = ctx.redact(r.next_action)
+    return r
+
+
 def run_checks(ctx: Context, ids: list[str] | tuple[str, ...] | None = None, opts: Opts | None = None) -> list[CheckResult]:
     opts = opts or Opts()
     if ids:
@@ -873,7 +927,7 @@ def run_checks(ctx: Context, ids: list[str] | tuple[str, ...] | None = None, opt
         if ids and cid not in ids:
             continue
         try:
-            out.append(CHECKS[cid](ctx, opts))
+            out.append(_masked(ctx, CHECKS[cid](ctx, opts)))
         except EstateError as exc:
             if exc.code == EXIT_DATA:
                 raise  # a bad app file or settings is exit 65, not a failed check
@@ -913,8 +967,9 @@ def run_doctor(args: argparse.Namespace) -> Result:
         if unknown:
             raise EstateError("unknown check id(s): " + ", ".join(unknown), EXIT_USAGE, "valid ids: " + ", ".join(CHECKS))
     settings = settings_mod.load(inst / instance_mod.SETTINGS_FILE)
-    opts = Opts(no_outside=bool(getattr(args, "no_outside", False)))
-    with Lock(inst, exclusive=True):  # nothing else changes the estate, or runs a second ban probe, meanwhile
+    opts = Opts(no_outside=bool(getattr(args, "no_outside", False)), ban_public=bool(getattr(args, "ban_public_address", False)))
+    # Exclusive only when the ban probe may run (nothing may change the estate or run a second probe meanwhile).
+    with Lock(inst, exclusive=ids is None or "shield.ban_enforced" in ids):
         ctx = make_context(args, settings, State.load(inst))
         arm_secrets(ctx)
         ctx.apps()  # a bad app file is exit 65 before anything is probed

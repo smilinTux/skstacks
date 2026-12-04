@@ -27,6 +27,7 @@ from sk_estate import cli, doctor, instance, up  # noqa: E402
 from sk_estate.state import State  # noqa: E402
 from sk_estate.steps.base import Context, Proc, Redactor  # noqa: E402
 
+REAL_MAKE_CONTEXT = up.make_context  # before any test patches it
 REF = "skstacks-v2.26.39"
 PINNED = "registry.example/img:1.2.3@sha256:" + "b" * 64
 SSO_APP_DIGEST = "traefik/whoami:v1.12.0@sha256:" + "a" * 64
@@ -55,6 +56,7 @@ class DoctorWorld(upkit.FakeWorld):
     tailnet_codes: dict = field(default_factory=dict)   # host -> (code, redirect) from the tailnet address
     private_hosts: set = field(default_factory=set)     # names the edge refuses (404) off the tailnet
     decisions: set = field(default_factory=set)
+    preexisting: set = field(default_factory=set)       # addresses that already have a decision of someone else
     enforce_ban: bool = True
     sticky_ban: bool = False                            # a decision that is not lifted by `delete`
     log_real_ip: bool = True
@@ -101,6 +103,8 @@ class DoctorWorld(upkit.FakeWorld):
     def _exec_in(self, a, input):
         if "cscli" in a and "decisions" in a:
             ip = a[a.index("--ip") + 1]
+            if "list" in a:
+                return Proc(0, json.dumps([{"value": ip}]) if ip in self.preexisting else "null\n")
             if "add" in a:
                 self.decisions.add(ip)
             elif not self.sticky_ban:
@@ -115,18 +119,18 @@ class DoctorWorld(upkit.FakeWorld):
             return Proc(0, "403 ")
         if ip == self.public_ip:
             if self.log_real_ip:
-                self._log_client(ip)
+                self._log_client(ip, "/" + a[-1].split("/", 3)[3])
             return Proc(0, "200 ")
         if ip == "127.0.0.1":
             return super()._dispatch(a, {}, None)
         code, red = self.tailnet_codes.get(host, (200, ""))
         return Proc(0, f"{code} {red}")
 
-    def _log_client(self, addr):
+    def _log_client(self, addr, path="/"):
         f = self._path("/var/data/logs/skfence-prod/traefik/web-01/access.log")
         f.parent.mkdir(parents=True, exist_ok=True)
         with open(f, "a") as fh:
-            fh.write(json.dumps({"ClientHost": addr, "ClientAddr": "172.16.196.5:4000", "DownstreamStatus": 200}) + "\n")
+            fh.write(json.dumps({"ClientHost": addr, "ClientAddr": "172.16.196.5:4000", "RequestPath": path, "DownstreamStatus": 200}) + "\n")
 
     def _probe(self, a):
         host = next(x.split(": ", 1)[1] for x in a if x.startswith("Host: "))
@@ -141,7 +145,7 @@ class DoctorWorld(upkit.FakeWorld):
         else:
             code = 200
         if xff and self.log_real_ip and code != 404:
-            self._log_client(xff)
+            self._log_client(xff, a[-1][len("https://skfence-prod_traefik:443"):])
         return Proc(0 if code < 400 else 1, "", f"Connecting\n  HTTP/1.1 {code} X\nwget: server returned error\n")
 
 
@@ -165,7 +169,7 @@ class DoctorEnv:
         self.world = DoctorWorld(host_root=self.host, instance=self.inst)
         self.world.redact = self.redactor
         monkeypatch.setattr(doctor, "make_context", lambda args, settings, state: self.context(settings, state))
-        monkeypatch.setattr(up, "make_context", lambda args, settings, state, execute: self.context(settings, state, execute))
+        monkeypatch.setattr(up, "make_context", lambda args, settings, state, execute, label=None: self.context(settings, state, execute))
         monkeypatch.setattr(doctor, "tls_probe", lambda host, address="127.0.0.1": {"ok": True, "reason": "", "days_left": 60.0, "issuer": "Test CA"})
         self.app("hello", visibility="sso")
         self.heal()

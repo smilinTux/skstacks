@@ -1,7 +1,7 @@
 """`sk-estate down`: stop the estate's stacks and keep everything else (DESIGN 4.7).
 
-Removed: the app stacks, the door, the gate, the shield and the edge (in that order). Kept: `/var/data`
-and every Swarm secret, Docker and the Swarm, Tailscale, the host firewall, the instance directory and
+Removed: the app stacks, the door, the gate, the shield and the edge (in that order), with their
+stack-scoped Swarm secrets (`up` makes them again from the vault). Kept: `/var/data`, Docker and the Swarm, Tailscale, the host firewall, the instance directory and
 the vault. Cloudflare's tunnel and DNS records stay unless `--teardown-cloudflare` is given (skdoor's
 own `skdoor_state=absent` run, which only deletes what the kit created). A dry run (the default) lists
 what would happen. `sk-estate up --execute` brings the estate back from the kept data.
@@ -22,7 +22,8 @@ from .steps.base import (Context, Verdict, play_changed, playbook_failure, role_
 
 CORE_STACKS = (("door", "skdoor-prod"), ("gate", "sksso-prod"), ("shield", "sksec-prod"), ("edge", "skfence-prod"))
 RESET_STEPS = ("edge", "shield", "gate", "gate.admin", "edge.final", "door", "apps", "verify")
-KEPT = "kept: /var/data and the Swarm secrets, Docker and the Swarm, Tailscale, the host firewall, the instance and its vault"
+KEPT = ("kept: /var/data, Docker and the Swarm, Tailscale, the host firewall, the instance and its vault "
+        "(the Swarm secrets of the removed stacks go with them; `up` makes them again from the vault)")
 
 
 def _row(sid: str, status: str, detail: str, changed: bool = False, next_action: str | None = None) -> dict:
@@ -57,7 +58,7 @@ def run_down(args: argparse.Namespace) -> Result:
     code, nxt = EXIT_OK, None
     with up_mod.Lock(inst, exclusive=execute):
         state = State.load(inst)
-        ctx = up_mod.make_context(args, settings, state, execute)
+        ctx = up_mod.make_context(args, settings, state, execute, label="down")
         ctx.secrets()  # arms the redactor before any command runs
         present = deployed_stacks(ctx)
         app_stacks = sorted(s for s in present if re.match(r"^skapp-[a-z][a-z0-9-]*-prod$", s))

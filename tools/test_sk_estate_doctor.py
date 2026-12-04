@@ -103,13 +103,59 @@ def test_images_pinned_fails_when_the_images_cannot_be_read(env):
     assert env.run("images.pinned").status == FAIL
 
 
-def test_the_pin_predicate_matches_the_frameworks_own_test():
+DIGEST = "@sha256:" + "c" * 64
+
+
+@pytest.mark.parametrize("image", ["traefik:latest" + DIGEST, "postgres:16" + DIGEST, "redis:alpine" + DIGEST])
+def test_a_floating_tag_with_a_digest_is_still_floating(env, image):
+    """`docker service update --image traefik:latest` makes Swarm store traefik:latest@sha256:..."""
+    assert doctor.image_is_pinned(image) is False
+    env.world.images["skfence-prod_traefik"] = image
+    r = env.run("images.pinned")
+    assert r.status == FAIL and "skfence-prod_traefik" in r.detail
+
+
+@pytest.mark.parametrize("image", ["traefik" + DIGEST, "traefik:v3.1.2" + DIGEST, "ghcr.io/o/i:2026.8.7" + DIGEST])
+def test_a_digest_with_an_exact_tag_or_no_tag_is_pinned(env, image):
+    assert doctor.image_is_pinned(image) is True
+    env.world.images["skfence-prod_traefik"] = image
+    assert env.run("images.pinned").status == PASS
+
+
+def test_only_the_frameworks_own_error_pages_images_are_exempt():
+    assert doctor.image_is_pinned("skfence-prod-error-pages:latest") is True
+    for image in ("evil/skfence-prod-error-pages:latest", "ghcr.io/x/y-error-pages:latest", "registry.example/error-pages-thing:latest",
+                  "x-error-pages-y:latest"):
+        assert doctor.image_is_pinned(image) is False, image
+
+
+def test_the_pin_predicate_matches_the_frameworks_own_test_over_every_real_image():
+    """Every image the framework deploys, as it is and with a digest added. The one intended difference from
+    test_no_latest_images.py: there a digest makes any tag pinned; here a floating tag stays floating."""
     sys.path.insert(0, str(HERE.parent / "v1" / "tests"))
     import test_no_latest_images as fw  # noqa: PLC0415
-    for image in ("traefik:latest", "traefik:v3.1.2", "postgres:16", "redis:alpine", "x/y:1.2.3-alpine", "traefik:v3.1@sha256:" + "a" * 64,
-                  "skfence-prod-error-pages:latest", "ghcr.io/o/i:2026.8.7", "registry:2"):
-        want = fw._is_pinned(image) or fw._is_locally_built(image)
-        assert doctor.image_is_pinned(image) is want, image
+    rows = fw.run_list_images(fw.REPO_ROOT)
+    assert len(rows) > 50
+
+    def expected(im):
+        if "@" in im:
+            base = im.split("@")[0]
+            return True if ":" not in base.rsplit("/", 1)[-1] else fw._is_pinned(base)
+        return fw._is_pinned(im) or fw._is_locally_built(im)
+
+    bad = []
+    for im in rows:
+        if "<" in im or "{" in im:
+            continue  # an unresolved template, never a live service image
+        for v in (im, im if "@" in im else im + DIGEST):
+            if doctor.image_is_pinned(v) != expected(v):
+                bad.append(v)
+    assert bad == []
+
+
+def test_images_pinned_warns_when_no_service_runs(env):
+    env.world.services.clear()
+    assert env.run("images.pinned").status == WARN
 
 
 # ---------------------------------------------------------- framework pin --
@@ -189,6 +235,12 @@ def test_gate_sso_up(env):
 def test_gate_closed_passes_with_a_redirect_and_fails_when_the_gate_is_opened(env):
     assert env.run("gate.closed").status == PASS
     env.world.curl_override[("hello.example.com", "/")] = (200, "")  # the gate deliberately opened
+    r = env.run("gate.closed")
+    assert r.status == FAIL and "hello.example.com" in r.detail
+
+
+def test_gate_closed_compares_the_redirect_host_not_a_substring(env):
+    env.world.curl_override[("hello.example.com", "/")] = (302, "https://evil.example/?next=https://sso.example.com/")
     r = env.run("gate.closed")
     assert r.status == FAIL and "hello.example.com" in r.detail
 
@@ -406,10 +458,20 @@ def test_ban_needs_a_normal_answer_first(env):
 def test_ban_in_the_direct_profile_uses_the_public_address(tmp_path, monkeypatch, capsys):
     e = dk.install(tmp_path, monkeypatch, capsys, profile="direct", tailscale={"enabled": False},
                    public_address={"ipv4": "198.51.100.10", "ipv6": ""})
-    assert e.run("shield.ban_enforced").status == PASS
+    r = e.run("shield.ban_enforced")
+    assert r.status == SKIP and "--ban-public-address" in r.title and "--ban-public-address" in r.next_action
+    assert not [c for c in e.world.calls if "decisions" in c[0]]  # nothing was touched without the flag
+    assert e.run("shield.ban_enforced", ban_public=True).status == PASS
     assert e.world.decisions == set() and not e.world.probes
     e.world.enforce_ban = False
-    assert e.run("shield.ban_enforced").status == FAIL
+    assert e.run("shield.ban_enforced", ban_public=True).status == FAIL
+
+
+def test_a_decision_that_is_not_ours_is_never_touched(env):
+    env.world.preexisting.add("192.0.2.123")
+    r = env.run("shield.ban_enforced")
+    assert r.status == SKIP and "already exists" in r.title
+    assert not [c for c in env.world.calls if "decisions" in c[0] and ("add" in c[0] or "delete" in c[0])]
 
 
 def test_ban_and_real_ip_are_skipped_in_the_tailnet_profile(tmp_path, monkeypatch, capsys):
@@ -422,8 +484,12 @@ def test_real_ip(env):
     f = env.world._path("/var/data/logs/skfence-prod/traefik/web-01/access.log")
     f.unlink()
     env.world.log_real_ip = False
-    r = env.run("shield.real_ip")
-    assert r.status == FAIL and "192.0.2.124" in r.detail
+    # an old line for the same address, from an earlier run, must not count (the log is not deleted)
+    env.world._log_client("192.0.2.124", "/sk-estate-probe-oldoldoldold")
+    r = env.run("shield.real_ip", nonce="freshfreshfresh1")
+    assert r.status == FAIL and f.exists() and "no line for this probe" in r.detail
+    env.world.log_real_ip = True
+    assert env.run("shield.real_ip", nonce="freshfreshfresh2").status == PASS
 
 
 # ------------------------------------------------------------ host and ports ----
@@ -439,6 +505,14 @@ def test_ports_listening(env):
     env.world.nft_loaded = False
     r = env.run("ports.listening")
     assert r.status == FAIL and "no host firewall" in r.detail
+
+
+def test_ports_listening_does_not_expect_the_swarm_ports_open_without_a_firewall(env):
+    env.world.listeners += ["0.0.0.0:2377", "0.0.0.0:7946"]
+    assert env.run("ports.listening").status == PASS      # the firewall table is loaded: it closes them
+    env.world.nft_loaded = False
+    r = env.run("ports.listening")
+    assert r.status == FAIL and "0.0.0.0:2377" in r.detail and "0.0.0.0:7946" in r.detail and "0.0.0.0:8082" in r.detail
 
 
 def test_ports_listening_allows_what_the_estate_declares(env):
@@ -587,6 +661,22 @@ def test_backups_status_fails_when_the_dump_is_stale_or_missing(env):
     assert env.run("backups.status").status == FAIL
 
 
+def test_an_empty_dump_is_not_a_backup(env):
+    dump = env.world._path("/var/data/sksso-prod/database-dump/dump.sql")
+    dump.write_text("")
+    r = env.run("backups.status")
+    assert r.status == FAIL and "not running" in r.title
+
+
+def test_backups_status_says_so_when_state_has_no_gate_step(env):
+    env.world._path("/var/data/sksso-prod/database-dump/dump.sql").unlink()
+    st = dk.State.load(env.inst)
+    del st.data["steps"]["gate"]
+    st.save("2026-12-04T11:00:00Z")
+    r = env.run("backups.status")
+    assert r.status == WARN and "no completed gate step" in r.detail and "sk-estate up --execute" in r.next_action
+
+
 def test_backups_status_gives_the_first_night_a_chance(env):
     env.world._path("/var/data/sksso-prod/database-dump/dump.sql").unlink()
     st = dk.State.load(env.inst)
@@ -683,6 +773,26 @@ def test_doctor_holds_the_instance_lock_and_exits_75_while_up_runs(env):
         os.close(fd)
 
 
+def test_doctor_takes_a_shared_lock_unless_the_ban_probe_may_run(env):
+    lock = env.inst / ".sk-estate" / "lock"
+    lock.parent.mkdir(exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_SH)
+    try:
+        assert env.main("doctor", "--check", "time.sync")[0] == 0
+        assert env.main("doctor")[0] == 75                                   # the full run includes the ban probe
+        assert env.main("doctor", "--check", "shield.ban_enforced")[0] == 75
+    finally:
+        os.close(fd)
+
+
+def test_check_details_are_masked(env):
+    secret = dk.upkit.all_secret_values(env.inst, Path(env.settings()["vault_password_file"]))[0]
+    env.mp.setitem(doctor.CHECKS, "time.sync", lambda ctx, o: doctor._r("time.sync", FAIL, "t", f"leak {secret}", f"fix {secret}"))
+    code, obj, out = env.main("doctor", "--check", "time.sync")
+    assert secret not in out.out and "<redacted>" in out.out
+
+
 def test_doctor_writes_nothing_to_the_instance(env):
     before = kit.tree(env.inst)
     state_before = (env.inst / ".sk-estate" / "state.json").read_bytes()
@@ -692,6 +802,17 @@ def test_doctor_writes_nothing_to_the_instance(env):
     assert {k for k in after if k not in before} <= {".sk-estate/lock"}
     assert {k for k, v in before.items() if after.get(k) != v} == set()
     assert (env.inst / ".sk-estate" / "state.json").read_bytes() == state_before
+
+
+def test_no_secret_environment_variable_reaches_a_child(env):
+    names = ["SK_ESTATE_CLOUDFLARE_API_TOKEN", "SK_ESTATE_CLOUDFLARE_ACME_TOKEN", "SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN", "SK_ESTATE_TAILSCALE_AUTH_KEY"]
+    for n in names:
+        env.mp.setenv(n, f"known-value-of-{n.lower()}")
+    code, obj, out = env.main("doctor")
+    seen = [v for c in env.world.calls for v in c[2].values()]
+    assert env.world.calls and not [v for v in seen if str(v).startswith("known-value-of-")]
+    assert not [k for c in env.world.calls for k in c[1] if k in names]
+    assert "known-value-of-" not in out.out + out.err
 
 
 def test_no_secret_reaches_output_argv_or_the_command_log(env):

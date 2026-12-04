@@ -256,13 +256,14 @@ def test_reveal_never_prints_in_json_mode_even_on_a_terminal(env, monkeypatch):
     tty(monkeypatch)
     code, obj, out = env.main("reveal", "sso-admin-password")
     pw = stored(env)["sksso_bootstrap_password"]
-    assert code == 64 and pw not in out.out + out.err and obj["ok"] is False
+    assert pw and code == 64 and pw not in out.out + out.err and obj["ok"] is False
 
 
 def test_reveal_prints_the_password_on_a_terminal_only(env, monkeypatch):
     tty(monkeypatch)
     code, _, out = env.main("reveal", "sso-admin-password", json_out=False)
     pw = stored(env)["sksso_bootstrap_password"]
+    assert pw and len(pw) >= 16
     assert code == 0 and f"password: {pw}" in out.out and "akadmin" in out.out and pw not in out.err
     assert not env.world.calls  # nothing was run, and so nothing logged
     assert not (env.inst / ".sk-estate" / "runs").exists()
@@ -394,7 +395,16 @@ def test_down_needs_the_lock(env):
         os.close(fd)
 
 
+def test_down_runs_in_its_own_run_directory_not_an_up_one(env, tmp_path):
+    import argparse
+    from sk_estate.state import State
+    ctx = dk.REAL_MAKE_CONTEXT(argparse.Namespace(instance=str(env.inst)), env.settings(), State.load(env.inst), True, label="down")
+    assert ctx.run_dir.name.endswith("-down") and "-up" not in ctx.run_dir.name
+    assert dk.REAL_MAKE_CONTEXT(argparse.Namespace(instance=str(env.inst)), env.settings(), State.load(env.inst), True).run_dir.name.endswith("-up")
+
+
 def test_down_keeps_the_firewall_tailnet_and_swarm_and_says_so(env):
     code, obj, out = env.main("down", "--execute", json_out=False)
     assert "kept: /var/data" in out.out and "host firewall" in out.out and "Swarm" in out.out
+    assert "Swarm secrets of the removed stacks go with them" in out.out and "every Swarm secret" not in out.out
     assert env.world.nft_loaded and env.world.swarm == "active"

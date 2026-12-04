@@ -84,11 +84,11 @@ def check_security_order(steps: list[Step], chosen: set[str], ctx: Context, stat
                     EXIT_USAGE, f"run `sk-estate up --execute --from {sec}` (or select {sec} too); security steps are not skipped")
 
 
-def make_context(args: argparse.Namespace, settings: dict, state: State, execute: bool) -> Context:
+def make_context(args: argparse.Namespace, settings: dict, state: State, execute: bool, label: str | None = None) -> Context:
     """The real context: real subprocess runner, real host. Tests replace this function."""
     inst = Path(args.instance)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = inst / instance_mod.STATE_DIR / "runs" / f"{stamp}-{'up' if execute else 'plan'}"
+    run_dir = inst / instance_mod.STATE_DIR / "runs" / f"{stamp}-{label or ('up' if execute else 'plan')}"
     run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     redact = Redactor()
     return Context(instance=inst, settings=settings, state=state, runner=Runner(redact, run_dir / "commands.log"),

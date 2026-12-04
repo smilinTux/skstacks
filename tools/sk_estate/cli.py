@@ -85,6 +85,8 @@ def _doctor_args(p: argparse.ArgumentParser) -> None:  # SE-06c
     p.add_argument("--check", action="append", metavar="ID", help="run only this check (repeatable)")
     p.add_argument("--no-outside", action="store_true",
                    help="do not ask Cloudflare or this estate's public names (checks from inside only)")
+    p.add_argument("--ban-public-address", action="store_true",
+                   help="direct profile: let shield.ban_enforced ban this machine's own public address for a few minutes")
 
 
 def _common(p: argparse.ArgumentParser, nested: bool = False) -> None:
