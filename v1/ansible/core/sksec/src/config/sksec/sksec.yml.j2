@@ -51,7 +51,7 @@ services:
   # In HA mode: Pinned to ACME master node (exclusive database write access)
   # In single-node: Runs on any manager node
   crowdsec:
-    image: {{ sksec.CROWDSEC_IMAGE | default('crowdsecurity/crowdsec:v1.6.11', true) }}
+    image: {{ sksec.CROWDSEC_IMAGE | default('crowdsecurity/crowdsec:v1.8.2@sha256:65b74942f7e7ed5c60fde4ac15fc4ba715904c398c8b16dd451f4907d90347d4', true) }}
     env_file: /var/data/config/sksec{{ env_suffix }}/sksec.env
     logging:
       driver: json-file

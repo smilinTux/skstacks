@@ -59,6 +59,20 @@ certificatesResolvers:
     acme:
       storage: /acme/acme.json
 
+{# skfenceha.ALIAS_HEADERS_STRATEGY instance var (keep|delete|reject, default
+   delete), rendered as http.aliasHeadersStrategy on every entrypoint that
+   serves HTTP (web, websecure, metrics). The TCP passthrough ones (ssh and
+   the MAIL_ENTRYPOINTS) stay plain: their HostSNI(`*`) TCP routers take all
+   traffic, so no HTTP request reaches them (Traefik still logs its startup
+   warning for them). A
+   header name such as X_Auth_User or X.Auth.User aliases X-Auth-User for
+   backends that derive variable names from header names (PHP, WSGI, CGI,
+   nginx), so a client could spoof the identity headers a forwardAuth
+   middleware sets (GHSA-rf44-j88r-hh8c). Traefik's own default is keep (no
+   protection), so it is set explicitly here; delete drops every request
+   header whose name has a character other than a letter, digit or dash.
+   The playbooks validate the value before rendering. #}
+{% set _alias_headers_strategy = skfenceha.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower %}
 entryPoints:
   web:
     address: ":80"
@@ -70,6 +84,7 @@ entryPoints:
 {% endfor %}
 {% endif %}
     http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
       redirections:
         entryPoint:
           to: websecure
@@ -103,6 +118,7 @@ entryPoints:
 {% endfor %}
 {% endif %}
     http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
       encodedCharacters:
         allowEncodedSlash: true
         allowEncodedBackSlash: true
@@ -168,6 +184,8 @@ entryPoints:
 {% endif %}
   metrics:
     address: ":8082"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
 
 {% if skfenceha.WORKER_GLOBAL is defined and skfenceha.WORKER_GLOBAL is mapping %}
 {# skfenceha.WORKER_GLOBAL instance var (map) replaces the defaults below;

@@ -39,7 +39,8 @@ def _gate_pre_tasks(env):
     pre = play["pre_tasks"]
     keep = [t for t in pre if "assert" in t]
     nets = [t for t in pre if "set_fact" in t and "app_networks" in t["set_fact"]]
-    assert len(keep) == 8 and len(nets) == 2
+    # 8 SSO gate checks plus the ALIAS_HEADERS_STRATEGY one (v2.26.40).
+    assert len(keep) == 9 and len(nets) == 2
     return keep + nets
 
 

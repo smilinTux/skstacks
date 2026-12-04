@@ -173,7 +173,7 @@ decisions:
 | Where | What it filters |
 |---|---|
 | Whitelist parser `/var/data/runtime/sksec-<env>/crowdsec-config/parsers/s02-enrich/sksec-allowlist.yaml` | LOCAL detections only: events from those sources are dropped before any scenario sees them, so they never raise an alert or a local ban. |
-| LAPI allowlist `sksec-operator` (CrowdSec 1.6.8+, default image v1.6.11) | EVERY decision LAPI hands the bouncer, including the community blocklist (CAPI), console blocklists and a manual `cscli decisions add` (refused with "is allowlisted ... use --bypass-allowlist"). |
+| LAPI allowlist `sksec-operator` (CrowdSec 1.6.8+, default image v1.8.2) | EVERY decision LAPI hands the bouncer, including the community blocklist (CAPI), console blocklists and a manual `cscli decisions add` (refused with "is allowlisted ... use --bypass-allowlist"). |
 
 The parser alone does not stop a CAPI or blocklist decision from banning an
 allowlisted address at the bouncer; the LAPI allowlist does.
@@ -308,6 +308,24 @@ address as `ClientHost`; `cscli decisions add --ip <that address>
 --duration 2m` turns it into a 403 through the tunnel, and
 `cscli decisions delete --ip <that address>` back into the normal answer.
 
+## CrowdSec image
+
+The default image is `crowdsecurity/crowdsec:v1.8.2`, pinned by its multi-arch
+index digest (it was `v1.6.11` until v2.26.40). `CROWDSEC_IMAGE` overrides it. The
+1.6 to 1.8 upgrade needs no instance change here:
+
+- LAPI migrates its SQLite schema on the first start of the new image. Back up
+  the db (`CROWDSEC_DB_PATH`) first: a rollback to 1.6.x on a migrated db is not
+  tested, so restore that copy along with pinning the old image.
+- Since 1.7 the container refuses to start without a volume on
+  `/var/lib/crowdsec/data/`; sksec always bind-mounts it (`CROWDSEC_DB_PATH`).
+- 1.7 removed `cscli dashboard` (the Metabase dashboard), which sksec never used.
+  The `cscli` commands the deploy runs (`lapi status`, `allowlists`, `bouncers`)
+  are unchanged.
+
+crowdsec stays one stop-first replica, so the update briefly stops LAPI; plugin
+mode keeps serving the last decision list meanwhile (fail-open by default).
+
 ## Required instance vars (vault)
 
 `sksec-<env>_vault.yml` (see the framework README's "Instance contract" for
@@ -350,7 +368,7 @@ sksec:
   LAPI_ALLOWLIST_ENABLED: true   # sync ALLOWLIST_CIDRS into a LAPI allowlist (all decisions, CAPI too)
   LAPI_ALLOWLIST_NAME: "sksec-operator"  # the LAPI allowlist the deploy owns
   LAPI_WAIT_SECONDS: 300         # wait for the crowdsec task and LAPI before failing
-  CROWDSEC_IMAGE: ""             # default crowdsecurity/crowdsec:v1.6.11 (pin a digest here)
+  CROWDSEC_IMAGE: ""             # default crowdsecurity/crowdsec:v1.8.2@sha256:65b749... (pin another here)
   BOUNCER_MODE: plugin           # plugin (Traefik local plugin) | forwardauth (old container, one release); see "Bouncer mode"
   BOUNCER_UPDATE_INTERVAL_SECONDS: 60  # plugin: seconds between LAPI decision pulls
   BOUNCER_UPDATE_MAX_FAILURE: -1  # plugin: -1 (default) never refuses on LAPI failure; N = refuse every request after N failed pulls
