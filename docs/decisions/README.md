@@ -117,3 +117,23 @@ appears), **retired** (the role was removed; the record says why).
 |---|---|---|---|---|---|
 | Host backups (snapshots, offsite) | skbackup | sanoid + restic | | built | [skbackup](./skbackup.md) |
 | Continuous file sync | sksync | Syncthing | | built | [sksync](./sksync.md) |
+
+## Watch list from the 2026-12-03 review
+
+Upstream changes the records found that an operator should act on or keep an eye on.
+Each one is detailed, with sources, in the record named.
+
+- **License changes**: HomeCenter moved from MIT to PolyForm Noncommercial
+  ([skhome](./skhome.md)); FalkorDB is now dual SSPL or AGPL ([skgraph](./skgraph.md));
+  Wazuh's engine is moving to AGPL in 5.0 ([skaegis](./skaegis.md)); Weaviate went
+  open core ([skvector](./skvector.md)); Stirling-PDF caps its free plan
+  ([skpdf](./skpdf.md)); Open WebUI's license restricts rebranding above 50 users
+  ([skai](./skai.md)).
+- **End of support**: Dependency-Track 4.x security support ends 2026-12-09; 5.x
+  is a new architecture ([skbom](./skbom.md)).
+- **Pins far behind upstream**: authentik's framework default 2024.4.2 against an
+  upstream that supports only 2026.8 and later ([sksso](./sksso.md)); CrowdSec
+  v1.6.11 predates the 1.7.8 security fixes ([sksec](./sksec.md)).
+- **Renamed or dormant upstreams**: Perplexica is now Vane ([skseek](./skseek.md));
+  Readarr is archived ([skfetch](./skfetch.md)); the community Jellyfin SSO plugin
+  is archived ([skcinema](./skcinema.md)).
