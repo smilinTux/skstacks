@@ -317,12 +317,12 @@ def flag_values(text: str) -> list[tuple[str, str, str | None]]:
     """(flag, value, command) for every id-like value. `command` is the last `doctor` or `preflight`
     before it on the same line, else None. ALL-CAPS words (STEP, ID, V) are placeholders."""
     out = []
-    for m in FLAG_VALUE.finditer(text):
-        if m.group(2).isupper():
-            continue
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        words = COMMAND_WORD.findall(text[line_start:m.start()])
-        out.append((m.group(1), m.group(2), words[-1] if words else None))
+    for snippet in code_snippets(text):  # code only: prose that mentions a flag in passing is not a command
+        for m in FLAG_VALUE.finditer(snippet):
+            if m.group(2).isupper():
+                continue
+            words = COMMAND_WORD.findall(snippet[:m.start()])
+            out.append((m.group(1), m.group(2), words[-1] if words else None))
     return out
 
 
@@ -366,6 +366,11 @@ def test_the_id_extraction_is_not_vacuous(quickstart, runbook):
 ])
 def test_bogus_ids_are_caught(text, fragment):
     assert any(fragment in p for p in check_ids(text))
+
+
+def test_prose_is_ignored_but_a_bogus_id_in_code_still_fails():
+    assert check_ids("Use --check nonsense in plain prose, or --from nowhere.") == []
+    assert check_ids("Use it:\n\n```\nsk-estate doctor --check nonsense\n```\n")
 
 
 def test_real_ids_are_accepted():
@@ -536,7 +541,7 @@ def test_the_address_scan_can_fail():
     inside4 = str(next(ipaddress.ip_network(settings.TAILNET_CIDRS[0]).hosts()))
     inside6 = str(next(ipaddress.ip_network(settings.TAILNET_CIDRS[1]).hosts()))
     assert tailnet_hits(f"reach {inside4} and {inside6}.") == [inside4, inside6]
-    assert stray_addresses("use 192.0.2.7, 0.0.0.0 and 10.1.2.3") == ["10.1.2.3"]
+    assert stray_addresses("use 192.0.2.7, 0.0.0.0 and 198.18.0.1") == ["198.18.0.1"]
     assert stray_addresses("version 1.4.2 at 12:30 on 2026.11.2") == []
 
 

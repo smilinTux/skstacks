@@ -125,15 +125,15 @@ umask 077
 ```
 
 ```
-read -rs -p "Cloudflare API token: " T; printf %s "$T" > /root/cf-api-token; unset T; echo
+read -rs -p "Cloudflare API token: " T; printf %s "$T" > /root/cf-token; unset T; echo
 ```
 
 ```
-read -rs -p "Cloudflare ACME token: " T; printf %s "$T" > /root/cf-acme-token; unset T; echo
+read -rs -p "Cloudflare ACME token: " T; printf %s "$T" > /root/cf-acme; unset T; echo
 ```
 
 ```
-read -rs -p "Tailscale auth key: " T; printf %s "$T" > /root/ts-auth-key; unset T; echo
+read -rs -p "Tailscale auth key: " T; printf %s "$T" > /root/ts-key; unset T; echo
 ```
 
 When done, leave the root shell:
@@ -162,10 +162,10 @@ The keys you will change: `domain` (your zone, for example `example.com`), `clus
 
 ```yaml
 cloudflare:
-  api_token_file: /root/cf-api-token
-  acme_token_file: /root/cf-acme-token
+  api_token_file: /root/cf-token
+  acme_token_file: /root/cf-acme
 tailscale:
-  auth_key_file: /root/ts-auth-key
+  auth_key_file: /root/ts-key
 ```
 
 The example file ships with Tailscale on. If you do not use Tailscale (`tunnel` or `direct`),
@@ -259,8 +259,8 @@ It tries to prove the estate is closed and healthy, from inside and from outside
 at full strength, images pinned, certificates valid, the login gate really stopping
 strangers, private names refused, nothing listening that should not, the firewall loaded,
 secrets with the right permissions. Exit 0 means no check failed. Warnings are allowed;
-read them. At least a backups warning always appears (it becomes a failure when the dump is
-stale; see the limits). In `direct` expect three: backups, the
+read them. `backups.status` always reports: a warning, or a failure when the nightly dump is
+missing or stale (see the limits). In `direct` expect three warnings: backups, the
 ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
 from the internet unless `ssh.tailnet_only` is set).
 
