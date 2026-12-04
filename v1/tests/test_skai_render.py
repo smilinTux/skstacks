@@ -240,3 +240,16 @@ def test_db_and_backup(base_out):
 ])
 def test_bad_vaults_fail_closed(tmp_path, vault, needle):
     assert needle in rs.fails(tmp_path, "skai", {**BASE, **vault})
+
+
+def test_cloudflared_sso_host_follows_the_skai_host(tmp_path, base_out):
+    """CLOUDFLARED drops the cluster from BOTH the skai host and the default SSO
+    host (sksso does the same); before, the SSO host kept the cluster and OIDC
+    discovery pointed at a name that does not exist."""
+    out = rs.ok(tmp_path, "skai", {**BASE, "CLOUDFLARED": True})
+    e = rs.env_file(cfg(out) / "skai.env")
+    skai_host = e["WEBUI_URL"].removeprefix("https://")
+    sso_host = e["OPENID_PROVIDER_URL"].removeprefix("https://").split("/", 1)[0]
+    assert skai_host.startswith("skai.") and sso_host == "sso." + skai_host.removeprefix("skai.")
+    base = rs.env_file(cfg(base_out) / "skai.env")
+    assert sso_host != base["OPENID_PROVIDER_URL"].removeprefix("https://").split("/", 1)[0]
