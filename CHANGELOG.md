@@ -290,6 +290,20 @@ Each entry says what an instance must do, if anything.
   `tools/README.md`, section "sk-estate". Nothing in the framework's roles or render output changes.
 - **Instance action**: none; opt in by running `sk-estate doctor` against an `sk-estate init` instance.
 
+### docs: Starter Estate quickstart, agent runbook and catalog entries
+
+- `docs/starter-estate/QUICKSTART.md`: a first-time guide from a blank machine to a working
+  single-node estate (the three profiles, the exact command order, adding an app, checking health,
+  tearing down, what to do when a step fails, and the known limits). `AGENTS.md` gains a "Starter
+  Estate: agent runbook" (what to ask the human, what never to guess or do, how to read `--json`
+  and the exit codes). `docs/v1-service-catalog.md` lists skapp, skdoor, skhostfw and sktailnet in
+  the "At a glance" table and completes their entries; `README.md` and `v1/README.md` point at the
+  quickstart. The footprint section is a marked placeholder until the lab numbers are in.
+- `tools/test_sk_estate_docs.py` parses every `sk-estate` command shown in the quickstart and the
+  runbook and fails when one names a command or flag the real parser does not have. No role,
+  template or render output changes.
+- **Instance action**: none; documentation only.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

@@ -2,7 +2,7 @@
 
 v1 is the Docker Swarm + Ansible framework the current production clusters run
 on (see `v1/README.md` for the instance contract: inventory, vault layout,
-`/var/data` requirement). It grew from a handful of services to **31** across
+`/var/data` requirement). It grew from a handful of services to **43** across
 four tiers of work landing in quick succession, so this catalog is the single
 place to see what exists, what it needs, and how to deploy it.
 
@@ -41,11 +41,13 @@ tag yet.
 | [skha](#skha) | core | Keepalived VRRP floating VIP | keepalived (apt, unpinned) | none | VIP only, no container ports | none (host config) | `vip`, `auth_pass` | `health_checks` list | pending |
 | [sksec](#sksec) | core | CrowdSec agent + Traefik bouncer | crowdsec `v1.6.11` + Traefik plugin `v1.8.2` (vendored; old bouncer `0.5.0` only in `forwardauth` mode) | skfence or skfenceha | `crowdsec-bouncer@file` middleware only, no public router | `config/sksec-<env>/` | `CROWDSEC_AGENT_HOST`, `COLLECTIONS` | `TRAEFIK_HA_MODE` (false) | v2.19.0 |
 | [skaegis](#skaegis) | optional | Continuous CVE detection: the Detect step of the suite (Defend sksec, Detect skaegis, Remediate [skpatch](./skpatch-program.md)) | Wazuh `4.14.10` indexer + manager + dashboard (upstream, digest-pinned) | sksso for default `AUTH_MODE: oidc`; skfence or skfenceha | `skaegis[-env].<cluster>.<domain>` (agents on `:1514`/`:1515`) | `skaegis-<env>/{data,backup}` (indexer on local disk with `DATA_NODE`) | `INDEXER_PASSWORD`, `DASHBOARD_PASSWORD`, `API_PASSWORD`, `ENROLMENT_PASSWORD`, `CLUSTER_KEY`; `OIDC_ISSUER`, `OIDC_CLIENT_SECRET` (oidc) | `AUTH_MODE` (oidc), `DATA_NODE` (floating), `AGENT_PUBLISH` (true) | pending |
+| [skapp](#skapp) | optional | Bring your own app: a Swarm service (`container`) or a route to a host process (`host`) from one `apps/<name>.yml` file, behind skfence with a visibility (`public`, `sso`, `private`, `private-sso`); part of the Starter Estate kit | your image, exact tag, digest recommended (the sample is `traefik/whoami v1.12.0`) | skfence; sksso for `sso`; a tailnet for `private`; skdoor (or you) for DNS | `<label>.<domain>` (flat names with `CLOUDFLARED: true`), no published port | `skapp-<env>/<name>/<subdir>` (app volumes), `config/skapp-<env>/<name>/` | none; `apps.<name>.secrets` for each secret an app declares | `CLOUDFLARED` (false), `TAILNET_ONLY` (false), `PRIVATE_CLIENT_CIDRS` (`[]`), `HOST_GATEWAY` (auto) | pending |
 | [skboard](#skboard) | optional | Vikunja task board (sqlite) | Vikunja `2.8.0` | none | `skboard[-env].<cluster>.<domain>` | `skboard-<env>/data` | `JWT_SECRET`, `CLUSTERNAME`, `DOMAIN` | mailer (off) | v2.19.0 |
 | [skbom](#skbom) | optional | OWASP Dependency-Track (SBOM store + CVE matching), the image-patching half of the skpatch program | Dependency-Track `4.14.7` apiserver + frontend, Postgres `17.7` (all digest-pinned) | skfence or skfenceha; sksso for the portal tile or `OIDC_ENABLED` | `skbom[-env].<cluster>.<domain>` | `skbom-<env>/apiserver-data`, `runtime/skbom-<env>/postgres`, `skbom-<env>/database-dump` | `DB_PASSWORD` | `OIDC_ENABLED` (false), `PLACEMENT_CONSTRAINTS` (`node.labels.skbom == true`, not a bare worker), `DATA_NODE` (floating) | pending |
 | [skbook](#skbook) | optional | BookStack wiki + MariaDB | BookStack `v26.09-ls285`, MariaDB `10.11` | none | `skbook[-env].<cluster>.<domain>` | `skbook-<env>/bookstack/config`, `runtime/skbook-<env>/db` | `MYSQL_ROOT_PASSWORD`, `DB_USERNAME`/`DB_PASSWORD`, `APP_KEY` | `ENABLE_SSO` (false) | v2.19.0 |
 | [skdash](#skdash) | optional | Dashy service dashboard, Traefik-API discovery | Dashy `4.7.10` | none | `skdash[-env].<cluster>.<domain>` | `skdash-<env>/config` | `CLUSTERNAME`, `DOMAIN`; `discovery.traefik_api_url`/`_token` if discovery on | `discovery.enabled` (true) | pending |
 | [skdesk](#skdesk) | optional | RustDesk relay (hbbs/hbbr) | rustdesk-server (digest-pinned) | none | host ports 21115-21119 (host networking) | `skdesk-<env>/data` | `PLACEMENT_HOSTNAME` | `ENCRYPTED_ONLY` (true) | v2.19.0 |
+| [skdoor](#skdoor) | optional | The Cloudflare door: a tunnel (created by API or from a pasted token), its ingress list, the estate's DNS records and a `cloudflared` connector on its own overlay, or DNS records only; part of the Starter Estate kit | cloudflared `2026.11.2` (digest-pinned) | skfence wired to trust the door subnet; Cloudflare zone and API token | none (outbound only), no Traefik router | `config/skdoor-<env>/` (token and record file, root only) | `CLOUDFLARE_API_TOKEN`; `TUNNEL_TOKEN` with `TUNNEL_SOURCE: token` | `MODE` (`tunnel`; `dns` = records only), `TUNNEL_SOURCE` (`api`), `HOSTS` (`[]`), `ADOPT_DNS` (false), `DNS_PROXIED` (false), `REPLICAS` (1) | pending |
 | [skflow](#skflow) | optional | Windmill workflow engine shared by tenant stacks (flows, schedules, webhooks, approvals) | Windmill `1.882.0` + Postgres `17.12` (digest-pinned) | skfence or skfenceha; sksso for `SSO_MIDDLEWARE` | `skflow[-env].<cluster>.<domain>` | `runtime/skflow-<env>/{postgres,logs,worker-cache}`, `skflow-<env>/database-dump` | `DB_PASSWORD` (or `DATABASE_URL`) | `SSO_MIDDLEWARE` (none), `NATIVE_WORKER_REPLICAS` (0), `DATA_NODE` (floating) | pending |
 | [skform](#skform) | optional | OpenTofu CLI container (idle, `docker exec`-driven) | OpenTofu `1.10.7` | skstor (only if remote state) | none (no Traefik) | `skform-<env>/{state,workspaces,plugins}` | `STATE_BACKEND_TYPE`/`PATH`, `CLUSTERNAME`, `DOMAIN` | per-provider `PROVIDER_*_ENABLED` | v2.15.0 |
 | [skgallery](#skgallery) | optional | Immich photo/video management | Immich `v3.4.2` + pgvector/vectorchord Postgres | none | `skgallery[-env].<cluster>.<domain>` | `skgallery-<env>/{upload,thumbs,profile,model-cache}` | `DB_PASSWORD`, `CLUSTERNAME`, `DOMAIN` | `OAUTH_ENABLED`/`SMTP_ENABLED` (false) | pending |
@@ -53,6 +55,7 @@ tag yet.
 | [skgraph](#skgraph) | optional | FalkorDB graph database (Redis protocol) | FalkorDB `v4.18.8` | none | `:16379` via ingress mesh (Redis protocol, no UI) | `skgraph-<env>/data` | `FALKORDB_PASSWORD`, `CLUSTERNAME`, `DOMAIN` | none notable | **v2.11.0** |
 | [skgym](#skgym) | optional | openGym gym and body-weight tracker (passkeys, PWA) | openGym `1.4.5` api + web (upstream, digest-pinned) | skfence or skfenceha | `skgym[-env].<cluster>.<domain>` | `skgym-<env>/{data,backup}` | `SESSION_SECRET` | `INVITE_ONLY` (false), `SSO_MIDDLEWARE` (none), `DATA_NODE` (floating), `BACKUP_ENABLED` (true) | pending |
 | [skhome](#skhome) | optional | HomeCenter home/property/vehicle/health manager | HomeCenter `3.3.0` app (upstream, digest-pinned) | skfence or skfenceha; sksso for default `AUTH_MODE: sso` | `skhome[-env].<cluster>.<domain>` | `skhome-<env>/{data,backup}` | `AUTH_SECRET` | `AUTH_MODE` (sso), `DATA_NODE` (floating), `BACKUP_ENABLED` (true), `first_install_wait_seconds` (120) | pending |
+| [skhostfw](#skhostfw) | optional (host-level) | Host firewall in its own nftables table: drops new connections you did not allow, closes published container ports such as 8082, never trusts the tailnet interface; part of the Starter Estate kit | nftables (host package) | none | none (no container, no router) | `/etc/skhostfw/` (host config) | none | `PUBLIC_TCP_PORTS` (`[]`), `SSH_ALLOW_FROM` (`any`), `TAILNET_ENABLED` (false), `TAILNET_TCP_PORTS` (`[80, 443]`), `EXTRA_ALLOW` (`[]`) | pending |
 | [skhub](#skhub) | optional | Nextcloud file sync/collaboration | Nextcloud `31.0.14`, MariaDB `10.11.7` | skstor (only if `storage_backend: skstor`) | `skhub[-env].<cluster>.<domain>` | `skhub-<env>/{data,html,config}` | `nextcloud_admin_user/_password`, `mysql_*`, `CLUSTERNAME`, `DOMAIN` | `storage_backend` (local), `enable_collabora`/`enable_talk_hpb` (false) | pending |
 | [skmail](#skmail) | optional | Full SMTP/IMAP mail server | docker-mailserver `16.0.1` | skfence/skfenceha (for ACME cert) | host ports 25/587/465/143/993 | `skmail-<env>/docker-data/dms/{maildata,mailstate}` | `CLUSTERNAME`, `DOMAIN` | `DMS_VERSION` (16.0.1), Rspamd/ClamAV/Fail2ban (all on) | v2.19.0 |
 | [skmem-pg](#skmem-pg) | optional | Postgres 17 + pgvector + pg_search + AGE | Postgres 17 custom image `pg17-bm25-age` | none | internal only, no Traefik | `runtime/skmem-pg-<env>/postgres` | `skmem_pg_password` | `skmem_pg_default_agent`/`skmem_pg_graph` | v2.14.0 |
@@ -71,6 +74,7 @@ tag yet.
 | [sksso](#sksso) | optional | Authentik OIDC identity provider | Authentik `2024.4.2` | none | `sso[-env].<cluster or bare>.<domain>` | `sksso-<env>/media`, `runtime/sksso-<env>/postgres` | `postgres_user/_password`, `authentik_secret_key`, `CLUSTERNAME`, `DOMAIN` | `csrf_extra_origins` ([]) | pending |
 | [skstor](#skstor) | optional | Garage S3-compatible object storage | Garage `v2.4.1` (digest-pinned) | none (consumed by skhub/skform/skbackup) | `skstor[-env].<cluster>.<domain>`, S3 API `:3900` | `skstor-<env>/{meta,data}` | `rpc_secret`, `CLUSTERNAME`, `DOMAIN` | `REPLICATION_FACTOR` (1), `db_engine` (sqlite) | v2.18.0 |
 | [sksync](#sksync) | optional | Syncthing continuous file sync | Syncthing `2.0.13` (hardcoded) | none | `sksync[-env].<cluster>.<domain>`, `:22000` tcp/udp | `sksync-<env>/sync-data` | `SYNCWALLET`, `ENCRYPTION_TOKEN`, `UUID`, `TZ` | none | v2.16.0 |
+| [sktailnet](#sktailnet) | optional (host-level) | Tailscale on the host (or against a self-hosted headscale), joined by auth key or login URL; part of the Starter Estate kit | Tailscale `1.104.7` (vendor apt package, held) | none | none (no container, no router); gives the host a tailnet address | `/var/lib/sktailnet/facts.json` (host) | `AUTH_KEY` with `LOGIN_MODE: authkey` | `LOGIN_MODE` (`authkey`), `LOGIN_SERVER` (`""`), `ACCEPT_DNS` (false), `SSH` (false), `STATE` (`present`) | pending |
 | [skvector](#skvector) | optional | Qdrant vector database | Qdrant `v1.17.0` | none | `skvector[-env].<cluster>.<domain>` (HTTP+gRPC) | `skvector-<env>/{storage,snapshots}` | `CLUSTERNAME`, `DOMAIN` | `QDRANT_API_KEY` (unset = no auth), `QDRANT_READ_ONLY_API_KEY`, `UI_HOST_ENABLED` (false, SSO web UI host `skvector-ui[-env]`), `UI_KEY_MODE` (read_only) | v2.12.0 |
 | [skwhoami](#skwhoami) | optional | traefik/whoami echo/test service | traefik/whoami `v1.12.0` | none | 3x `skwhoami0{1,2,3}[-env].<cluster>.<domain>` | none (stateless) | `CLUSTERNAME`, `DOMAIN` | none | v2.19.0 |
 | [skwrit](#skwrit) | optional | Matter engine worker (drafting with gates, release, publishing to Nextcloud) | per-site image, digest-pinned; optional nextcloud-mcp `0.218.0` | skflow (calls it), skhub | none (internal overlay, port 8080) | none (external state volume) | `SKWRIT_IMAGE`, `NEXTCLOUD_URL` | `NEXTCLOUD_MCP_ENABLED` (false), `STACK_NAME`, `WORKER_SERVICE` | pending |
@@ -209,6 +213,11 @@ roles' labels name, `DROP_FORWARDED_HEADERS` strips forged forwarded headers on
 `SECURITY_HEADERS` replaces the default headers, `EXTRA_NETWORKS` joins Traefik to
 extra overlays and `SKAPP_ROUTES_ENABLED` reserves `skapp-*.yml`. All default off;
 the README has the table and an example.
+
+**Starter Estate wiring**: `sk-estate` sets the knobs above for a single machine and, for
+the tunnel door, `TRUSTED_PROXIES` and `EXTRA_NETWORKS` for the connector's overlay. Hand
+built estates follow the skdoor README's "Wiring the edge". See
+[docs/starter-estate/QUICKSTART.md](./starter-estate/QUICKSTART.md).
 
 **Dashboard default**: with no `DASHBOARD_AUTH_HASH` and no `DASHBOARD_AUTH_MODE`
 the dashboard and API are LAN only (`DASHBOARD_FALLBACK_ALLOW_CIDRS`, default
@@ -564,15 +573,29 @@ skdoor:
   PRIVATE_ADDRESS_V4: "198.51.100.10"
 ```
 
+Other keys (all optional): `MODE` (`tunnel`, the default, or `dns` for DNS
+records only and no connector stack), `TUNNEL_SOURCE` (`api`, or `token` with a
+pasted `TUNNEL_TOKEN`), `TUNNEL_NAME`, `ZONE`, `ACCOUNT_ID`, `ORIGIN_SERVICE`,
+`PRIVATE_ADDRESS_V4`/`_V6` (target of `private` records, required when a private
+host exists), `PUBLIC_ADDRESS_V4`/`_V6` and `DNS_PROXIED` (`dns` mode),
+`ADOPT_DNS` (false), `CLOUDFLARED_IMAGE`, `REPLICAS` (1), `STATE`. Full table:
+[README](../v1/ansible/optional/skdoor/README.md).
+
 **Deploy**: `deploy_skdoor-<env>.yml`, standard invocation. Teardown:
 `-e skdoor_state=absent` (deletes only what its record file says it
-created).
+created). The overlay is `cloud-door-<env>` (`172.16.196.0/24` prod,
+`172.16.197.0/24` staging, `172.16.198.0/24` dev). `sk-estate` writes the vault
+and the skfence wiring for you on a starter estate.
 
 **Health check**: `docker service ls --filter name=skdoor-<env>_cloudflared`
 shows `1/1`; `cf_api.py status` (role README) shows the tunnel healthy and
 the ingress and DNS matching.
 
-**Gotchas**: the ingress never lists a `private` or `private-sso` host;
+**Gotchas**: the edge only sees the visitor's address once skfence trusts the
+door subnet (`TRUSTED_PROXIES`, `EXTRA_NETWORKS`, `DROP_FORWARDED_HEADERS`; the
+role README's "Wiring the edge"), and the ACME token skfence holds is a
+different, DNS-only token: never give skfence this one. The ingress never lists
+a `private` or `private-sso` host;
 names are one label under the zone on the free plan; Cloudflare's free plan
 caps request bodies at 100 MB and origin responses at 100 s; behind the
 tunnel the leftmost `X-Forwarded-For` entries are visitor-controlled.
@@ -825,7 +848,16 @@ Keys: `PUBLIC_TCP_PORTS`, `SSH_PORT`, `SSH_ALLOW_FROM` (`any` or `tailnet`), `TA
 `EXTRA_ALLOW`, `STATE`. Full reference, the Docker and UFW interaction and the multi-node
 note: `v1/ansible/optional/skhostfw/README.md`.
 
-**Playbook**: `deploy_skhostfw-prod.yml` (also `-dev`, `-staging`).
+**Playbook**: `deploy_skhostfw-prod.yml` (also `-dev`, `-staging`). Teardown: `STATE: absent`
+(removes the table, the unit and `/etc/skhostfw/`, nothing else).
+
+**Health check**: `nft list table inet skhostfw` shows the table and
+`systemctl is-failed skhostfw` says `active`. A failed load at boot leaves no
+table, which fails open, so check both after a reboot.
+
+**Gotchas**: with `SSH_ALLOW_FROM: tailnet` nothing else accepts SSH, so keep a
+console as the way back. The play refuses a remote run whose `ansible_port`
+differs from `SSH_PORT`. UFW may stay installed; the play warns when it is active.
 
 ### skhub
 
@@ -1423,6 +1455,12 @@ sksso:
 
 **Health check**: `curl -sf https://sso.<cluster>.<domain>/-/health/live/`.
 
+**Single node and the starter kit**: on a one-node Swarm set
+`placement_use_worker_constraint: false` (there are no workers). `sk-estate` also sets
+`CLOUDFLARED: true` (the host is `sso.<domain>`) and passes `AUTHENTIK_BOOTSTRAP_*` through
+`extra_env` so the first admin exists, then adds that user to `skadmin`, the only group the
+forward-auth catch-all admits (an `sso` app is reachable only by its members).
+
 **Gotchas**: never add the forward-auth middleware to a route that an app's
 own native OIDC callback needs. Authentik's own guidance, called out
 explicitly in this [README](../v1/ansible/optional/sksso/README.md). Add any
@@ -1575,7 +1613,13 @@ effect on a stack that does not use it. Full guide:
 [v1/ansible/optional/skapp/README.md](../v1/ansible/optional/skapp/README.md).
 
 **Prerequisites**: skfence (its dynamic config must define the middlewares the app names);
-sksso for `sso`; a private network (a tailnet) for `private`.
+sksso for `sso`; a private network (a tailnet) for `private`. skapp does not create DNS
+records or tunnel routes: that is skdoor's job, or yours.
+
+**Visibility**: `public` (anyone, `default@file`), `sso` (the login gate, the default),
+`private` (tailnet clients only, by the router rule and `private-allowlist@file`) and
+`private-sso` (both). With `TAILNET_ONLY: true`, `sso` becomes `private-sso` and `public`
+is refused.
 
 **Minimal vault snippet** (all keys optional; secrets only for apps that declare them):
 
@@ -1595,8 +1639,13 @@ skapp:
 `https://<label>.<domain>`.
 
 **Gotchas**: images must be pinned (never `latest`); no value is ever set in the service
-environment unless `secret_env: true`; a `host` app should listen on the `docker_gwbridge`
-gateway address, not `0.0.0.0`.
+environment unless `secret_env: true` (secrets are Swarm secrets plus a `<VAR>_FILE`
+variable); a `host` app should listen on the `docker_gwbridge` gateway address, not
+`0.0.0.0` (loopback only is unreachable from the edge). Apps are reached only through the
+edge: `ports` is refused. Names are one label under `DOMAIN` with `CLOUDFLARED: true`, which
+a starter estate sets. The edge's Content Security Policy applies to every app; one that
+loads third-party scripts needs `skfence.SECURITY_HEADERS`. Teardown keeps the data under
+`/var/data/skapp-<env>/<name>/`.
 
 ### skbackup
 
@@ -1692,7 +1741,8 @@ logged-in node is changed with `tailscale set`, never a fresh `up`; moving to
 another login server, or changing `ADVERTISE_TAGS`, needs a one-run `-e sktailnet_relogin=true` (never a vault key: it logs the node out first). `private` trusts the whole tailnet
 (including shared-in devices), so restrict who may reach the host's 80 and 443
 with tailnet access rules. This role does not edit the edge or the host
-firewall: private enforcement lives in `skfence`, `skapp` and `skhostfw`.
+firewall: private enforcement lives in `skfence`, `skapp` and `skhostfw`. Teardown:
+`STATE: absent`.
 
 ---
 

@@ -16,7 +16,11 @@ instance contract.
 - **Optional** (`v1/ansible/optional/`, deploy the ones you want): skboard,
   skbook, skdash, skdesk, skform, skgallery, skgit, skgraph, skgym, skhub, skmail,
   skmem-pg, skmesh, skmon, skorch, skpdf, skpeek, skport, skpulse, skreg,
-  skseek, sksso, skstor, sksync, skvector, skwhoami, skbackup.
+  skseek, sksso, skstor, sksync, skvector, skwhoami, skbackup, and the Starter Estate roles
+  skapp, skdoor, skhostfw and sktailnet.
+
+**Single machine?** The Starter Estate kit (`tools/sk-estate`) builds a one-node estate from
+these roles: [docs/starter-estate/QUICKSTART.md](../docs/starter-estate/QUICKSTART.md).
 
 See the catalog for the tier table and per-service detail; this list is kept
 in sync with it.

@@ -17,6 +17,18 @@ start, or **[v1/README.md](./v1/README.md)** + the
 
 ---
 
+## Starter Estate: one machine, one command line
+
+Want a small estate on a single server without writing an inventory by hand? The Starter
+Estate kit builds one (Traefik edge, CrowdSec shield, an Authentik login gate, a Cloudflare
+Tunnel or Tailscale door, your own apps) with `tools/sk-estate`. Start with the
+**[quickstart](./docs/starter-estate/QUICKSTART.md)**; the reasoning and every interface are in
+**[DESIGN.md](./docs/starter-estate/DESIGN.md)**, and agents follow the runbook in
+**[AGENTS.md](./AGENTS.md)**. It is new, single node, and has no off-machine backup yet: the
+quickstart lists the limits.
+
+---
+
 ## Framework / instance model (v1 and v2 alike)
 
 This repo is the **framework**: the Ansible roles/playbooks (v1) or

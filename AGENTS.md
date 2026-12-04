@@ -50,6 +50,142 @@ What the gates cover: [docs/testing.md](./docs/testing.md).
    `v1/ansible/{core,optional}/<app>` role needs.
 4. [docs/testing.md](./docs/testing.md): framework gates and instance validation.
 5. [docs/VERSION_LIFECYCLE.md](./docs/VERSION_LIFECYCLE.md): how release lines and tags work.
+6. [docs/starter-estate/QUICKSTART.md](./docs/starter-estate/QUICKSTART.md): a single-machine
+   estate with one tool (`tools/sk-estate`); the agent runbook is below.
+
+## Starter Estate: agent runbook
+
+Use this when a human asks you to stand up, check, extend or tear down a single-machine
+estate with `tools/sk-estate`. The human version is
+[docs/starter-estate/QUICKSTART.md](./docs/starter-estate/QUICKSTART.md); the reference for
+every command is the `## sk-estate` section of [tools/README.md](./tools/README.md). The tool
+needs root, so every command below runs with `sudo` from a checkout of this repo at a release
+tag (`sudo tools/sk-estate ...`; this runbook writes `sk-estate` for that).
+
+### Ask the human first, never guess
+
+Ask for, and wait for, each of these. Do not infer one from the machine, other repos,
+environment variables, memory or an earlier session.
+
+- **The domain.** It must be a Cloudflare zone the human controls, dedicated to this estate.
+  Never pick one, never reuse a domain you have seen elsewhere.
+- **The profile:** `tunnel` (internet through Cloudflare, no open ports), `tailnet` (only their
+  Tailscale network) or `direct` (a public address). If they are unsure, explain the three and
+  let them choose.
+- **Two different Cloudflare API tokens**, as files only root can read (the human creates them;
+  scopes are in the quickstart). Never ask for a token in chat, never paste one into a file
+  yourself, never reuse a token you find on the machine. Tell the human the file paths to fill.
+- **Tailscale** (`tailnet`, and `tunnel` unless `tailscale.enabled: false`): an auth key file,
+  or `tailscale.login: url` and the human opens the link. For a headscale server, its URL.
+- **Two email addresses:** certificate contact and first admin (they may match).
+- **For `direct`:** the public address (or `auto`).
+- **How you are connected to the machine** (SSH over the public address, over the tailnet, or a
+  console), before the firewall step, and whether `ssh.tailnet_only` is wanted.
+- **That the machine is disposable or at least not running other Docker workloads.**
+- **For an app:** an exact image version (digest preferred), the container port and the
+  visibility. Never default an app to `public` for the human.
+
+If any answer is missing, stop and ask. A wrong guess here costs a certificate rate limit, a
+public name or a locked-out machine.
+
+### Command order
+
+Run them in this order, one at a time, and read each result before the next.
+
+```
+sk-estate init --answers /root/answers.yml --json
+sk-estate preflight --json
+sk-estate up --json
+sk-estate up --execute --json
+sk-estate doctor --json
+sk-estate status --json
+```
+
+- `init` is non-interactive only with `--answers FILE` (an agent has no terminal to answer
+  prompts). The answers file holds paths and env var names for secrets, never values.
+- `up` without `--execute` is a dry run: show the human the plan before you execute.
+- A failed or interrupted `up --execute` is resumed by running it again, or with
+  `up --execute --from STEP` as the output says. Do not delete `.sk-estate/state.json`.
+- Add an app: `sk-estate app add NAME --image REF --port N [--visibility V] [--health PATH]`,
+  then `sk-estate app list`, then `sk-estate up --execute`. Secrets: declare the names in the
+  app file's `secrets:` list, then the human (or you, from a file the human made) runs
+  `sk-estate app secret set NAME VAR < FILE`.
+- Tear down: `sk-estate down` (dry run), `sk-estate down --execute`, and
+  `sk-estate down --execute --teardown-cloudflare` only when the human says to delete the
+  tunnel and DNS records.
+- Verify with `doctor` before you say it works, and quote the summary and exit code.
+
+### Never do this
+
+- **No secret on a command line, in a script you write, in chat, in a log or in a commit.**
+  Not as an argument, not in the answers file inline, not in `echo`. Secrets come from files
+  and `SK_ESTATE_*` variables only, and values reach `app secret set` on standard input.
+- **Do not work around `reveal`.** `sk-estate reveal sso-admin-password` prints only to a
+  terminal and is for the human. Never read `secrets.vault.yml`, the vault password file or
+  the rendered env files to get the password, and never try to defeat the refusal. Tell the
+  human to run it.
+- **Do not open the gate.** Never set an app `public` to make it work, never remove the SSO
+  middleware, never edit `skadmin` membership, never weaken `DASHBOARD_AUTH_MODE`, never ban
+  or unban addresses by hand. If `gate.closed` fails, report it and stop.
+- **Do not disable or loosen the firewall, least of all over SSH.** No `firewall.enabled:
+  false`, no `nft` flush or delete, no `systemctl stop skhostfw`, no `ufw` changes, no
+  `--console` unless the human confirms they are on the console. Do not set
+  `ssh.tailnet_only` unless the human is connected over the tailnet right now. A refusal at
+  the firewall step is the tool saving the session.
+- **Do not guess or try default credentials** for anything: Cloudflare, Tailscale, the SSO,
+  a console, a vendor login.
+- **Do not skip security steps.** `--only` and `--from` refuse to jump over `firewall`, `edge`,
+  `shield`, `gate`, `gate.admin` or `edge.final`; do not look for a way around it.
+- **Do not edit generated files** (the inventory, the role vaults, anything with the generated
+  header). Change `estate.yml` or `apps/*.yml` and run `up --execute`. Never hand-edit
+  `.sk-estate/state.json`.
+- **Do not run two commands at once** on one instance, and never `kill -9` a running `up`.
+- **Do not pass `--ban-public-address`** to `doctor` without asking: it bans the machine's own
+  public address for minutes.
+- **Do not run `down --execute --teardown-cloudflare`, wipe `/var/data`, or delete
+  `/etc/sk-estate/*.vault-pass`** without an explicit instruction naming it. Losing the vault
+  password file loses every secret.
+- **Do not point it at a machine you were not asked to build on,** or at a Cloudflare zone or
+  tailnet that is not the human's own test or production choice.
+- **Keep this repo public-clean.** Never put a real domain, host, address or name into a
+  commit, doc, test or PR here. Use `example.com`, `estate.example.com` and `192.0.2.x`.
+
+### Reading `--json` and exit codes
+
+Every command takes `--json` (after the command name) and prints exactly one JSON object on
+stdout and nothing else. Read the exit code from the shell, not from the text:
+
+```
+sk-estate doctor --json > "$OUT"; echo "exit $?"
+```
+
+The `$OUT` file holds no secret by design, but treat it as a log.
+
+Fields: `ok` (true only for exit 0), `exit_code`, `summary` (`pass`, `warn`, `fail`, `skip`
+counts), `checks` (for `preflight` and `doctor`: `id`, `status`, `title`, `detail`,
+`next_action`, `evidence`), `steps` (for `init`, `up` and `down`: `id`, `status` of
+`planned`, `skipped`, `done`, `changed`, `failed` or `pending`, plus `changed`, `verified`,
+`detail`, `next_action`), `needs_human`, `next_action` and, on a failure, `error`. `status`
+adds `profile`, `hosts`, `services`, `login` and `backups`; `app list` adds `apps` and
+`problems`; `up` adds `execute`, `changes` and `run_dir`.
+
+| Exit | What to do |
+|---|---|
+| 0 | Success. For `doctor`, no check failed, but read every `warn`. |
+| 1 | Something failed. Read the first `fail` check or `failed` step and its `next_action`, fix the cause if it is yours to fix, then run the same command again. |
+| 64 | You called it wrongly. Fix the command. Never "fix" it by putting a secret inline. |
+| 65 | Bad data in `estate.yml`, an app file or the answers. Fix the named file; for changed answers on an existing instance use `init --update` only with the human's agreement. |
+| 69 | The host is unsupported or a prerequisite is missing. Install `git python3-venv python3-yaml` if that is the cause; otherwise tell the human. |
+| 70 | Internal error. Stop, read the log under `.sk-estate/runs/`, report it. |
+| 75 | Not an error to retry blindly. Either another run holds the lock (wait), or `needs_human` is set: for `{"kind": "tailscale_login", "url": "..."}` give the human the URL, wait until they say they have approved the machine, then run `up --execute` again. |
+| 77 | Not root. Use `sudo`. |
+| 78 | No instance. Run `init`, or pass the right `--instance`. |
+
+Treat `warn` as information to report, not as failure. Report `skip` honestly (for example
+`doctor` skips the ban check in `tailnet`). Never report success from a dry run or from a step
+that is `planned`. Finish by telling the human the sign-in URL, that the password comes from
+`sk-estate reveal sso-admin-password` on a terminal, and that nothing leaves the machine as a
+backup.
 
 ## Rules
 
