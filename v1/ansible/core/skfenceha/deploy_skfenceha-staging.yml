@@ -114,6 +114,20 @@
           header names, e.g. [X-Forwarded-Host].
         quiet: true
 
+    - name: Validate skfenceha.ALIAS_HEADERS_STRATEGY (keep, delete or reject)
+      # Rendered as http.aliasHeadersStrategy on every Traefik entrypoint
+      # (GHSA-rf44-j88r-hh8c); an unknown value would stop Traefik at start.
+      vars:
+        _alias_headers_strategy: "{{ skfenceha.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower }}"
+      assert:
+        that:
+          - _alias_headers_strategy in ['keep', 'delete', 'reject']
+        fail_msg: >-
+          ERROR: skfenceha.ALIAS_HEADERS_STRATEGY must be keep, delete or reject
+          (got {{ skfenceha.ALIAS_HEADERS_STRATEGY | string }}). Default delete;
+          see the skfenceha README, "Header name aliases".
+        quiet: true
+
     - name: Define default network variables when not provided in vault
       set_fact:
         app_networks: "{{ skfenceha_staging_networks | default([

@@ -267,7 +267,7 @@ def test_allowlist_renders_cidrs_and_ips():
 def test_images_default_pinned_and_overridable():
     # The bouncer image only matters for the legacy forwardauth mode.
     svc = yaml.safe_load(_render(COMPOSE, BOUNCER_MODE="forwardauth"))["services"]
-    assert svc["crowdsec"]["image"] == "crowdsecurity/crowdsec:v1.6.11"
+    assert svc["crowdsec"]["image"] == "crowdsecurity/crowdsec:v1.8.2@sha256:65b74942f7e7ed5c60fde4ac15fc4ba715904c398c8b16dd451f4907d90347d4"
     assert svc["bouncer-traefik"]["image"] == "docker.io/fbonalair/traefik-crowdsec-bouncer:0.5.0"
     svc = yaml.safe_load(_render(
         COMPOSE,

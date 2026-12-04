@@ -55,6 +55,31 @@ skfence:
 
 The skfence deploy restarts Traefik, so a change applies on the next deploy.
 
+**Header name aliases (`ALIAS_HEADERS_STRATEGY`, default `delete`)**: rendered as
+`http.aliasHeadersStrategy` on every entrypoint of `traefik.yml` (`web`, `websecure`, `metrics`). Backends that turn
+header names into variable names (PHP, WSGI, CGI, nginx) read `X_Auth_User`,
+`X.Auth.User` or `X!Auth!User` as `X-Auth-User`, so a client could send a header
+that aliases one a forwardAuth middleware (Authentik) or another middleware sets and
+spoof the identity behind it (Traefik advisory GHSA-rf44-j88r-hh8c). Traefik's own
+default is `keep`, which does not protect, so the framework sets it explicitly:
+
+- `delete` (default): Traefik drops every request header whose name has a character
+  other than a letter, digit or dash before routing. Legitimate underscore headers
+  (`X_Request_Id` style) are dropped too.
+- `reject`: answer such a request with 400 instead of dropping the header.
+- `keep`: the old behavior (headers forwarded as is). Set it only if an app behind
+  this edge really relies on underscore or dotted header names.
+
+Any other value fails the play before anything is rendered. Needs Traefik v3.7.12 or
+later (the default image is); an older `TRAEFIK_IMAGE` pin does not know the option.
+It is static configuration; the skfence deploy restarts Traefik, so it applies on
+the next deploy.
+
+```yaml
+skfence:
+  ALIAS_HEADERS_STRATEGY: delete   # keep | delete | reject
+```
+
 **Deploy**:
 
 ```bash

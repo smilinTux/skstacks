@@ -63,6 +63,20 @@
       include_vars: "{{ vault_file_path }}"
       when: vault_file_path is defined
 
+    - name: Validate skfence.ALIAS_HEADERS_STRATEGY (keep, delete or reject)
+      # Rendered as http.aliasHeadersStrategy on every Traefik entrypoint
+      # (GHSA-rf44-j88r-hh8c); an unknown value would stop Traefik at start.
+      vars:
+        _alias_headers_strategy: "{{ skfence.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower }}"
+      assert:
+        that:
+          - _alias_headers_strategy in ['keep', 'delete', 'reject']
+        fail_msg: >-
+          ERROR: skfence.ALIAS_HEADERS_STRATEGY must be keep, delete or reject
+          (got {{ skfence.ALIAS_HEADERS_STRATEGY | string }}). Default delete;
+          see the skfence README, "Header name aliases".
+        quiet: true
+
     - name: Set NODE_HOSTNAME fact for traefik.yml template
       set_fact:
         NODE_HOSTNAME: "{{ inventory_hostname }}"

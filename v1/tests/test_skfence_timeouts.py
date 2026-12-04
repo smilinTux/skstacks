@@ -12,6 +12,7 @@ assembly.
 
 Unset, the render is byte-identical to the previous template."""
 import pathlib
+import re
 import subprocess
 
 import jinja2
@@ -64,7 +65,15 @@ def test_unset_renders_byte_identical_to_before(unset):
     # The CrowdSec plugin block (on by default since v2.26.38) is not a timeout
     # knob; switch it off so this compares only what the timeout knobs render.
     over["CROWDSEC_PLUGIN_ENABLED"] = False
-    assert render_text(**over) == _text(before, **over)
+    assert _without_alias_headers(render_text(**over)) == _text(before, **over)
+
+
+def _without_alias_headers(text):
+    """Drop the http.aliasHeadersStrategy lines (ALIAS_HEADERS_STRATEGY, v2.26.40,
+    rendered on every entrypoint: not a timeout knob), and the bare `http:` it
+    adds to the metrics entrypoint, so the comparison stays about timeouts."""
+    text = re.sub(r"    http:\n      aliasHeadersStrategy: \S+\n(?!      )", "", text)
+    return re.sub(r"      aliasHeadersStrategy: \S+\n", "", text)
 
 
 def test_forwarding_timeouts_replace_the_defaults_entirely():

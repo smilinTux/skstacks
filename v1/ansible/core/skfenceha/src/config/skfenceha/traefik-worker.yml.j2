@@ -59,6 +59,18 @@ certificatesResolvers:
     acme:
       storage: /acme/acme.json
 
+{# skfenceha.ALIAS_HEADERS_STRATEGY instance var (keep|delete|reject, default
+   delete), rendered as http.aliasHeadersStrategy on EVERY entrypoint
+   (the TCP-only ones too: Traefik builds an HTTP handler and logs the
+   startup warning for each). A
+   header name such as X_Auth_User or X.Auth.User aliases X-Auth-User for
+   backends that derive variable names from header names (PHP, WSGI, CGI,
+   nginx), so a client could spoof the identity headers a forwardAuth
+   middleware sets (GHSA-rf44-j88r-hh8c). Traefik's own default is keep (no
+   protection), so it is set explicitly here; delete drops every request
+   header whose name has a character other than a letter, digit or dash.
+   The playbooks validate the value before rendering. #}
+{% set _alias_headers_strategy = skfenceha.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower %}
 entryPoints:
   web:
     address: ":80"
@@ -70,6 +82,7 @@ entryPoints:
 {% endfor %}
 {% endif %}
     http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
       redirections:
         entryPoint:
           to: websecure
@@ -103,6 +116,7 @@ entryPoints:
 {% endfor %}
 {% endif %}
     http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
       encodedCharacters:
         allowEncodedSlash: true
         allowEncodedBackSlash: true
@@ -148,6 +162,8 @@ entryPoints:
   # 222 avoids colliding with the host's own SSH on 22.
   ssh:
     address: ":222"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
 {% if (skfenceha.MAIL_ENTRYPOINTS | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
   # skfenceha.MAIL_ENTRYPOINTS instance var (default false): plain TCP
   # entrypoints for skmail with skmail.VIA_TRAEFIK (see the skmail README,
@@ -157,17 +173,29 @@ entryPoints:
   # v2 transport they use is in dynamic/services.yml (skmail-proxy-v2).
   smtp:
     address: ":25"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   submissions:
     address: ":465"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   submission:
     address: ":587"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   imap:
     address: ":143"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
   imaps:
     address: ":993"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
 {% endif %}
   metrics:
     address: ":8082"
+    http:
+      aliasHeadersStrategy: {{ _alias_headers_strategy }}
 
 {% if skfenceha.WORKER_GLOBAL is defined and skfenceha.WORKER_GLOBAL is mapping %}
 {# skfenceha.WORKER_GLOBAL instance var (map) replaces the defaults below;
