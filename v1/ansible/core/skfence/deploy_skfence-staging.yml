@@ -191,6 +191,29 @@
           DASHBOARD_FALLBACK_ALLOW_CIDRS.
         quiet: true
 
+    # The legacy default (no DASHBOARD_AUTH_MODE, no DASHBOARD_AUTH_HASH) uses
+    # the same LAN allow list since v2.26.40. It is not refused, so an existing
+    # estate keeps deploying, but behind a tunnel or proxy on a private network
+    # the allow list also admits every visitor coming through it: say so.
+    - name: Warn when the legacy LAN-only dashboard admits the proxy or tunnel network
+      vars:
+        _proxy_ranges: "{{ (skfence.EXTRA_NETWORKS | default([], true) | map(attribute='subnet') | list) + (skfence.TRUSTED_PROXIES | default([], true) | list) }}"
+        _fallback: "{{ skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS | default(['127.0.0.1/32', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'], true) }}"
+      debug:
+        msg: >-
+          WARNING: the dashboard has no DASHBOARD_AUTH_HASH and no
+          DASHBOARD_AUTH_MODE, so it is limited to
+          skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS, and
+          {{ _fallback | skfence_cidr_overlaps(_proxy_ranges) | select('search', ' overlaps ') | join('; ') }}:
+          every request through the proxy or tunnel still reaches the
+          dashboard. Set DASHBOARD_AUTH_HASH, DASHBOARD_AUTH_MODE sso,
+          DASHBOARD_CLIENT_CIDRS, or narrow DASHBOARD_FALLBACK_ALLOW_CIDRS.
+      when:
+        - (skfence.DASHBOARD_AUTH_MODE | default('legacy', true)) == 'legacy'
+        - (skfence.DASHBOARD_AUTH_HASH | default('')) == ''
+        - skfence.DASHBOARD_CLIENT_CIDRS | default([], true) | length == 0
+        - _fallback | skfence_cidr_overlaps(_proxy_ranges) | select('search', ' overlaps ') | list | length > 0
+
     - name: Set NODE_HOSTNAME fact for traefik.yml template
       set_fact:
         NODE_HOSTNAME: "{{ inventory_hostname }}"

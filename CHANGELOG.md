@@ -6,6 +6,42 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### skfence: the dashboard without a password hash is LAN only (default change)
+
+- **Behaviour change on purpose, the only one in this entry.** On single-node skfence with
+  no `skfence.DASHBOARD_AUTH_HASH` and no `skfence.DASHBOARD_AUTH_MODE` (or `legacy`), the
+  Traefik dashboard and API (`/dashboard/`, `/api`) used to sit behind an empty
+  `traefikAuth` chain, so anyone who could reach the edge could read the whole Traefik
+  configuration. They now carry `traefikAuth@file` as an `ipAllowList` of
+  `skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS` (default `127.0.0.1/32`, `::1/128`, `10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`) and answer 403 to everyone else. This mirrors
+  skfenceha's fix for the same case (#342, 2026-11-09): the same middleware, the same
+  default ranges and the same override knob. With a hash set, and in the `sso`, `basic`
+  and `lan` modes, nothing changes, and every other rendered file is byte-identical.
+- The play does not refuse the hashless legacy default behind a tunnel or proxy, so an
+  existing estate keeps deploying, but it prints `WARNING: the dashboard has no
+  DASHBOARD_AUTH_HASH ...` when the allow list covers an `EXTRA_NETWORKS` subnet or a
+  `TRUSTED_PROXIES` entry (a tunnel connector on a `172.16.x` overlay is inside
+  `172.16.0.0/12`): such a dashboard is still reachable through the tunnel until acted on.
+- Tests: `test_skfence_sso_gate.py` (hash unset in every spelling, hash set unchanged,
+  same as skfenceha's `lan`, custom and empty fallback lists, with `DASHBOARD_CLIENT_CIDRS`,
+  dev/staging/prod), `test_skfence_sso_gate_play.py` (warning shown and not shown, bad
+  fallback list refused in the default mode). The frozen legacy fixture is unchanged: the
+  byte-identity tests apply exactly this change to its render and compare every other
+  byte, and `test_the_intended_change_is_exactly_the_dashboard_gate` pins the diff.
+- **Instance action**: affects single-node skfence with no `skfence.DASHBOARD_AUTH_HASH`
+  and no `skfence.DASHBOARD_AUTH_MODE` (skfenceha and every estate with a hash or a mode
+  set: nothing to do). After the next skfence deploy the dashboard answers only loopback
+  and RFC 1918 clients. There is no switch back to an open dashboard (skfenceha has none).
+  An estate that reached it from anywhere else keeps access, before redeploying, with one of:
+  set `skfence.DASHBOARD_AUTH_HASH` (`htpasswd -nbB <user> <password>`, basic auth, as
+  before when a hash was set); set `skfence.DASHBOARD_AUTH_MODE: sso` with
+  `skfence.SSO_MIDDLEWARE_ENABLED: true` (needs sksso); or list the client ranges that
+  must get in (for example a tailnet or VPN range) in
+  `skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS`, which replaces the default list, so keep the
+  LAN ranges you still need in it. An estate behind a tunnel or proxy that sees the new
+  warning should set a hash, `sso` or `skfence.DASHBOARD_CLIENT_CIDRS`.
+
 ### sksso: the role ships one branding pack; an instance's own pack lives in its repo
 
 - The role shipped two packs under `branding/`. One of them was a single instance's own
