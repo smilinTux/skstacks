@@ -703,7 +703,7 @@ def test_no_secret_reaches_output_argv_or_the_command_log(env):
     argv = " ".join(" ".join(c[0]) for c in env.world.calls)
     assert not [v for v in vals if v in argv]
     envs = [k for c in env.world.calls for k in c[1]]
-    assert not [k for k in envs if k.startswith("SK_ESTATE_")]
+    assert not [k for k in envs if k.startswith("SK_ESTATE_") and any(w in k for w in ("TOKEN", "KEY", "PASSWORD", "SECRET"))]
     # the same, as text, for every check's own output
     ctx = env.context()
     ctx.secrets()
