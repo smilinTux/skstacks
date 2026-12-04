@@ -73,6 +73,14 @@ PLAYBOOK_FACTS = {
                    skp_pg_path="/var/data/runtime/skpods-prod/postgres",
                    skp_redis_path="/var/data/runtime/skpods-prod/redis", skp_admin_user="skpods-admin",
                    skp_first_install_wait=1200, skp_trusted_proxies="172.16.200.0/24"),
+    "skstats": dict(sks_router="skstats", sks_host="skstats.render.example.test",
+                    sks_middlewares="default-no-crowdsec@file", sks_sso_middleware="", sks_tls_options="none",
+                    sks_outpost_service="sksso-server@swarm", sks_publish=True,
+                    sks_public_paths=["/script.js", "/recorder.js", "/datamaps.world.json"],
+                    sks_public_prefixes=["/api/", "/share/", "/q/", "/p/", "/_next/", "/intl/", "/images/"],
+                    sks_pg_image="postgres:18.7-alpine@sha256:" + "0" * 64, sks_data_node="",
+                    sks_pg_path="/var/data/runtime/skstats-prod/postgres",
+                    sks_dump_path="/var/data/skstats-prod/database-dump"),
 }
 # Templates the plain-jinja harness cannot render (they need Ansible-only
 # filters); none of them route an app through the shared chains.
@@ -98,7 +106,7 @@ def example_vars(app):
     return (yaml.safe_load(f.read_text()) or {}).get(app, {}) if f.exists() else {}
 
 
-FACT_KEY = re.compile(r"^(sf|ska|skp|skr)_")
+FACT_KEY = re.compile(r"^(sf|ska|skp|skr|sks)_")
 
 
 def render(app, env="prod", **over):
@@ -225,6 +233,9 @@ MACHINE_PATHS = {
     "skboard": ["/api/v1/info", "/api/v1/projects", "/dav/projects", "/.well-known/caldav", "/health"],
     "skgallery": ["/api/server/ping", "/api/assets", "/api/socket.io/", "/.well-known/immich"],
     "skflow": ["/api/version", "/api/w/main/jobs/run/p/u/f/script"],
+    # the tracker, the collect API (CORS preflight and Umami's own 4xx), shares, links, pixels
+    "skstats": ["/script.js", "/api/send", "/api/batch", "/api/heartbeat", "/api/websites/x/stats",
+                "/share/abc", "/q/abc", "/p/abc"],
     "skaegis": ["/api/status"],
     "skpulse": ["/api/push/token", "/api/status-page/main", "/api/badge/1/status"],
     "skrac": ["/agent.ashx", "/meshrelay.ashx", "/meshagents", "/meshsettings.ashx", "/devicefile.ashx", "/health.ashx"],
@@ -376,7 +387,7 @@ def test_skpdf_keeps_its_own_upload_buffering_middleware():
 
 
 @pytest.mark.parametrize("app", ["skorch", "skport", "skpdf", "skseek", "skpeek", "skboard", "skgallery", "skflow",
-                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub"])
+                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub", "skstats"])
 def test_api_middlewares_knob_replaces_the_derived_chain(app):
     over = {"API_MIDDLEWARES": "ipwhitelist@file,default-no-error-pages@file"}
     key = VAULT_CHAIN_KEY.get(app)
@@ -391,7 +402,7 @@ def test_api_middlewares_knob_replaces_the_derived_chain(app):
 
 
 @pytest.mark.parametrize("app", ["skorch", "skport", "skpdf", "skseek", "skpeek", "skboard", "skgallery", "skflow",
-                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub"])
+                                 "skaegis", "skpayment", "skbook", "skstream", "sksso", "skhub", "skstats"])
 def test_api_router_is_a_sibling_of_the_main_router(app):
     """Same host, entrypoint, certresolver and service as the main router; priority above it."""
     over = {VAULT_CHAIN_KEY[app]: INSTANCE_CHAINS["no-crowdsec"]} if app in VAULT_CHAIN_KEY else {}

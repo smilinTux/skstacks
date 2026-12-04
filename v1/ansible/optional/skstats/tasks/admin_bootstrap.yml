@@ -1,0 +1,115 @@
+# skstats, after the stack deploy: make sure Umami's seeded `admin` / `umami`
+# login no longer works, then publish the Traefik routers.
+#
+# Umami seeds an `admin` user with the password `umami` into an empty
+# database, and its API accepts that login (only the web UI nags for a
+# change). A dashboard published with it is anyone's. So on a first install
+# the compose file renders `traefik.enable=false`, the stack starts
+# unpublished, and this file:
+#
+#   1. runs src/skstats/admin_bootstrap.mjs in a throwaway container of the
+#      pinned Umami image on the stack's overlay, against the service
+#      directly; it changes the seeded password to skstats.ADMIN_PASSWORD
+#      through Umami's own API (/api/me/password) and checks that the seeded
+#      one is refused afterwards. The password goes in on stdin only;
+#   2. writes the marker <POSTGRES_PATH>/.skstats-admin-bootstrapped (inside
+#      the Postgres data directory, so a wiped database loses it too);
+#   3. renders the compose file again with the routers enabled and deploys
+#      again (service labels only, no task restart).
+#
+# On every later deploy step 1 runs again as a check (status `already-set`
+# or `changed-elsewhere`, both fine) and steps 2 and 3 are skipped. Any
+# failure stops the play with the routers still unpublished.
+
+- name: Replace the seeded admin login through Umami's API (stdin only, nothing secret logged)
+  command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - -i
+      - --network
+      - "{{ app }}-{{ env }}"
+      - -v
+      - "/var/data/config/{{ app }}-{{ env }}/admin_bootstrap.mjs:/tmp/admin_bootstrap.mjs:ro"
+      - --entrypoint
+      - node
+      - "{{ sks_image }}"
+      - /tmp/admin_bootstrap.mjs
+    stdin: >-
+      {{ {'url': 'http://' ~ app ~ '-' ~ env ~ '_umami:3000',
+          'username': 'admin',
+          'default_password': 'umami',
+          'password': skstats.ADMIN_PASSWORD | string,
+          'wait_seconds': skstats.BOOTSTRAP_WAIT_SECONDS | default(600, true) | int} | to_json }}
+  register: skstats_admin_bootstrap
+  changed_when: "'\"changed\"' in (skstats_admin_bootstrap.stdout | default(''))"
+  failed_when: false
+  no_log: true
+
+# The script prints one status line (never a secret), so its output is safe
+# to show; the task above is no_log because its stdin is secret.
+- name: Show the admin bootstrap result
+  debug:
+    msg: "{{ (skstats_admin_bootstrap.stdout_lines | default([])) + (skstats_admin_bootstrap.stderr_lines | default([]) | select('search', 'Error|error') | list) }}"
+
+- name: Stop with the routers unpublished if the seeded login could not be replaced
+  fail:
+    msg: >-
+      skstats: the seeded admin/umami login could not be replaced
+      (rc={{ skstats_admin_bootstrap.rc | default('?') }}, see the line above), so
+      the Traefik routers stay unpublished. Check `docker service logs
+      {{ app }}-{{ env }}_umami`, fix the cause and run the play again.
+  when: >-
+    (skstats_admin_bootstrap.rc | default(1)) != 0
+    or ((skstats_admin_bootstrap.stdout | default('', true) | trim | from_json).status | default('')) not in ['changed', 'already-set', 'changed-elsewhere']
+
+- name: Record that the seeded admin login is gone
+  copy:
+    content: "seeded admin login replaced by the skstats deploy; delete to re-run the gate\n"
+    dest: "{{ sks_pg_path }}/.skstats-admin-bootstrapped"
+    owner: root
+    group: root
+    mode: '0600'
+  delegate_to: "{{ skstats.DATA_NODE | default(inventory_hostname, true) if not sks_pg_path.startswith('/var/data/') else inventory_hostname }}"
+  when: not (sks_publish | bool)
+
+- name: Publish the routers from now on
+  set_fact:
+    sks_first_publish: "{{ not (sks_publish | bool) }}"
+    sks_publish: true
+
+- name: Render the compose file again with the routers enabled
+  template:
+    src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+    dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+    owner: root
+    group: root
+    mode: '0644'
+  when: sks_first_publish | bool
+
+- name: Pre-pull the stack images (a registry refusal must not take a running service down)
+  # Already pulled by the first deploy; kept so every deploy is preceded by
+  # the pre-pull (test_prepull_images.py).
+  include_tasks:
+    file: ../../../shared/tasks/prepull_images.yml
+    apply:
+      tags:
+        - deploy
+        - prepull
+  when: sks_first_publish | bool
+  tags:
+    - deploy
+    - prepull
+
+- name: Deploy again to publish the routers (service labels only)
+  shell: |
+    cd /var/data/{{ app }}-{{ env }}
+    ./deploy
+  register: skstats_publish_output
+  when: sks_first_publish | bool
+
+- name: Show the publish output
+  debug:
+    var: skstats_publish_output.stdout_lines
+  when: sks_first_publish | bool

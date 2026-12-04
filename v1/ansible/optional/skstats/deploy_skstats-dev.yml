@@ -1,0 +1,414 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skstats: Umami (upstream github.com/umami-software/umami, MIT), cookieless
+# web analytics, behind skfenceha. `umami` (the dashboard, the tracker script
+# and the collect API), its own Postgres and a `postgres-db-backup` sidecar
+# writing nightly dumps for skbackup. The tracker and the collect endpoint
+# stay public (every visitor of every tracked site calls them); the dashboard
+# can sit behind SSO_MIDDLEWARE. The seeded admin/umami login is replaced
+# with skstats.ADMIN_PASSWORD before the routers are published
+# (tasks/admin_bootstrap.yml). Opt-in: nothing renders unless this playbook
+# runs. See README.md.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skstats
+    env: dev
+    service_name: skstats
+    service_type: optional
+    # Umami 3.5.1 (official image, Postgres build, amd64/arm64) and Postgres
+    # 18.7-alpine (multi-arch manifest-list digest). The dump sidecar uses
+    # the same Postgres image (it ships bash and gzip), so the dump client is
+    # always the server's major. The compose template writes the same
+    # literals so v1/scripts/list_images.py sees the pins;
+    # test_skstats_render.py keeps the two equal.
+    sks_default_image: "ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0"
+    sks_default_pg_image: "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Refuse a missing skstats vault block
+      assert:
+        that:
+          - skstats is defined and skstats is mapping
+        fail_msg: >-
+          ERROR: no skstats vault block. Add `skstats:` to the skstats vault
+          file (see README.md "Configuration (vault)").
+        quiet: true
+      tags: [config]
+
+    - name: Refuse missing, short or default secrets (fail closed, values never printed)
+      # APP_SECRET signs every Umami login token (Umami 3.5 refuses to start
+      # without it). DB_PASSWORD is the stack Postgres password.
+      # ADMIN_PASSWORD replaces the seeded admin/umami login before anything
+      # is published (tasks/admin_bootstrap.yml). TWO_FACTOR_ENCRYPTION_KEY is
+      # optional (2FA stays off without it) and must be 64 hex characters.
+      assert:
+        that:
+          - skstats.APP_SECRET | default('', true) | string | length >= 32
+          - skstats.DB_PASSWORD | default('', true) | string | length >= 16
+          - skstats.ADMIN_PASSWORD | default('', true) | string | length >= 12
+          - (skstats.ADMIN_PASSWORD | default('', true) | string) != 'umami'
+          - (skstats.TWO_FACTOR_ENCRYPTION_KEY | default('', true) | string | length == 0) or (skstats.TWO_FACTOR_ENCRYPTION_KEY | string is match('^[0-9a-fA-F]{64}$'))
+        fail_msg: >-
+          ERROR: skstats needs APP_SECRET (at least 32 characters, e.g.
+          `openssl rand -hex 32`), DB_PASSWORD (at least 16 characters) and
+          ADMIN_PASSWORD (at least 12 characters, not Umami's seeded one) in
+          the skstats vault block; TWO_FACTOR_ENCRYPTION_KEY, when set, must
+          be 64 hex characters. See README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the skstats settings
+      set_fact:
+        sks_base_domain: "{{ skstats.DOMAIN | default(domain) if skstats.CLOUDFLARED | default(false) | bool else (skstats.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skstats.DOMAIN | default(domain)) }}"
+        sks_image: "{{ skstats.UMAMI_IMAGE | default(sks_default_image, true) }}"
+        sks_pg_image: "{{ skstats.POSTGRES_IMAGE | default(sks_default_pg_image, true) }}"
+        sks_pg_path: "{{ skstats.POSTGRES_PATH | default('/var/data/runtime/' + app + '-' + env + '/postgres', true) }}"
+        sks_dump_path: "{{ skstats.DUMP_PATH | default('/var/data/' + app + '-' + env + '/database-dump', true) }}"
+        sks_data_node: "{{ skstats.DATA_NODE | default('', true) | string }}"
+        sks_middlewares: "{{ skstats.TRAEFIK_MIDDLEWARES | default('default-no-crowdsec@file', true) }}"
+        # Default none: Umami has its own login (and no native OIDC). Set it
+        # (e.g. authentik@file) to put Authentik in front of the dashboard as
+        # well; the public router below never gets it.
+        sks_sso_middleware: "{{ skstats.SSO_MIDDLEWARE | default('', true) | string }}"
+        sks_outpost_service: "{{ skstats.SSO_OUTPOST_SERVICE | default('sksso' + ('' if env == 'prod' else '-' + env) + '-server@swarm', true) }}"
+        sks_tls_options: "{{ skstats.TLS_OPTIONS | default('none', true) }}"
+        sks_router: "skstats{{ '' if env == 'prod' else '-' + env }}"
+        # TRACKER_SCRIPT_NAME: extra names for /script.js (a string, comma
+        # separated, or a list); COLLECT_API_ENDPOINT: a path that replaces
+        # /api/send. Both dodge ad-block lists; Umami 3.5 reads them at start.
+        sks_tracker_names: >-
+          {{ ((skstats.TRACKER_SCRIPT_NAME.split(',') if skstats.TRACKER_SCRIPT_NAME is string else skstats.TRACKER_SCRIPT_NAME)
+              if skstats.TRACKER_SCRIPT_NAME | default('', true) else [])
+             | map('trim') | reject('equalto', '') | map('regex_replace', '^/*', '/') | list }}
+        sks_collect_endpoint: "{{ (skstats.COLLECT_API_ENDPOINT | default('', true) | string | trim | regex_replace('^/*', '/')) if skstats.COLLECT_API_ENDPOINT | default('', true) else '' }}"
+        sks_extra_public: "{{ skstats.EXTRA_PUBLIC_PREFIXES | default([]) }}"
+        # Umami takes the visitor IP from the first of a long list of CDN
+        # headers (true-client-ip, cf-connecting-ip, ...) that a visitor can
+        # simply send. Pin it to the header the edge sets: Traefik's
+        # X-Real-Ip, or Cloudflare's cf-connecting-ip behind CLOUDFLARED. The
+        # same goes for the country headers (cf-ipcountry, ...): skipped
+        # unless Cloudflare is in front, so the image's own GeoLite2 database
+        # decides.
+        sks_client_ip_header: "{{ skstats.CLIENT_IP_HEADER | default('cf-connecting-ip' if skstats.CLOUDFLARED | default(false) | bool else 'x-real-ip', true) }}"
+        sks_skip_location_headers: "{{ skstats.SKIP_LOCATION_HEADERS | default(not (skstats.CLOUDFLARED | default(false) | bool)) | bool }}"
+      tags: [config]
+
+    - name: Resolve the public host
+      set_fact:
+        sks_host: "{{ skstats.HOSTNAME | default('skstats' + ('' if env == 'prod' else '-' + env) + '.' + sks_base_domain, true) }}"
+      tags: [config]
+
+    - name: Validate the image pins, the public host and the path knobs
+      assert:
+        that:
+          - "'@sha256:' in sks_image"
+          - "'@sha256:' in sks_pg_image"
+          - sks_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+          - sks_tracker_names | select('match', '^/[A-Za-z0-9._/-]+$') | list | length == sks_tracker_names | length
+          - sks_collect_endpoint == '' or sks_collect_endpoint is match('^/[A-Za-z0-9._/-]+$')
+          - sks_extra_public is sequence and sks_extra_public is not string
+          - sks_extra_public | select('match', '^/[A-Za-z0-9._/-]*$') | list | length == sks_extra_public | length
+          - (skstats.REPLICAS | default(1, true) | int) >= 1
+        fail_msg: >-
+          ERROR: skstats.UMAMI_IMAGE and POSTGRES_IMAGE must be pinned by
+          digest (@sha256:), HOSTNAME (or CLUSTERNAME/DOMAIN) must be a plain
+          host name, TRACKER_SCRIPT_NAME and COLLECT_API_ENDPOINT plain URL
+          paths, EXTRA_PUBLIC_PREFIXES a list of URL path prefixes and
+          REPLICAS at least 1. UMAMI_IMAGE is {{ sks_image }}, POSTGRES_IMAGE
+          is {{ sks_pg_image }}, host is {{ sks_host }}.
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the public paths (tracker, collect API, shares; never behind SSO)
+      # /api/ is public as a whole: the collect endpoint and the recorder are
+      # under it, and Umami checks its own bearer token or share token on
+      # every other /api/ route. /share/, /q/ and /p/ are Umami's public
+      # share pages, tracked links and pixels; /_next/, /intl/, /images/ and
+      # /datamaps.world.json are the static bundle, translations, flags and
+      # map a share page loads (recorded from a share page load on 3.5.1).
+      set_fact:
+        sks_public_paths: "{{ (['/script.js', '/recorder.js', '/datamaps.world.json'] + sks_tracker_names + ([sks_collect_endpoint] if sks_collect_endpoint else [])) | unique | list }}"
+        sks_public_prefixes: "{{ (['/api/', '/share/', '/q/', '/p/', '/_next/', '/intl/', '/images/'] + sks_extra_public) | unique | list }}"
+      tags: [config]
+
+    - name: Fail closed on a local Postgres path without a pinned data node
+      # A path outside /var/data is local disk on one node: without
+      # DATA_NODE swarm may reschedule Postgres elsewhere and initdb an empty
+      # cluster there (every website and every pageview gone, and Umami seeds
+      # admin/umami again). Same rule as skflow/skvector/skrac.
+      assert:
+        that:
+          - (sks_data_node | length > 0) or (sks_pg_path.startswith('/var/data/') and sks_dump_path.startswith('/var/data/'))
+        fail_msg: >-
+          skstats.POSTGRES_PATH / DUMP_PATH point at local disk
+          ({{ sks_pg_path }}, {{ sks_dump_path }}) but skstats.DATA_NODE is
+          empty. Set DATA_NODE to the node holding the data.
+        quiet: true
+      tags: [config]
+
+    - name: Define network variables from vault (idempotent network creation)
+      # Subnets: skstats-prod 172.16.93.0/24, -staging .94, -dev .95
+      # (reserved for skstats); cloud-public-<env> is shared. Override with
+      # the flat per-env skstats_<env>_networks (catalog naming convention).
+      set_fact:
+        app_networks: "{{ skstats_dev_networks | default([
+          { 'name': 'skstats-dev', 'subnet': '172.16.95.0/24', 'driver': 'overlay', 'attachable': true },
+          { 'name': 'cloud-public-dev', 'subnet': '172.16.202.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: Running SKStacks deploy {{ app }} scripts...
+
+    - name: Create the {{ app }} directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /var/data/{{ app }}-{{ env }}
+        - /var/data/config/{{ app }}-{{ env }}
+        - /var/data/runtime/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} Postgres data and dump directories on shared storage (not recursive)
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: '0700'
+      loop:
+        - { path: "{{ sks_pg_path }}", owner: "70" }  # postgres uid in the alpine image
+        - { path: "{{ sks_dump_path }}", owner: "root" }
+      when: item.path.startswith('/var/data/')
+
+    - name: Create the {{ app }} local Postgres data and dump directories on the data node (not recursive)
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: '0700'
+      loop:
+        - { path: "{{ sks_pg_path }}", owner: "70" }  # postgres uid in the alpine image
+        - { path: "{{ sks_dump_path }}", owner: "root" }
+      when: not item.path.startswith('/var/data/')
+      # Ansible templates delegate_to before it evaluates when, so it must
+      # render with DATA_NODE unset too (the guard above requires DATA_NODE
+      # whenever this task actually runs).
+      delegate_to: "{{ skstats.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Check whether the seeded admin login was already replaced
+      # The marker sits in the Postgres data directory on purpose: a wiped or
+      # fresh database (Umami seeds admin/umami again) also loses the marker,
+      # so the routers stay unpublished until the bootstrap ran again.
+      stat:
+        path: "{{ sks_pg_path }}/.skstats-admin-bootstrapped"
+      register: skstats_admin_marker
+      delegate_to: "{{ skstats.DATA_NODE | default(inventory_hostname, true) if not sks_pg_path.startswith('/var/data/') else inventory_hostname }}"
+      tags: [config, compose, deploy]
+
+    - name: Publish the routers only once the seeded admin login is gone
+      set_fact:
+        sks_publish: "{{ skstats_admin_marker.stat.exists | default(false) | bool }}"
+      tags: [config, compose, deploy]
+
+    - name: Process {{ app }} environment templates (root only, they carry secrets)
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item.src }}"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop:
+        - { src: "skstats.env.j2", dest: "skstats.env" }
+        - { src: "postgres.env.j2", dest: "postgres.env" }
+        - { src: "postgres-backup.env.j2", dest: "postgres-backup.env" }
+      no_log: true
+      tags: [templates]
+
+    - name: Process {{ app }} shell env
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.sh.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env"
+        owner: root
+        group: root
+        mode: '0640'
+      tags: [templates]
+
+    - name: Stage the admin bootstrap script
+      copy:
+        src: "{{ playbook_dir }}/src/{{ app }}/admin_bootstrap.mjs"
+        dest: "/var/data/config/{{ app }}-{{ env }}/admin_bootstrap.mjs"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [templates]
+
+    - name: Process {{ app }} Docker Compose template
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [compose]
+
+    - name: Create docker-compose.yml symlink
+      file:
+        src: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        dest: "/var/data/config/{{ app }}-{{ env }}/docker-compose.yml"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [compose]
+
+    - name: Process deploy script template
+      template:
+        src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+        dest: "/var/data/{{ app }}-{{ env }}/deploy"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [deploy-script]
+
+    - name: Create {{ app }} control script symlink
+      file:
+        src: "/var/data/{{ app }}-{{ env }}/deploy"
+        dest: "/var/data/deploy_{{ app }}-{{ env }}"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [deploy-script]
+
+    - name: Ensure overlay networks exist from app_networks variable
+      include_tasks: ../../shared/tasks/create_networks.yml
+      tags: [networks]
+
+    - name: Refuse a Postgres data directory from another major (fail closed, before the deploy)
+      # Reads PG_VERSION in either layout (pre-18 flat, 18+ <major>/docker)
+      # and refuses an image that cannot open it in place.
+      include_tasks:
+        file: ../../shared/tasks/postgres_major_guard.yml
+        apply:
+          tags:
+            - deploy
+            - postgres-major
+      vars:
+        pg_guard_app: skstats
+        pg_guard_image: "{{ sks_pg_image }}"
+        pg_guard_data_path: "{{ sks_pg_path }}"
+        pg_guard_pin_var: skstats.POSTGRES_IMAGE
+        pg_guard_node: "{{ sks_data_node if not (sks_pg_path | default('', true)).startswith('/var/data/') else '' }}"
+      tags:
+        - deploy
+        - postgres-major
+
+    - name: Pre-pull the stack images (a registry refusal must not take a running service down)
+      include_tasks:
+        file: ../../shared/tasks/prepull_images.yml
+        apply:
+          tags:
+            - deploy
+            - prepull
+      tags:
+        - deploy
+        - prepull
+
+    - name: Deploy {{ app }} stack
+      # env_file contents are read by `docker stack deploy` into the service
+      # spec, so a changed secret or setting rolls the services by itself.
+      shell: |
+        cd /var/data/{{ app }}-{{ env }}
+        ./deploy
+      register: deploy_output
+      tags: [deploy]
+
+    - name: Show deploy output
+      debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Replace the seeded admin login, then publish the routers
+      include_tasks:
+        file: tasks/admin_bootstrap.yml
+        apply:
+          tags:
+            - deploy
+      tags:
+        - deploy
+
+    - name: Resolve the portal tile access (who sees the tile)
+      # The tile is a bookmark only: this decides who sees it in the portal,
+      # never who can reach the tracker or the collect endpoint. Default mode
+      # admin-only (skadmin). See shared/tasks/sso_access_resolve.yml.
+      include_tasks: ../../shared/tasks/sso_access_resolve.yml
+      vars:
+        sso_access_slug: "{{ skstats.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+        sso_access_cfg: "{{ skstats }}"
+        sso_access_legacy_groups: "{{ [skstats.AUTHENTIK_TILE_GROUP | default('', true)] }}"
+        sso_access_forward_auth: "{{ (sks_sso_middleware | length) > 0 }}"
+      tags:
+        - config
+        - authentik
+
+    - name: Create or update the skstats portal tile in Authentik
+      # On by default (AUTHENTIK_TILE: true); opt out per instance with
+      # AUTHENTIK_TILE: false. A bookmark tile on the Authentik portal, bound
+      # to a group, with no provider (Umami has no OIDC login of its own).
+      # See shared/tasks/authentik_portal_tile.yml.
+      include_tasks: ../../shared/tasks/authentik_portal_tile.yml
+      vars:
+        portal_tile:
+          enabled: "{{ skstats.AUTHENTIK_TILE | default(true) | bool }}"
+          slug: "{{ skstats.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+          name: "{{ skstats.AUTHENTIK_TILE_NAME | default('SKStats (Umami)', true) }}"
+          launch_url: "https://{{ sks_host }}"
+          access: "{{ sso_access }}"
+          icon: "{{ skstats.AUTHENTIK_TILE_ICON | default('fa://fa-chart-line', true) }}"
+          open_in_new_tab: "{{ skstats.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+          description: "{{ skstats.AUTHENTIK_TILE_DESCRIPTION | default('', true) }}"
+      tags:
+        - config
+        - authentik

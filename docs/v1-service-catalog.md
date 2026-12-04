@@ -2,7 +2,7 @@
 
 v1 is the Docker Swarm + Ansible framework the current production clusters run
 on (see `v1/README.md` for the instance contract: inventory, vault layout,
-`/var/data` requirement). It grew from a handful of services to **31** across
+`/var/data` requirement). It grew from a handful of services to **40** across
 four tiers of work landing in quick succession, so this catalog is the single
 place to see what exists, what it needs, and how to deploy it.
 
@@ -69,6 +69,7 @@ tag yet.
 | [skreg](#skreg) | optional | Docker Registry v2 | `registry:2` (floating) | none | `:5000` (no Traefik/TLS) | `skreg-<env>/data` | `vault_skreg_registry_http_secret` | none | v2.14.0 |
 | [skseek](#skseek) | optional | Perplexica AI search UI | Perplexica (digest-pinned) | **skpeek** (must be deployed first, same env); sksso (forward auth by default, `SSO_MIDDLEWARE: none` opts out) | `skseek[-env].<cluster>.<domain>` | `skseek-<env>/data` | none framework-required (model keys all opt-in) | model provider keys (all off) | v2.19.0 |
 | [sksso](#sksso) | optional | Authentik OIDC identity provider | Authentik `2024.4.2` | none | `sso[-env].<cluster or bare>.<domain>` | `sksso-<env>/media`, `runtime/sksso-<env>/postgres` | `postgres_user/_password`, `authentik_secret_key`, `CLUSTERNAME`, `DOMAIN` | `csrf_extra_origins` ([]) | pending |
+| [skstats](#skstats) | optional | Umami cookieless web analytics (tracker, collect API, dashboard) | Umami `3.5.1` + Postgres `18.7` (digest-pinned) | skfence or skfenceha; sksso for `SSO_MIDDLEWARE` | `skstats[-env].<cluster>.<domain>` (tracker and `/api/` always public) | `runtime/skstats-<env>/postgres`, `skstats-<env>/database-dump` | `APP_SECRET`, `DB_PASSWORD`, `ADMIN_PASSWORD` | `SSO_MIDDLEWARE` (none), `TRACKER_SCRIPT_NAME`, `COLLECT_API_ENDPOINT`, `DATA_NODE` (floating) | pending |
 | [skstor](#skstor) | optional | Garage S3-compatible object storage | Garage `v2.4.1` (digest-pinned) | none (consumed by skhub/skform/skbackup) | `skstor[-env].<cluster>.<domain>`, S3 API `:3900` | `skstor-<env>/{meta,data}` | `rpc_secret`, `CLUSTERNAME`, `DOMAIN` | `REPLICATION_FACTOR` (1), `db_engine` (sqlite) | v2.18.0 |
 | [sksync](#sksync) | optional | Syncthing continuous file sync | Syncthing `2.0.13` (hardcoded) | none | `sksync[-env].<cluster>.<domain>`, `:22000` tcp/udp | `sksync-<env>/sync-data` | `SYNCWALLET`, `ENCRYPTION_TOKEN`, `UUID`, `TZ` | none | v2.16.0 |
 | [skvector](#skvector) | optional | Qdrant vector database | Qdrant `v1.17.0` | none | `skvector[-env].<cluster>.<domain>` (HTTP+gRPC) | `skvector-<env>/{storage,snapshots}` | `CLUSTERNAME`, `DOMAIN` | `QDRANT_API_KEY` (unset = no auth), `QDRANT_READ_ONLY_API_KEY`, `UI_HOST_ENABLED` (false, SSO web UI host `skvector-ui[-env]`), `UI_KEY_MODE` (read_only) | v2.12.0 |
@@ -100,6 +101,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skport.TRAEFIK_MIDDLEWARES` | `skport[-env]` | `default-no-crowdsec@file` |
 | `skpulse.TRAEFIK_MIDDLEWARES` | `skpulse[-env]` | `default-no-crowdsec@file` |
 | `skseek.TRAEFIK_MIDDLEWARES` | `skseek[-env]` | `default-no-crowdsec@file` (then `SSO_MIDDLEWARE`) |
+| `skstats.TRAEFIK_MIDDLEWARES` | `skstats[-env]` (the dashboard, then `SSO_MIDDLEWARE`) | `default-no-crowdsec@file` |
 | `skstor.TRAEFIK_MIDDLEWARES` | `skstor[-env]` (web, the S3 API) | `default-no-error-pages@file` (S3 clients need the XML error bodies) |
 | `skvector.TRAEFIK_MIDDLEWARES` | `skvector[-env]` (HTTP) | `skvector[-env]-buffering,default-no-error-pages@file` |
 | `skvector.TRAEFIK_MIDDLEWARES_GRPC` | `skvector[-env]-grpc` | `default-no-error-pages@file` |
@@ -111,6 +113,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skboard.API_MIDDLEWARES` | `skboard[-env]-api` (`/api/`, `/dav/`, `/.well-known/`, `/health`) | derived |
 | `skgallery.API_MIDDLEWARES` | `skgallery[-env]-api` (`/api/`, `/.well-known/`) | `large-upload-buffering@file,default-security-headers@file` |
 | `skflow.API_MIDDLEWARES` | `skflow[-env]-api` (`/api/`, or `SSO_EXEMPT_PREFIXES` with SSO) | derived |
+| `skstats.API_MIDDLEWARES` | `skstats[-env]-api` (tracker script and its renamed copies, collect endpoint, `/api/`, `/share/`, `/q/`, `/p/`, share-page static files; never `SSO_MIDDLEWARE`) | derived |
 | `skaegis.API_MIDDLEWARES` | `skaegis[-env]-api` (`/api/`; the SSO middleware is appended) | derived |
 | `skpayment.API_MIDDLEWARES` | `skpayment[-env]-api` (`/checkout/`, `/portal/`, `/health`, `/status`) | derived |
 | `skpayment.WEBHOOK_MIDDLEWARES` | `skpayment[-env]-webhook` | `default-no-error-pages@file` (was `default-no-crowdsec@file`) |
@@ -1345,6 +1348,41 @@ own native OIDC callback needs. Authentik's own guidance, called out
 explicitly in this [README](../v1/ansible/optional/sksso/README.md). Add any
 other service's hostname here (e.g. skmesh's) via `csrf_extra_origins` before
 that service tries to log in through this instance.
+
+### skstats
+
+[Umami](https://github.com/umami-software/umami) (MIT): cookieless web
+analytics for the estate's public sites. `umami` (dashboard, tracker script,
+collect API, share pages), its own Postgres 18 and a `pg_dump` sidecar. Why
+Umami: [docs/decisions/skstats.md](./decisions/skstats.md).
+
+**Prerequisites**: skfence or skfenceha (Traefik). sksso with a forward-auth
+provider for the host only if `SSO_MIDDLEWARE` is set (Umami has no OIDC).
+
+**Minimal vault snippet**:
+
+```yaml
+skstats:
+  APP_SECRET: "<openssl rand -hex 32>"
+  DB_PASSWORD: "<openssl rand -hex 24>"
+  ADMIN_PASSWORD: "<a long password>"
+  CLUSTERNAME: "<cluster>"
+  DOMAIN: "example.com"
+```
+
+**Deploy**: `deploy_skstats-<env>.yml`, standard invocation. A first install
+starts unpublished, replaces Umami's seeded `admin` / `umami` login with
+`ADMIN_PASSWORD` through Umami's API, then publishes the routers. Sign in as
+`admin`, add a website and paste its tracking code into the site.
+
+**Health check**: `curl -s https://skstats.<cluster>.<domain>/api/heartbeat`.
+
+**Gotchas**: the tracker, the collect endpoint and `/api/` stay public on
+`skstats[-env]-api` with no SSO and no error pages (Umami answers CORS
+itself). An edge with `CORS_ALLOWED_ORIGINS` needs `API_MIDDLEWARES` without
+`default-security-headers@file`. `TRACKER_SCRIPT_NAME` and
+`COLLECT_API_ENDPOINT` rename the tracker paths to get past ad blockers. See
+the [README](../v1/ansible/optional/skstats/README.md).
 
 ### skstor
 
