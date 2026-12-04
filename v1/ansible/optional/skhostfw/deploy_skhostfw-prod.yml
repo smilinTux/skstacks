@@ -38,7 +38,7 @@
     - name: Refuse a partial run (tags would skip the vault, the guards or the confirmation)
       assert:
         that:
-          - skhostfw_partial_ok | default(false) | bool or (ansible_run_tags == ['all'] and ansible_skip_tags | length == 0)
+          - skhostfw_partial_ok | default(false) | bool or ((ansible_run_tags | list) == ['all'] and ansible_skip_tags | length == 0)
         fail_msg: >-
           ERROR: skhostfw must run whole. This run uses --tags or --skip-tags, which can skip
           the guards, the rollback or the confirmation and leave rules written or loaded that
