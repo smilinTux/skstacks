@@ -81,7 +81,7 @@ Each entry says what an instance must do, if anything.
   codes (no `error-pages` middleware). It also dropped the CrowdSec bouncer, which
   `default@file` carries, so a banned client was still served on every route that uses it:
   sksso's machine router (`/application/o/`, `/api/v3/`, `/-/`, `/.well-known/`), the `-api`
-  router of every app that swaps `default@file` for it (skaegis, skai, skboard, skbook, skflow,
+  router of every app that swaps `default@file` for it (skaegis, skboard, skbook, skflow,
   skgallery, skgit, skhub, skorch, skpayment, skpdf, skpeek, skport, skpulse, skrac, skseek,
   skstream), and the apps that default to it (skstor, skvector, skwhoami, skgym, skhome, sknet,
   skbom, skpatch-hosts, sksec-web), and, until the opt-out fix below, skpayment's Stripe
@@ -90,7 +90,8 @@ Each entry says what an instance must do, if anything.
 - **Fix.** Both skfence (with `SHARED_CHAINS_ENABLED`) and skfenceha now put
   `crowdsec-bouncer@file` in `default-no-error-pages`, under the same switch
   (`CROWDSEC_ENABLED`), with the same name and in the same place as in `default`: first in
-  skfence, after the optional allow list and before the rate limit in skfenceha. It is the same
+  skfence; in skfenceha before the rate limit (in `default` it sits after the optional allow
+  list, which this chain does not carry). It is the same
   middleware instance sksec defines, so it has the same plugin settings and failure behaviour
   as `default@file` (a failed LAPI pull keeps the last list enforced, and the default
   `BOUNCER_UPDATE_MAX_FAILURE: -1` never refuses traffic because the LAPI is down). With
@@ -117,9 +118,13 @@ Each entry says what an instance must do, if anything.
   `sksso.API_MIDDLEWARES` (a whole replacement) or a custom `router_middlewares` with no default
   chain in it can leave the bouncer out. The bouncer is not forced there (a middleware the edge
   does not define would disable the router), so the sksso deploy prints a warning when CrowdSec is
-  enabled on the edge (`CROWDSEC_ENABLED` under `skfence` or `skfenceha` in the same vault) and the
-  rendered SSO API chain carries no bouncer. It never stops the deploy, and prints nothing when
-  CrowdSec is off or unknown.
+  enabled on the edge and the rendered SSO API chain carries no bouncer, or sksso renders no API
+  router at all. Vaults are per role, so it reads what the edge rendered
+  (`/var/data/config/skfence-<env>` or `skfenceha-<env>`, `dynamic/middlewares.yml`): CrowdSec is on
+  when that file's `default-no-error-pages` chain holds `crowdsec-bouncer@file`, and the SSO chain
+  is checked against the edge's real chains. It only reads, never fails or changes anything (also
+  under `--check`), and prints nothing when CrowdSec is off, the edge file is missing or the state
+  is unknown.
 - **Docs.** The READMEs and `docs/v1-service-catalog.md` said this chain had no CrowdSec; they
   now say what it carries. skgym, skhome: listing `crowdsec-bouncer@file` yourself in
   `TRAEFIK_MIDDLEWARES` is no longer needed (it is harmless if kept).
@@ -133,8 +138,9 @@ Each entry says what an instance must do, if anything.
   CrowdSec ban is refused on: the SSO machine paths (always), the `-api` routers of apps whose
   main chain is `default@file` (skaegis, skpayment by default, and any app or vault chain that
   names `default@file`), and the apps that default to `default-no-error-pages@file` (skstor,
-  skvector, skwhoami, skgym, skhome, sknet, skbom, skpatch-hosts, sksec-web). Before redeploying, check that nothing internal that calls those routes
-  can be banned: sksec's `ALLOWLIST_CIDRS` is empty by default in the role (the starter estate
+  skvector, skwhoami, skgym, skhome, sknet, skbom, skpatch-hosts, sksec-web). Before
+  redeploying, check that nothing internal that calls those routes can be banned: sksec's
+  `ALLOWLIST_CIDRS` is empty by default in the role (the starter estate
   fills it with the private ranges, and the tailnet range when it is on), and neither the Docker
   bridge, the Swarm overlay and ingress ranges nor a tailnet or VPN range is allow-listed unless
   you list it. Put in `sksec.ALLOWLIST_CIDRS` the ranges those callers reach Traefik from: the
