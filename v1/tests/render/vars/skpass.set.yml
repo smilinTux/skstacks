@@ -1,0 +1,67 @@
+# The "set" pass: every optional knob set, fake values only.
+skpass:
+  CLOUDFLARED: true
+  HOSTNAME: vault.example.test
+  IMAGE: "registry.example.test/vaultwarden-server:1.37.5@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  DATA_NODE: render-node-1
+  DATA_PATH: /var/lib/skpass-render/data
+  BACKUP_PATH: /var/lib/skpass-render/backup
+  PLACEMENT_CONSTRAINTS: ["node.role == worker", "node.labels.skpass == true"]
+  TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default@file"
+  API_MIDDLEWARES: ""
+  SSO_MIDDLEWARE: "authentik@file"
+  TLS_OPTIONS: "modern@file"
+  SIGNUPS_ALLOWED: true
+  SIGNUPS_VERIFY: true
+  SIGNUPS_DOMAINS_WHITELIST: "example.test,example.org"
+  INVITATIONS_ALLOWED: true
+  INVITATION_ORG_NAME: "Example Vault"
+  ORG_CREATION_USERS: "admin@example.test"
+  EMERGENCY_ACCESS_ALLOWED: false
+  SENDS_ALLOWED: false
+  SHOW_PASSWORD_HINT: false
+  PASSWORD_HINTS_ALLOWED: false
+  ICON_SERVICE: duckduckgo
+  DISABLE_ICON_DOWNLOAD: true
+  ADMIN_SESSION_LIFETIME: 10
+  LOG_LEVEL: warn
+  DB_WAL: "true"
+  TZ: "Europe/Zurich"
+  SMTP_HOST: smtp.example.test
+  SMTP_FROM: vault@example.test
+  SMTP_FROM_NAME: "Example Vault"
+  SMTP_PORT: 465
+  SMTP_SECURITY: force_tls
+  SMTP_USERNAME: vault@example.test
+  SMTP_PASSWORD: "example-smtp-password-not-a-secret"
+  SMTP_TIMEOUT: 30
+  SSO_ENABLED: true
+  SSO_ONLY: false
+  SSO_AUTHORITY: "https://sso.example.test/application/o/skpass/"
+  SSO_CLIENT_ID: skpass
+  SSO_CLIENT_SECRET: "example-sso-client-secret-not-a-secret-0123456789"
+  SSO_SCOPES: "email profile offline_access"
+  SSO_PKCE: true
+  SSO_SIGNUPS_ALLOWED: true
+  SSO_SIGNUPS_MATCH_EMAIL: true
+  SSO_ALLOW_UNKNOWN_EMAIL_VERIFICATION: false
+  PUSH_ENABLED: true
+  PUSH_INSTALLATION_ID: "00000000-0000-0000-0000-000000000000"
+  PUSH_INSTALLATION_KEY: "example-push-key-not-a-secret"
+  PUSH_RELAY_URI: "https://api.bitwarden.eu"
+  PUSH_IDENTITY_URI: "https://identity.bitwarden.eu"
+  HEALTH_CHECK_INTERVAL: "15s"
+  HEALTH_CHECK_TIMEOUT: "5s"
+  HEALTH_CHECK_RETRIES: 5
+  HEALTH_CHECK_START_PERIOD: "60s"
+  CPUS: "1.00"
+  MEMORY_LIMIT: "512M"
+  MEMORY_RESERVATION: "128M"
+  BACKUP_ENABLED: true
+  BACKUP_FREQUENCY: 3600
+  BACKUP_KEEP_DAYS: 14
+  BACKUP_START_DELAY: 10
+  AUTHENTIK_TILE: true
+  AUTHENTIK_TILE_NAME: "Vault"
+  extra_env:
+    TRASH_AUTO_DELETE_DAYS: "30"

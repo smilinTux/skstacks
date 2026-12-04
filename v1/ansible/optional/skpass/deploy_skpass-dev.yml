@@ -1,0 +1,423 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skpass: Vaultwarden (Bitwarden-compatible password manager server, upstream
+# github.com/dani-garcia/vaultwarden, AGPL-3.0) behind skfenceha. One upstream
+# image pinned by digest: `app` (the server plus the bundled web vault,
+# SQLite in one data dir, exactly ONE replica) and a `backup` sidecar (same
+# image) that takes a consistent SQLite copy with `vaultwarden backup` plus
+# attachments, sends, the RSA key and config.json. Two routers: the paths the
+# Bitwarden clients call never carry forward auth; the web vault may
+# (SSO_MIDDLEWARE, default none). Opt-in: nothing renders unless this playbook
+# runs. See README.md.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skpass
+    env: dev
+    service_name: skpass
+    service_type: optional
+    # Vaultwarden 1.37.5 (2026-11-01), multi-arch manifest list (amd64, arm64,
+    # armv7, armv6). The compose template writes the same literal so
+    # v1/scripts/list_images.py sees the pin; test_skpass_render.py keeps the
+    # two equal.
+    skv_default_image: "vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f"
+    # Keys the role writes itself: extra_env may not override them.
+    skv_owned_keys: [DOMAIN, ADMIN_TOKEN, DATA_FOLDER, DATABASE_URL, ROCKET_PORT, ENABLE_DB_WAL, ENV_FILE, CONFIG_FILE]
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Fail closed when the skpass vault block or its admin token is missing or plaintext
+      # ADMIN_TOKEN guards /admin (users, invitations, every setting). Only an
+      # argon2id PHC string is accepted: Vaultwarden would also take a
+      # plaintext token, which then sits in the env file as the password
+      # itself. The message never prints the value.
+      assert:
+        that:
+          - skpass is defined and skpass is mapping
+          - (skpass.ADMIN_TOKEN | default('', true) | string) is match('^\$argon2id\$v=19\$m=[0-9]+,t=[0-9]+,p=[0-9]+\$[A-Za-z0-9+/]{11,}\$[A-Za-z0-9+/]{16,}$')
+        fail_msg: >-
+          ERROR: skpass.ADMIN_TOKEN is required as an argon2id PHC string
+          ($argon2id$v=19$m=...,t=...,p=...$salt$hash). Generate it with
+          `docker run --rm -it vaultwarden/server:<tag> /vaultwarden hash`
+          (type the admin password twice, store only the printed hash in the
+          vault, keep the password in your password manager). A plaintext
+          token is refused. See README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the skpass settings
+      set_fact:
+        skv_base_domain: "{{ skpass.DOMAIN | default(domain) if skpass.CLOUDFLARED | default(false) | bool else (skpass.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skpass.DOMAIN | default(domain)) }}"
+        skv_image: "{{ skpass.IMAGE | default(skv_default_image, true) }}"
+        skv_data_path: "{{ skpass.DATA_PATH | default('/var/data/' + app + '-' + env + '/data', true) }}"
+        skv_data_node: "{{ skpass.DATA_NODE | default('', true) | string }}"
+        skv_backup_path: "{{ skpass.BACKUP_PATH | default('/var/data/' + app + '-' + env + '/backup', true) }}"
+        # default-no-error-pages@file: skfenceha's error-pages middleware would
+        # replace the JSON errors the web vault and the clients read.
+        skv_middlewares: "{{ skpass.TRAEFIK_MIDDLEWARES | default('default-no-error-pages@file', true) | string }}"
+        skv_api_middlewares: "{{ skpass.API_MIDDLEWARES | default('', true) | string }}"
+        # Forward auth on the web vault only (default none). Never on the
+        # client router: the browser extension, desktop and mobile apps carry
+        # no SSO cookie.
+        skv_sso_middleware: "{{ skpass.SSO_MIDDLEWARE | default('', true) | string }}"
+        skv_tls_options: "{{ skpass.TLS_OPTIONS | default('none', true) }}"
+        skv_router: "skpass{{ '' if env == 'prod' else '-' + env }}"
+        # DB_WAL auto (default): SQLite WAL needs shared memory between every
+        # process that opens the file, which a network filesystem does not
+        # give, so WAL stays off on shared /var/data and is on for local disk.
+        skv_db_wal_knob: "{{ skpass.DB_WAL | default('auto', true) | string | lower }}"
+        skv_sso_enabled: "{{ skpass.SSO_ENABLED | default(false) | bool }}"
+        skv_smtp_enabled: "{{ skpass.SMTP_HOST | default('', true) | string | length > 0 }}"
+        skv_push_enabled: "{{ skpass.PUSH_ENABLED | default(false) | bool }}"
+      tags: [config]
+
+    - name: Resolve the public host and the WAL mode
+      set_fact:
+        skv_host: "{{ skpass.HOSTNAME | default('skpass' + ('' if env == 'prod' else '-' + env) + '.' + skv_base_domain, true) }}"
+        skv_db_wal: "{{ (not skv_data_path.startswith('/var/data/')) if skv_db_wal_knob == 'auto' else (skv_db_wal_knob in ['true', 'yes', '1', 'on']) }}"
+      tags: [config]
+
+    - name: Validate the image pin, the public host and DB_WAL
+      assert:
+        that:
+          - "'@sha256:' in skv_image"
+          - skv_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+          - skv_db_wal_knob in ['auto', 'true', 'false', 'yes', 'no', '1', '0', 'on', 'off']
+        fail_msg: >-
+          ERROR: skpass.IMAGE must be pinned by digest (@sha256:), HOSTNAME (or
+          CLUSTERNAME/DOMAIN) must be a plain host name and DB_WAL one of auto,
+          true, false. IMAGE is {{ skv_image }}, host is {{ skv_host }}, DB_WAL
+          is {{ skv_db_wal_knob }}.
+        quiet: true
+      tags: [config]
+
+    - name: Collect contradictory or half-configured settings
+      # Only key NAMES and middleware names are collected, never a value from
+      # the secret side of the vault.
+      set_fact:
+        skv_conflicts: >-
+          {{ (['TRAEFIK_MIDDLEWARES carries forward auth (' ~ skv_middlewares ~ '): it would also put the client paths (/api/, /identity/, /notifications/) behind it, which breaks every Bitwarden app; put it in SSO_MIDDLEWARE (web vault only)']
+                if ('authentik' in skv_middlewares | lower) or (skv_sso_middleware | length > 0 and skv_sso_middleware in skv_middlewares.split(',')) else [])
+             + (['API_MIDDLEWARES carries forward auth (' ~ skv_api_middlewares ~ '): the Bitwarden apps carry no SSO cookie']
+                if ('authentik' in skv_api_middlewares | lower) or (skv_sso_middleware | length > 0 and skv_sso_middleware in skv_api_middlewares.split(',')) else [])
+             + (['SSO_ENABLED needs SSO_AUTHORITY (https, the Authentik application issuer), SSO_CLIENT_ID and SSO_CLIENT_SECRET (16+ characters)']
+                if (skv_sso_enabled | bool) and not (
+                     (skpass.SSO_AUTHORITY | default('', true) | string) is match('^https://[^\s]+$')
+                     and (skpass.SSO_CLIENT_ID | default('', true) | string | length > 0)
+                     and (skpass.SSO_CLIENT_SECRET | default('', true) | string | length >= 16)) else [])
+             + (['SSO_ONLY is true but SSO_ENABLED is not: nobody could sign in'] if (skpass.SSO_ONLY | default(false) | bool) and not (skv_sso_enabled | bool) else [])
+             + (['SMTP_HOST is set but SMTP_FROM is not'] if (skv_smtp_enabled | bool) and (skpass.SMTP_FROM | default('', true) | string | length == 0) else [])
+             + (['SMTP_USERNAME is set but SMTP_PASSWORD is not'] if (skv_smtp_enabled | bool) and (skpass.SMTP_USERNAME | default('', true) | string | length > 0) and (skpass.SMTP_PASSWORD | default('', true) | string | length == 0) else [])
+             + (['PUSH_ENABLED needs PUSH_INSTALLATION_ID and PUSH_INSTALLATION_KEY (from bitwarden.com/host)']
+                if (skv_push_enabled | bool) and ((skpass.PUSH_INSTALLATION_ID | default('', true) | string | length == 0) or (skpass.PUSH_INSTALLATION_KEY | default('', true) | string | length == 0)) else [])
+             + (['extra_env may not set ' ~ ((skpass.extra_env | default({}, true)).keys() | select('in', skv_owned_keys) | join(', ')) ~ ' (the role writes it; SQLite is the only database this role runs)']
+                if ((skpass.extra_env | default({}, true)).keys() | select('in', skv_owned_keys) | list | length > 0) else []) }}
+      tags: [config]
+
+    - name: Refuse contradictory or half-configured settings
+      assert:
+        that:
+          - skv_conflicts | length == 0
+        fail_msg: >-
+          ERROR: the skpass vault block is incomplete or contradicts itself: {{ skv_conflicts | join('; ') }}.
+          See README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Collect values the env file cannot carry
+      # The env file is single-quoted KEY='value' lines (dotenvy and the
+      # image's healthcheck read it), so a value may hold `$` but never a
+      # single quote or a line break. Only key names are reported.
+      set_fact:
+        skv_bad_values: >-
+          {{ ((skpass | dict2items | list) + (skpass.extra_env | default({}, true) | dict2items | list))
+             | selectattr('value', 'string')
+             | selectattr('value', 'search', "['\n\r]")
+             | map(attribute='key') | list }}
+      no_log: true
+      tags: [config]
+
+    - name: Refuse a value with a single quote or a line break
+      assert:
+        that:
+          - skv_bad_values | length == 0
+        fail_msg: >-
+          ERROR: these skpass keys hold a single quote or a line break, which
+          the env file (KEY='value') cannot carry: {{ skv_bad_values | join(', ') }}.
+        quiet: true
+      tags: [config]
+
+    - name: Fail closed on a local data path without a pinned data node
+      # A path outside /var/data is local disk on one node: without DATA_NODE
+      # swarm may reschedule the app elsewhere onto an empty directory (every
+      # account and every vault gone). Same rule as sksso/skhub/skgym.
+      assert:
+        that:
+          - (skv_data_node | length > 0) or (skv_data_path.startswith('/var/data/') and skv_backup_path.startswith('/var/data/'))
+        fail_msg: >-
+          skpass.DATA_PATH / BACKUP_PATH point at local disk ({{ skv_data_path }},
+          {{ skv_backup_path }}) but skpass.DATA_NODE is empty. Set DATA_NODE to
+          the node holding the data.
+        quiet: true
+      tags: [config]
+
+    - name: Report the sign-up and sign-in mode
+      debug:
+        msg: >-
+          skpass: sign-up {{ 'OPEN (SIGNUPS_ALLOWED is true: anyone who reaches the host can create an account)' if (skpass.SIGNUPS_ALLOWED | default(false) | bool) else 'by invitation only' }};
+          web vault {{ 'behind ' ~ skv_sso_middleware if skv_sso_middleware else 'without forward auth' }}, client paths never behind it;
+          native SSO {{ 'on (' ~ ('SSO only' if (skpass.SSO_ONLY | default(false) | bool) else 'master password login kept') ~ ')' if (skv_sso_enabled | bool) else 'off' }};
+          SQLite WAL {{ 'on' if (skv_db_wal | bool) else 'off' }}; mail {{ 'on' if (skv_smtp_enabled | bool) else 'off (invitations still work: invited users register with the invited address)' }}.
+      tags: [config]
+
+    - name: Define network variables from vault (idempotent network creation)
+      # Subnets: skpass-prod 172.16.72.0/24, -staging .73, -dev .74
+      # (reserved for skpass); cloud-public-<env> is shared. Override with the
+      # flat per-env skpass_<env>_networks (catalog naming convention).
+      set_fact:
+        app_networks: "{{ skpass_dev_networks | default([
+          { 'name': 'skpass-dev', 'subnet': '172.16.74.0/24', 'driver': 'overlay', 'attachable': true },
+          { 'name': 'cloud-public-dev', 'subnet': '172.16.202.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+    - name: Resolve the portal tile access (who sees the tile)
+      # The tile is a bookmark: it decides who sees Vaultwarden in the portal,
+      # never who can reach it (the Bitwarden apps must reach it without SSO).
+      # Default mode admin-only (skadmin); a family or team instance sets
+      # SSO_ACCESS (README "Portal tile").
+      include_tasks: ../../shared/tasks/sso_access_resolve.yml
+      vars:
+        sso_access_slug: "{{ skpass.AUTHENTIK_TILE_SLUG | default(skv_router, true) }}"
+        sso_access_cfg: "{{ skpass }}"
+        sso_access_legacy_groups: "{{ [skpass.AUTHENTIK_TILE_GROUP | default('', true)] }}"
+        sso_access_forward_auth: "{{ skv_sso_middleware | length > 0 }}"
+      tags:
+        - config
+        - authentik
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: Running SKStacks deploy {{ app }} scripts...
+
+    - name: Create the {{ app }} directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /var/data/{{ app }}-{{ env }}
+        - /var/data/{{ app }}-{{ env }}/bin
+        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} data and backup directories on shared storage (not recursive, root only)
+      # The data dir holds every encrypted vault, the RSA key that signs
+      # sessions and config.json (admin-page settings, which may include the
+      # SMTP password). The server runs as root in its image.
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - "{{ skv_data_path }}"
+        - "{{ skv_backup_path }}"
+      when: item.startswith('/var/data/')
+
+    - name: Create the {{ app }} local data and backup directories on the data node (not recursive, root only)
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - "{{ skv_data_path }}"
+        - "{{ skv_backup_path }}"
+      when: not item.startswith('/var/data/')
+      # Ansible templates delegate_to before it evaluates when, so it must
+      # render with DATA_NODE unset too (the guard above requires DATA_NODE
+      # whenever this task actually runs).
+      delegate_to: "{{ skpass.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Check for admin-page settings (config.json)
+      # Settings saved on /admin land in <DATA_PATH>/config.json and override
+      # the env file, including SIGNUPS_ALLOWED. Only the file's existence is
+      # read here.
+      stat:
+        path: "{{ skv_data_path }}/config.json"
+      register: skpass_config_json
+      delegate_to: "{{ skpass.DATA_NODE | default(inventory_hostname, true) if not skv_data_path.startswith('/var/data/') else inventory_hostname }}"
+      tags: [config, templates]
+
+    - name: Warn that admin-page settings override the vault
+      debug:
+        msg: >-
+          WARNING: {{ skv_data_path }}/config.json exists. Settings saved on the
+          Vaultwarden admin page override this deploy's env file (sign-up, SMTP,
+          SSO and the rest). Review them on /admin, or move them into the vault
+          and delete config.json (README "Admin page settings").
+      when: skpass_config_json.stat.exists | default(false)
+      tags: [config, templates]
+
+    - name: Install the backup script
+      # Copied verbatim (sh, run by the backup sidecar): no Jinja in it.
+      copy:
+        src: "{{ playbook_dir }}/src/{{ app }}/skpass-backup"
+        dest: "/var/data/{{ app }}-{{ env }}/bin/skpass-backup"
+        owner: root
+        group: root
+        mode: '0755'
+      register: skpass_backup_script
+      tags: [templates]
+
+    - name: Process the Vaultwarden env file (root only)
+      # Vaultwarden reads it through ENV_FILE (bind-mounted read-only), not
+      # through compose env_file: single-quoted values keep the `$` of the
+      # argon2 PHC token literal. It carries ADMIN_TOKEN and any SSO, SMTP
+      # or push secret.
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      register: skpass_env
+      tags: [templates]
+
+    - name: Process {{ app }} shell env
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.sh.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env"
+        owner: root
+        group: root
+        mode: '0640'
+      tags: [templates]
+
+    - name: Process {{ app }} Docker Compose template
+      # 0640: no secret in it, but every key of the `skpass` namespace reads
+      # as one to test_secret_files_not_world_readable.py, and only root
+      # (docker stack deploy) reads it.
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0640'
+      tags: [compose]
+
+    - name: Create docker-compose.yml symlink
+      file:
+        src: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        dest: "/var/data/config/{{ app }}-{{ env }}/docker-compose.yml"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [compose]
+
+    - name: Process deploy script template
+      template:
+        src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+        dest: "/var/data/{{ app }}-{{ env }}/deploy"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [deploy-script]
+
+    - name: Create {{ app }} control script symlink
+      file:
+        src: "/var/data/{{ app }}-{{ env }}/deploy"
+        dest: "/var/data/deploy_{{ app }}-{{ env }}"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [deploy-script]
+
+    - name: Ensure overlay networks exist from app_networks variable
+      include_tasks: ../../shared/tasks/create_networks.yml
+      tags: [networks]
+
+    - name: Pre-pull the stack images (a registry refusal must not take a running service down)
+      include_tasks:
+        file: ../../shared/tasks/prepull_images.yml
+        apply:
+          tags:
+            - deploy
+            - prepull
+      tags:
+        - deploy
+        - prepull
+
+    - name: Deploy {{ app }} stack
+      # The env file and the backup script are bind mounts: a changed file
+      # alone does not change the service spec, so the deploy script restarts
+      # the service that reads it when the play changed one.
+      shell: |
+        cd /var/data/{{ app }}-{{ env }}
+        RESTART_APP={{ '1' if skpass_env is changed else '0' }} RESTART_BACKUP={{ '1' if skpass_backup_script is changed else '0' }} ./deploy
+      register: deploy_output
+      tags: [deploy]
+
+    - name: Show deploy output
+      debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Create or update the skpass portal tile in Authentik
+      # On by default (AUTHENTIK_TILE: true); opt out per instance with
+      # AUTHENTIK_TILE: false. A bookmark to the web vault, bound to the
+      # resolved SSO access; it puts nothing in front of the service.
+      include_tasks: ../../shared/tasks/authentik_portal_tile.yml
+      vars:
+        portal_tile:
+          enabled: "{{ skpass.AUTHENTIK_TILE | default(true) | bool }}"
+          slug: "{{ skpass.AUTHENTIK_TILE_SLUG | default(skv_router, true) }}"
+          name: "{{ skpass.AUTHENTIK_TILE_NAME | default('SKPass' + ('' if env == 'prod' else ' (' + env + ')'), true) }}"
+          launch_url: "https://{{ skv_host }}"
+          access: "{{ sso_access }}"
+          icon: "{{ skpass.AUTHENTIK_TILE_ICON | default('fa://fa-key', true) }}"
+          open_in_new_tab: "{{ skpass.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+          description: "{{ skpass.AUTHENTIK_TILE_DESCRIPTION | default('Password manager', true) }}"
+      tags:
+        - config
+        - authentik

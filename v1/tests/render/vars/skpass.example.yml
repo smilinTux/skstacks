@@ -1,0 +1,10 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py). example.test only; no real secrets.
+# ADMIN_TOKEN is the argon2id PHC of the public string
+# "render-admin-token-not-a-secret" (argon2 CLI, m=65540 t=3 p=4).
+# Defined once under a neutral name: it is a public test value, not a secret.
+render_phc: &render_phc "$argon2id$v=19$m=65540,t=3,p=4$cmVuZGVyZXhhbXBsZXNhbHQwMTIzNDU2Nzg5$6MvGSuJQ9k7cM+PHrPSViXJw8RkCLU+J/OBtY7x7c+A"
+skpass:
+  CLUSTERNAME: render
+  DOMAIN: example.test
+  ADMIN_TOKEN: *render_phc

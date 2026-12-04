@@ -1,0 +1,25 @@
+# skstacks-deploy probe declaration. Format documented at the framework root, tools dir, deploy-tool docs.
+services: [app, backup]
+
+mode: swarm
+
+# Vaultwarden migrates its SQLite schema on boot when a release changes it:
+# an older image may not open the database again. Never auto-restore;
+# restore the newest backup archive by hand instead.
+schema_changing: true
+
+# Checked against "<base_url><path>" (base_url comes from the instance's
+# skstacks-deploy.yml: services.skpass.base_url).
+http_checks:
+  - name: web-vault
+    path: /
+    method: GET
+    expect_status: 200
+  - name: alive
+    path: /alive
+    method: GET
+    expect_status: 200
+  - name: api-config
+    path: /api/config
+    method: GET
+    expect_status: 200

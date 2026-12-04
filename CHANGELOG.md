@@ -16,6 +16,27 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.39 - 2026-12-03
 
+### skpass: new optional role, Vaultwarden password manager
+
+- New `v1/ansible/optional/skpass/` deploys Vaultwarden `1.37.5` (AGPL-3.0, pinned by tag and
+  digest), a Bitwarden-compatible server: the official Bitwarden browser extensions, desktop
+  and mobile apps and CLI work against it. One `app` replica on SQLite and a `backup` sidecar
+  in the same image that writes a verified `skpass-<UTC>.tar.gz` (a `vaultwarden backup`
+  copy of the database plus attachments, Sends, `rsa_key*` and `config.json`) every
+  `BACKUP_FREQUENCY` seconds, keeping `BACKUP_KEEP_DAYS`.
+- Two routers: `skpass[-env]-api` (priority 150) carries the client paths (`/api/`,
+  `/identity/`, `/notifications/` and the rest) and never `SSO_MIDDLEWARE`; the web vault and
+  `/admin` may sit behind `SSO_MIDDLEWARE` (default none). Forward auth in a client-router
+  chain fails the deploy.
+- Fails closed without an argon2id `ADMIN_TOKEN` (`/vaultwarden hash`). Sign-ups are off and
+  invitations on by default. Native OIDC against Authentik (`SSO_ENABLED`), SMTP and mobile
+  push are opt-in. Networks `skpass-<env>`: 172.16.72.0/24 (prod), 172.16.73.0/24 (staging),
+  172.16.74.0/24 (dev). Portal tile `SKPass`. Decision record `docs/decisions/skpass.md`.
+- **Instance action:** none for existing services. To adopt: hash an admin password with
+  `docker run --rm -it vaultwarden/server:1.37.5 /vaultwarden hash`, put the `$argon2id$...`
+  string in `skpass-<env>-<domain dashed>-<cluster>_vault.yml` as `skpass.ADMIN_TOKEN`, run
+  `deploy_skpass-<env>.yml`, and add the `skpass-<env>` entry to skbackup's `copy.apps`.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth

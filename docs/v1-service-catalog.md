@@ -60,6 +60,7 @@ tag yet.
 | [skmon](#skmon) | optional | Observability stack (metrics, logs, alerts, optional profiles) | VictoriaMetrics `v1.155.0`, Grafana Alloy `v1.21.3`, Loki `3.7.10`, Grafana `13.3.1`, Alertmanager `v0.35.0` (all digest-pinned, `pins.yml`) | Authentik (Grafana OIDC, forward auth for vmui and Alertmanager, tiles) | `skmon\|vmui\|alertmanager[-env].<cluster>.<domain>` | `DATA_PATH` on `DATA_NODE` (local disk, default `/srv/local/skmon-<env>`) | `DATA_NODE`, `ESTATE`, `CLUSTERNAME`, `DOMAIN`, `GRAFANA_ADMIN_USER/_PASSWORD`, `GRAFANA_SECRET_KEY`, `GRAFANA_OIDC_CLIENT_ID/_SECRET`, `AUTHENTIK_HOST`, `HEALTHZ_ALLOW`, `SKALERT_SCRIPT_SRC/_SHA256`, `ALERT_ROUTING`, `ALERT_SECRETS`, `ALERT_OUT_OF_DOMAIN_CHANNEL` | `DATA_PATH`, `PROBES` (default: every Traefik router host), `PROFILING`, `PVE`, `METRICS_RETENTION` (90d), `LOGS_RETENTION` (30d), `replicas` (1; 0 = parked); full table in the [README](../v1/ansible/optional/skmon/README.md) | v2.15.0 |
 | [sknet](#sknet) | optional | Network flow visibility: Akvorado flow collector and console (Kafka + ClickHouse), optional live view | Akvorado `2026.10.1`, Kafka `4.3.2` (digest-pinned), ClickHouse `26.8`, Caddy `2.11.9` (tag-pinned) | skfence or skfenceha; sksso for the portal tile and forward auth; exporters (host plays) | `sknet[-env].<cluster>.<domain>`, `sknet-live[-env].<cluster>.<domain>`; UDP `2055` / `4739` host mode on `DATA_NODE` | `DATA_DIR` on `DATA_NODE` (local disk, default `/var/lib/sknet-<env>`) | `DATA_NODE`, `FLOW_SOURCES`, `GATE_SECRET` | `ALLOW_CIDRS` (RFC1918 + CGNAT), `AUTH_MODE` (`authentik`), `FLOW_TTL_DAYS` (30), `FLOW_AGG_TTL_DAYS` (90), `DISK_BUDGET_GB` (20), `MIN_FREE_GB` (5), `LIVE_UPSTREAM` (unset: no live host on the gate), `PROXY_PLACEMENT_CONSTRAINTS`, `STATIC_EXPORTERS`, `NETWORKS`, `*_MEMORY_LIMIT` (3.4 GB total); exporter hostvars `sknet_collector`, `sknet_allow_public_collector`, `sknet_netflow_port`, `allow_package_install`; live host play `live.yml` hostvars `sknet_live_interfaces`, `sknet_live_bind`, `sknet_live_allow_sources`, `sknet_live_memory_max` (512M), `sknet_live_allow_public_bind`, `sknet_live_purge_data`, vault `NTOPNG_IMAGE` | pending |
 | [skorch](#skorch) | optional | n8n workflow automation | n8n (digest-pinned) + pgvector Postgres | none | `skorch[-env].<cluster>.<domain>` | `skorch-<env>/{n8n_data,database-backup,gpg-keys}` | `POSTGRES_USER/_PASSWORD/_DB`, `REDIS_PASSWORD` | `enable_gpg_signer` (false) | v2.18.0 |
+| [skpass](#skpass) | optional | Password manager for a family or small team (Bitwarden-compatible server, official Bitwarden apps) | Vaultwarden `1.37.5` (digest-pinned) | skfence or skfenceha; sksso for the tile, optional web-vault forward auth and opt-in native OIDC | `skpass[-env].<cluster>.<domain>` | `skpass-<env>/{data,backup}` (or local disk with `DATA_NODE`) | `ADMIN_TOKEN` (argon2id PHC from `vaultwarden hash`) | `SIGNUPS_ALLOWED` (false), `SSO_MIDDLEWARE` (none), `SSO_ENABLED` (false), `SMTP_HOST`, `PUSH_ENABLED` (false), `DB_WAL` (auto) | pending |
 | [skpatch-hosts](#skpatch-hosts) | optional | Linux update/patch dashboard (SSH, holds a key per estate); host half of the [skpatch program](./skpatch-program.md) | linux-update-dashboard `2026.11.6` (upstream, digest-pinned) | skfence or skfenceha; sksso for default `AUTH_MODE: sso` | `skpatch-hosts[-env].<cluster>.<domain>` | `skpatch-hosts-<env>/data` | `LUDASH_ENCRYPTION_KEY`, `SSH_PUBLIC_KEY` (provisioning) | `AUTH_MODE` (sso), `ALLOW_ACTIONS` (false, enforced by `provision_skpatch_hosts_nodes.yml`, not this deploy), `DATA_NODE` (floating) | pending |
 | [skpdf](#skpdf) | optional | Stirling-PDF toolkit | Stirling-PDF `3.5.0` | sksso (forward auth by default, `SSO_MIDDLEWARE: none` opts out) | `skpdf[-env].<cluster>.<domain>` | `skpdf-<env>/{trainingData,customFiles}` | `CLUSTERNAME`, `DOMAIN`; `SECURITY_INITIAL_PASSWORD` if login on | `SECURITY_ENABLELOGIN` (false) | v2.13.0 |
 | [skpeek](#skpeek) | optional | SearXNG metasearch engine | SearXNG (digest-pinned) + Valkey `8-alpine` | sksso (forward auth by default, `SSO_MIDDLEWARE: none` opts out) | `skpeek[-env].<cluster>.<domain>` | `skpeek-<env>/etc` | `SECRET_KEY` | none notable | v2.16.0 |
@@ -95,6 +96,8 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skgit.API_MIDDLEWARES` | `skgit[-env]-api` (`/api/`, git smart HTTP, LFS) | the main chain with `default@file` and `default-no-crowdsec@file` swapped for `default-no-error-pages@file` |
 | `skgit.RUNNER_RPC_MIDDLEWARES` | `skgit[-env]-runner-rpc` (only with the bouncer on the main router) | `default-no-error-pages@file` |
 | `skorch.TRAEFIK_MIDDLEWARES` | `skorch[-env]` | `default-no-crowdsec@file` |
+| `skpass.TRAEFIK_MIDDLEWARES` | `skpass[-env]` (web vault, `/admin`) | `default-no-error-pages@file` (then `SSO_MIDDLEWARE`) |
+| `skpass.API_MIDDLEWARES` | `skpass[-env]-api` (`/api/`, `/identity/`, `/notifications/`, `/events/`, `/icons/`, `/attachments/`, `/alive`, `/app-id.json`, `/.well-known/`) | derived from `TRAEFIK_MIDDLEWARES`, never `SSO_MIDDLEWARE`; forward auth is refused |
 | `skpdf.TRAEFIK_MIDDLEWARES` | `skpdf[-env]` | `default-no-crowdsec@file,skpdf[-env]-upload` (then `SSO_MIDDLEWARE`) |
 | `skpeek.TRAEFIK_MIDDLEWARES` | `skpeek[-env]` | `default-no-crowdsec@file` (then `SSO_MIDDLEWARE`) |
 | `skport.TRAEFIK_MIDDLEWARES` | `skport[-env]` | `default-no-crowdsec@file` |
@@ -1035,6 +1038,44 @@ healthcheck; only Postgres does). The gpg-signer sidecar exposes
 pre-provisioned, not imported over the API by default. See
 `v1/ansible/optional/skorch/src/gpg-signer/README.md` for the sidecar's own
 auth model.
+
+### skpass
+
+[Vaultwarden](https://github.com/dani-garcia/vaultwarden) (AGPL-3.0): a
+lightweight server for the Bitwarden client API, so the official Bitwarden
+browser extensions, desktop and mobile apps and CLI work against it, with
+the web vault bundled. One `app` replica on SQLite and a `backup` sidecar
+(same image) that archives a `vaultwarden backup` copy with attachments,
+Sends, the signing key and `config.json`. Why Vaultwarden:
+[decision record](./decisions/skpass.md).
+
+**Prerequisites**: skfence or skfenceha (Traefik). sksso only for the
+portal tile, the optional `SSO_MIDDLEWARE` on the web vault and `/admin`,
+and opt-in native OIDC (`SSO_ENABLED`).
+
+**Minimal vault snippet**:
+
+```yaml
+skpass:
+  ADMIN_TOKEN: "$argon2id$v=19$m=65540,t=3,p=4$...$..."   # docker run --rm -it vaultwarden/server:1.37.5 /vaultwarden hash
+  CLUSTERNAME: "<cluster>"
+  DOMAIN: "example.com"
+```
+
+**Deploy**: `deploy_skpass-<env>.yml`, standard invocation. Then sign in on
+`/admin` with the admin password, invite the first address, and register
+with it on the web vault (sign-ups are closed by default).
+
+**Health check**: `curl -s https://skpass.<cluster>.<domain>/alive`.
+
+**Gotchas**: the client paths (`/api/`, `/identity/`, `/notifications/`
+and the rest) have their own router that never carries forward auth; the
+deploy refuses a forward-auth middleware in `TRAEFIK_MIDDLEWARES` or
+`API_MIDDLEWARES`. A plaintext `ADMIN_TOKEN` fails the deploy. Settings
+saved on `/admin` (`config.json`) override the vault. WAL is off on NFS
+(`DB_WAL: auto`); move a WAL database to NFS only by restoring an archive.
+See the [README](../v1/ansible/optional/skpass/README.md) and
+[SOP](../v1/ansible/optional/skpass/SOP.md).
 
 ### skpatch-hosts
 
