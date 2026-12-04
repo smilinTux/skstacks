@@ -79,7 +79,12 @@ class GitleaksScanner(_Base):
     binary = "gitleaks"
 
     def scan(self, target: str, *, run=None) -> list:
+        # --log-opts=HEAD: scan the history of the checked-out commit only.
+        # gitleaks' default is `git log --all`, so with fetch-depth 0 every PR's
+        # scan read every other open branch too, and one branch's finding failed
+        # all PRs. Each branch is still scanned in its own PR, and main on push.
         cmd = ["gitleaks", "detect", "--source", target, "--no-banner",
+               "--log-opts=HEAD",
                "--report-format", "json", "--report-path", "/dev/stdout"]
         res = self._run(cmd, run)
         data = self._json(res.stdout)
