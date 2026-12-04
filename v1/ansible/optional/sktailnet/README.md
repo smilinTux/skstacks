@@ -51,7 +51,7 @@ ansible-playbook -i envs/<env>/inventory.ini \
 The key is only written while the node is not logged in. Once the node is
 `Running` on the right login server, a later run touches nothing: no `up`, no
 key file. A changed setting is applied with `tailscale set` (never a fresh
-login). A changed `LOGIN_SERVER` is refused unless `RELOGIN: true`, which logs
+login). A changed `LOGIN_SERVER` is refused unless the run is given `-e sktailnet_relogin=true`, which logs
 out and joins the new server.
 
 ## Knobs
@@ -70,9 +70,9 @@ mode.
 | `HOSTNAME` | the host's own short name (`ansible_facts.hostname`) | `--hostname`. Must be one DNS label: not all digits, not `localhost`, no underscores; the play refuses anything else (set `HOSTNAME` explicitly). |
 | `ACCEPT_DNS` | `false` | `--accept-dns`. Off so the tailnet never rewrites the host's resolver unasked. |
 | `ACCEPT_ROUTES` | `false` | `--accept-routes`. |
-| `ADVERTISE_TAGS` | `[]` | `--advertise-tags`, each `tag:<name>`. Tags can only be set at login: changing them on a logged-in node is refused unless `RELOGIN: true`. |
+| `ADVERTISE_TAGS` | `[]` | `--advertise-tags`, each `tag:<name>`. Tags can only be set at login: changing them on a logged-in node is refused unless a one-run `-e sktailnet_relogin=true`. |
 | `SSH` | `false` | `--ssh` (Tailscale SSH). Separate from OpenSSH over the tailnet, which is `skhostfw`'s `SSH_ALLOW_FROM`. |
-| `RELOGIN` | `false` | Allow a logout and fresh login when the login server changed. |
+| (extra var) `sktailnet_relogin` | `false` | NOT a vault key. `-e sktailnet_relogin=true` for ONE run allows a logout and fresh login (changed login server or tags). `authkey` mode only, and it needs a fresh `AUTH_KEY`. A `RELOGIN` key in the vault is refused. See the lockout note below. |
 | `STATE` | `present` | `absent` logs out, stops the daemon, releases the hold, removes the package, the apt source and key, the config and the facts. |
 
 ## Facts file
@@ -92,6 +92,17 @@ mode.
 `backend_state` is Tailscale's own (`Running`, `NeedsLogin`, ...). `ipv4` and
 `ipv6` are empty strings until the node has an address. `login_server` is the
 control server the node is actually logged in to.
+
+## Lockout risk of a relogin
+
+A relogin logs the node out before it logs in again. If the new login then fails
+(a used-up single-use key, an expired key, an unreachable control server) the
+node is off the tailnet, and on a host whose SSH is tailnet-only (`skhostfw`
+`SSH_ALLOW_FROM: tailnet`, the `tailnet` profile) that means you are locked out.
+That is why the relogin is a one-run extra var and never a vault key (a vault
+key left on would trigger it on the next unrelated edit), why it is refused in
+`url` mode, and why you should have a console or a second way in and a fresh,
+reusable-for-the-run auth key ready before you use it.
 
 ## Supported hosts
 

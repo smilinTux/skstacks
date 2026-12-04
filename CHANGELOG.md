@@ -24,7 +24,7 @@ Each entry says what an instance must do, if anything.
   `tailscale up` as `--auth-key=file:<path>` and removed after the login (never on a command line,
   hidden by `no_log`); `url` fails the play with the single line `SKTAILNET_NEEDS_LOGIN url=<url>` for a
   human to open. `LOGIN_SERVER` (`--login-server`, for headscale) is passed only when set;
-  `HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES`, `ADVERTISE_TAGS`, `SSH`, `RELOGIN`, `STATE`.
+  `HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES`, `ADVERTISE_TAGS`, `SSH`, `STATE`; a relogin is the one-run extra var `sktailnet_relogin`.
   A logged-in node is changed with `tailscale set`, never a fresh `up`. Writes
   `/var/lib/sktailnet/facts.json` (`backend_state`, `ipv4`, `ipv6`, `dns_name`, `login_server`) for
   the other starter roles. Edits no existing role, so nothing an existing estate renders changes.

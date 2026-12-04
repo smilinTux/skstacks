@@ -247,11 +247,15 @@ def _apply(tool):
         if not tool.cfg.get("relogin"):
             if tool.current_server(prefs) != tool.desired_server():
                 raise Failure(
-                    "this host is logged in to %s but LOGIN_SERVER is %s; set RELOGIN: true to log out and "
+                    "this host is logged in to %s but LOGIN_SERVER is %s; pass -e sktailnet_relogin=true for ONE run to log out and "
                     "join the new server" % (tool.current_server(prefs), tool.desired_server()))
             raise Failure(
-                "ADVERTISE_TAGS changed (now %s); tags can only be set at login, so set RELOGIN: true to log "
-                "out and join again" % (sorted(prefs.get("AdvertiseTags") or []),))
+                "ADVERTISE_TAGS differ: wanted %s, current %s; tags can only be set at login, so pass "
+                "-e sktailnet_relogin=true for ONE run (needs a fresh auth key) to log out and join again"
+                % (sorted(tool.cfg.get("advertise_tags") or []), sorted(prefs.get("AdvertiseTags") or [])))
+        if mode == "url":
+            raise Failure("a relogin in url mode would leave the host without a tailnet until a human signs in; "
+                          "use LOGIN_MODE authkey for a relogin")
         rc, out, err = tool.run(["logout"], timeout=60)
         if rc != 0:
             raise Failure("tailscale logout failed: " + (err or out).strip())

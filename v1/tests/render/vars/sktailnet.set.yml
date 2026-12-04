@@ -9,4 +9,3 @@ sktailnet:
   ACCEPT_ROUTES: true
   ADVERTISE_TAGS: ["tag:estate"]
   SSH: true
-  RELOGIN: true

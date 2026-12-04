@@ -321,7 +321,7 @@ def test_login_server_change_is_refused_without_relogin(tmp_path):
     h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
                 prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
     res = h.run("apply")
-    assert res.returncode == 1 and "RELOGIN" in res.stderr
+    assert res.returncode == 1 and "sktailnet_relogin" in res.stderr
     assert h.verbs() == []
     assert h.run("state").stdout.strip() == "running"
 
@@ -396,7 +396,7 @@ def test_tags_change_without_relogin_fails_clearly(tmp_path):
     h.write_cfg()
     (h.root / "bin" / "calls.jsonl").unlink()
     res = h.run("apply")
-    assert res.returncode == 1 and "RELOGIN" in res.stderr and "ADVERTISE_TAGS" in res.stderr
+    assert res.returncode == 1 and "sktailnet_relogin" in res.stderr and "wanted ['tag:estate'], current []" in res.stderr
     assert h.verbs() == []
     assert h.run("state").stdout.strip() == "running"
 
@@ -472,3 +472,12 @@ def test_check_os_works_before_any_config_exists(tmp_path):
                          capture_output=True, text=True)
     # the real /etc/os-release decides: either answer is fine, a config error is not
     assert "cannot read" not in res.stderr
+
+
+def test_relogin_is_refused_in_url_mode(tmp_path):
+    h = Host(tmp_path, login_mode="url", relogin=True, login_server="https://headscale.example.test")
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
+                prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
+    res = h.run("apply")
+    assert res.returncode == 1 and "url mode" in res.stderr
+    assert h.verbs() == []

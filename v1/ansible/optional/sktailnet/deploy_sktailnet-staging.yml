@@ -54,6 +54,28 @@
       no_log: true
       tags: [config]
 
+    - name: Refuse RELOGIN as a vault key (it is a one-shot extra var)
+      assert:
+        that:
+          - "'RELOGIN' not in (sktailnet | default({}))"
+        fail_msg: >-
+          ERROR: sktailnet.RELOGIN is no longer a vault key: left set it would log the node out on a
+          later change and can lock you out of a tailnet-only host. Remove it from the vault and pass
+          -e sktailnet_relogin=true for ONE run.
+        quiet: true
+      tags: [config]
+
+    - name: Refuse a relogin in url mode
+      assert:
+        that:
+          - not (sktailnet_relogin | default(false) | bool and skt.LOGIN_MODE == 'url')
+        fail_msg: >-
+          ERROR: sktailnet_relogin with LOGIN_MODE url would log the node out and leave it off the
+          tailnet until a human signs in. Use LOGIN_MODE authkey with a fresh auth key for a relogin.
+        quiet: true
+      when: skt.STATE == 'present'
+      tags: [config]
+
     - name: Validate the settings
       assert:
         that:
@@ -67,7 +89,6 @@
           - skt.ACCEPT_DNS is boolean
           - skt.ACCEPT_ROUTES is boolean
           - skt.SSH is boolean
-          - skt.RELOGIN is boolean
           - skt.ADVERTISE_TAGS is sequence
           - skt.ADVERTISE_TAGS is not string
           - skt.ADVERTISE_TAGS | reject('match', '^tag:[A-Za-z][A-Za-z0-9-]*$') | list | length == 0
@@ -75,7 +96,7 @@
           ERROR: invalid sktailnet setting. STATE present|absent, LOGIN_MODE
           authkey|url, APT_KEY_FINGERPRINT 40 upper-case hex, VERSION like 1.104.7 (never empty, never "latest"),
           APT_REPO an https URL, LOGIN_SERVER an http(s) URL, HOSTNAME one DNS
-          label, ACCEPT_DNS / ACCEPT_ROUTES / SSH / RELOGIN true or false,
+          label, ACCEPT_DNS / ACCEPT_ROUTES / SSH true or false,
           ADVERTISE_TAGS a list of tag:<name>.
       tags: [config]
 
@@ -123,7 +144,7 @@
           accept_routes: "{{ skt.ACCEPT_ROUTES | bool }}"
           advertise_tags: "{{ skt.ADVERTISE_TAGS }}"
           ssh: "{{ skt.SSH | bool }}"
-          relogin: "{{ skt.RELOGIN | bool }}"
+          relogin: "{{ sktailnet_relogin | default(false) | bool }}"
           auth_key_file: "{{ skt_keyfile }}"
           facts_path: "{{ skt_statedir }}/facts.json"
       tags: [config]
@@ -176,54 +197,56 @@
       when: skt.STATE == 'present'
       tags: [packages]
 
-    - name: Fetch the Tailscale package signing key (every run, so a rotation is seen)
-      get_url:
-        url: "{{ skt.APT_REPO | regex_replace('/+$', '') }}/{{ ansible_facts['distribution'] | lower }}/{{ ansible_facts['distribution_release'] }}.noarmor.gpg"
-        dest: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
-        force: true
-        owner: root
-        group: root
-        mode: "0644"
-      changed_when: false
+    - name: Fetch, verify and install the signing key (the fetched copy never outlives this block)
       when: skt.STATE == 'present'
-      tags: [packages]
+      block:
+        - name: Fetch the Tailscale package signing key (every run, so a rotation is seen)
+          get_url:
+            url: "{{ skt.APT_REPO | regex_replace('/+$', '') }}/{{ ansible_facts['distribution'] | lower }}/{{ ansible_facts['distribution_release'] }}.noarmor.gpg"
+            dest: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+            force: true
+            owner: root
+            group: root
+            mode: "0644"
+          changed_when: false
+          tags: [packages]
 
-    - name: Read the fingerprints of the fetched key
-      command: gpg --show-keys --with-colons /usr/share/keyrings/tailscale-archive-keyring.gpg.new
-      register: sktailnet_key_info
-      changed_when: false
-      when: skt.STATE == 'present'
-      tags: [packages]
+        - name: Read the fingerprints of the fetched key
+          command: gpg --show-keys --with-colons /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+          register: sktailnet_key_info
+          changed_when: false
+          tags: [packages]
 
-    - name: Refuse a key that is not the pinned one
-      assert:
-        that:
-          - sktailnet_key_info.stdout_lines | select('match', '^fpr:') | first | default('') == 'fpr:::::::::' ~ skt.APT_KEY_FINGERPRINT ~ ':'
-        fail_msg: >-
-          ERROR: the Tailscale signing key fetched from {{ skt.APT_REPO }} does not have the pinned
-          fingerprint {{ skt.APT_KEY_FINGERPRINT }}; refusing to trust it. If the vendor rotated its
-          key, verify the new fingerprint out of band and set sktailnet.APT_KEY_FINGERPRINT.
-        quiet: true
-      when: skt.STATE == 'present'
-      tags: [packages]
+        - name: Refuse a key file that is not exactly the pinned key
+          assert:
+            that:
+              - sktailnet_key_info.stdout_lines | select('match', '^pub:') | list | length == 1
+              - sktailnet_key_info.stdout_lines | first | default('') is match('^pub:')
+              - sktailnet_key_info.stdout_lines[1] | default('') == 'fpr:::::::::' ~ skt.APT_KEY_FINGERPRINT ~ ':'
+            fail_msg: >-
+              ERROR: the Tailscale signing key file fetched from {{ skt.APT_REPO }} must hold exactly one
+              key, with the pinned fingerprint {{ skt.APT_KEY_FINGERPRINT }}; refusing to trust it (apt
+              would trust every key in the file). If the vendor rotated its key, verify the new
+              fingerprint out of band and set sktailnet.APT_KEY_FINGERPRINT.
+            quiet: true
+          tags: [packages]
 
-    - name: Install the verified key (replaced only if it differs)
-      copy:
-        src: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
-        dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
-        remote_src: true
-        owner: root
-        group: root
-        mode: "0644"
-      when: skt.STATE == 'present'
-      tags: [packages]
-
-    - name: Remove the fetched key file
-      file:
-        path: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
-        state: absent
-      when: skt.STATE == 'present'
-      tags: [packages]
+        - name: Install the verified key (replaced only if it differs)
+          copy:
+            src: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+            dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          tags: [packages]
+      always:
+        - name: Remove the fetched key file
+          file:
+            path: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+            state: absent
+          changed_when: false
+          tags: [packages]
 
     - name: Add the Tailscale apt source (signed-by that key only)
       template:

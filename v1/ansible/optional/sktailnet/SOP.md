@@ -33,7 +33,7 @@ Decision table of `sktailnet-apply apply`:
 | Daemon state | Action |
 |---|---|
 | Running, same login server, same tags | settings drift: `tailscale set`; otherwise nothing |
-| Running, other login server or other tags | refused unless `RELOGIN: true`, then `logout` and a fresh login |
+| Running, other login server or other tags | refused unless the run has `-e sktailnet_relogin=true`, then `logout` and a fresh login |
 | Not running, `authkey` | `tailscale up --reset --auth-key=file:<path>`, key file removed |
 | Not running, `url`, login pending | print `SKTAILNET_NEEDS_LOGIN url=<url>`, exit 75 (play fails with that line) |
 | Not running, `url`, none pending | `tailscale up --reset --timeout=10s`, then as above |
@@ -65,8 +65,10 @@ Bumping `VERSION`: the new value must exist in the stable repository for the dis
 
 See the README knob table. Two points that bite:
 
-- `ADVERTISE_TAGS` can only be set at login. Changing it on a logged-in node needs `RELOGIN: true` (logout, then a fresh login that needs a new auth key).
+- `ADVERTISE_TAGS` can only be set at login. Changing it on a logged-in node needs a one-run `-e sktailnet_relogin=true` (logout, then a fresh login that needs a new auth key).
 - `ACCEPT_DNS` stays `false` unless you want the tailnet to manage the host's resolver.
+
+**Lockout risk of a relogin.** A relogin logs out first. If the new login fails (spent single-use key, expired key, control server unreachable) the node is off the tailnet; with SSH limited to the tailnet that locks you out. Therefore: relogin is a one-run extra var, never a vault key (a `RELOGIN` key in the vault is refused); it is refused in `url` mode; have console access and a fresh auth key before you run it, and run it on one node at a time.
 
 ## 7. API / Reference
 
@@ -78,7 +80,7 @@ Facts file `/var/lib/sktailnet/facts.json` (0644): `backend_state`, `ipv4`, `ipv
 |---|---|
 | `does not have the pinned fingerprint` | The vendor rotated its key, or a download was tampered with. Verify out of band, then set `APT_KEY_FINGERPRINT`. |
 | `sktailnet supports Ubuntu 24.04 and Debian 13` | Unsupported OS or CPU. Exclude the host. |
-| `logged in to X but LOGIN_SERVER is Y` | Set `RELOGIN: true` and supply a fresh auth key. |
+| `logged in to X but LOGIN_SERVER is Y` | Pass `-e sktailnet_relogin=true` for one run with a fresh auth key. |
 | `ADVERTISE_TAGS changed` | Same: tags need a fresh login. |
 | `tailscale up did not reach Running` | Expired or used-up auth key, or the control server is unreachable. |
 | `SKTAILNET_NEEDS_LOGIN url=...` | Open the URL, approve the node, run the play again. |

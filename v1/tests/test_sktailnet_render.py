@@ -93,12 +93,12 @@ def test_authkey_render_has_no_secret_and_no_login_server(tmp_path):
 def test_set_render_carries_every_knob(tmp_path):
     res, out, log = render(tmp_path, {
         "LOGIN_MODE": "url", "LOGIN_SERVER": "https://headscale.example.test", "HOSTNAME": "web-01",
-        "ACCEPT_DNS": True, "ACCEPT_ROUTES": True, "ADVERTISE_TAGS": ["tag:estate"], "SSH": True, "RELOGIN": True})
+        "ACCEPT_DNS": True, "ACCEPT_ROUTES": True, "ADVERTISE_TAGS": ["tag:estate"], "SSH": True})
     cfg = json.loads((out / "etc/sktailnet/config.json").read_text())
     assert cfg["login_mode"] == "url"
     assert cfg["login_server"] == "https://headscale.example.test"
     assert cfg["hostname"] == "web-01"
-    assert cfg["accept_dns"] is True and cfg["ssh"] is True and cfg["relogin"] is True
+    assert cfg["accept_dns"] is True and cfg["ssh"] is True and cfg["relogin"] is False
     assert cfg["advertise_tags"] == ["tag:estate"]
 
 
@@ -319,7 +319,7 @@ def test_unusable_hostnames_are_refused(tmp_path, name):
 @needs_ansible
 def test_wrong_key_fingerprint_is_refused(tmp_path):
     res, out, log = render(tmp_path, {"AUTH_KEY": FAKE_KEY, "APT_KEY_FINGERPRINT": "A" * 40})
-    assert "does not have the pinned" in log
+    assert "exactly one" in log
 
 
 @needs_ansible
@@ -333,14 +333,14 @@ def test_key_is_verified_before_it_is_trusted():
     names = [t.get("name") for t in tasks()]
     fetch = names.index("Fetch the Tailscale package signing key (every run, so a rotation is seen)")
     read = names.index("Read the fingerprints of the fetched key")
-    check = names.index("Refuse a key that is not the pinned one")
+    check = names.index("Refuse a key file that is not exactly the pinned key")
     install = names.index("Install the verified key (replaced only if it differs)")
     source = names.index("Add the Tailscale apt source (signed-by that key only)")
     assert fetch < read < check < install < source
     fetch_t = task_named("Fetch the Tailscale package signing key")
-    assert fetch_t["get_url"]["force"] is True
+    assert fetch_t["get_url"]["force"] is True and fetch_t["changed_when"] is False
     assert fetch_t["get_url"]["dest"].endswith(".gpg.new")
-    assert "APT_KEY_FINGERPRINT" in json.dumps(task_named("Refuse a key that is not the pinned one"))
+    assert "APT_KEY_FINGERPRINT" in json.dumps(task_named("Refuse a key file that is not exactly the pinned key"))
     assert "--show-keys --with-colons" in task_named("Read the fingerprints")["command"]
 
 
@@ -368,3 +368,74 @@ def test_absent_state_is_idempotent_by_construction():
             ctx = {reg: {"stdout": stdout, "rc": 0}}
             val = env.from_string("{{ " + expr + " }}").render(**ctx)
             assert val in ("False", "True")
+
+
+@needs_ansible
+def test_relogin_vault_key_is_refused(tmp_path):
+    res, out, log = render(tmp_path, {"AUTH_KEY": FAKE_KEY, "RELOGIN": False})
+    assert not (out / "etc/sktailnet/config.json").exists()
+    assert "no longer a vault key" in log
+
+
+def test_relogin_is_a_one_shot_extra_var_refused_in_url_mode():
+    cfg = task_named("Build the runtime config")["set_fact"]["skt_runtime"]["relogin"]
+    assert "sktailnet_relogin" in cfg and "skt." not in cfg
+    guard = task_named("Refuse a relogin in url mode")
+    assert "sktailnet_relogin" in guard["assert"]["that"][0] and "url" in guard["assert"]["that"][0]
+    defaults = yaml.safe_load((ROLE / "vars" / "defaults.yml").read_text())["sktailnet_defaults"]
+    assert "RELOGIN" not in defaults
+
+
+def _env():
+    env = jinja2.Environment()
+    import re
+    env.tests["match"] = lambda v, pat: re.match(pat, str(v)) is not None
+    return env
+
+
+FPR = "2596A99EAAB33821893C0A79458CA832957F5868"
+KEY1 = ["pub:-:4096:1:458CA832957F5868:1582602680:::-:::scESC::::::23::0:", "fpr:::::::::" + FPR + ":",
+        "uid:-::::1582602680::AAAA::Tailscale Inc.::::::::::0:", "sub:-:4096:1:1111111111111111:1:::::s::::::23:",
+        "fpr:::::::::2F625B3A774B946822EDDBEEB1547A3DDAAF03C6:"]
+KEY2 = ["pub:-:4096:1:9999999999999999:1582602680:::-:::scESC::::::23::0:",
+        "fpr:::::::::ABCDEF0123456789ABCDEF0123456789ABCDEF01:"]
+
+
+def _key_ok(lines):
+    conds = task_named("Refuse a key file that is not exactly the pinned key")["assert"]["that"]
+    env = _env()
+    ctx = {"sktailnet_key_info": {"stdout_lines": lines}, "skt": {"APT_KEY_FINGERPRINT": FPR}}
+    return all(env.from_string("{{ " + c + " }}").render(**ctx) == "True" for c in conds)
+
+
+def test_only_a_single_pinned_key_passes():
+    assert _key_ok(KEY1)
+    assert not _key_ok(KEY1 + KEY2)            # a second key appended
+    assert not _key_ok(KEY2 + KEY1)            # the pinned key second
+    assert not _key_ok(KEY2)                   # another key alone
+    assert not _key_ok([])
+    assert not _key_ok(["fpr:::::::::" + FPR + ":"])   # no pub line
+
+
+def test_fetched_key_is_removed_in_always_without_reporting_a_change():
+    play = [p for p in playbook() if "tasks" in p][0]
+    blk = next(t for t in play["tasks"] if t.get("name", "").startswith("Fetch, verify and install"))
+    rm = blk["always"][0]
+    assert rm["file"]["state"] == "absent" and rm["file"]["path"].endswith(".gpg.new")
+    assert rm["changed_when"] is False
+
+
+def test_a_converged_rerun_reports_no_change_by_construction():
+    """On a converged node every task of the present path is idempotent: commands carry a
+    changed_when, the temporary-file tasks never report a change, and the key write is skipped."""
+    for t in tasks():
+        if "block" in t or t.get("name", "").endswith("(STATE absent)"):
+            continue
+        if "command" in t or "shell" in t:
+            assert "changed_when" in t, t["name"]
+        if "get_url" in t:
+            assert t["changed_when"] is False, t["name"]
+        if "file" in t and t["file"].get("state") == "absent":
+            # only the temp key file and the (unneeded) auth key file are removed on this path
+            assert t.get("changed_when") is False or t["file"]["path"] == "{{ skt_keyfile }}", t["name"]
+    assert "login-needed" in json.dumps(task_named("Write the auth key")["when"])

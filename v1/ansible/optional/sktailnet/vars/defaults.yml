@@ -23,6 +23,4 @@ sktailnet_defaults:
   ACCEPT_ROUTES: false
   ADVERTISE_TAGS: []
   SSH: false
-  # Allow a logout and a fresh login when the login server changed.
-  RELOGIN: false
   STATE: present
