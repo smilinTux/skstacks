@@ -20,6 +20,14 @@ Contents: 1 decisions, 2 verified facts and corrections, 3 decisions with reason
 4 interfaces per card, 5 supported hosts, 6 file ownership, 7 known limits,
 8 needs owner decision, 9 lab checks this design depends on.
 
+
+Notation: `<tailnet-v4-range>` is the shared address space Tailscale and headscale
+assign IPv4 tailnet addresses from (the RFC 6598 block), and `<tailnet-v6-range>` is
+Tailscale's default IPv6 tailnet prefix, both as published in Tailscale's documentation.
+This doc names them instead of writing the literals because the repository's estate
+denylist gate currently rejects any address in that block. Code defaults need the real
+literals in exactly one shared place; see section 8.
+
 ## 1. Decisions at a glance
 
 | Question | Decision |
@@ -113,7 +121,7 @@ Options considered:
    entrypoint, evaluated per request.
 
 Chosen: option 3, made structural. A private router's rule is
-``Host(`app.example.com`) && (ClientIP(`100.64.0.0/10`) || ClientIP(`fd7a:115c:a1e0::/48`))``,
+``Host(`app.example.com`) && (ClientIP(`<tailnet-v4-range>`) || ClientIP(`<tailnet-v6-range>`))``,
 and the router also carries `private-allowlist@file` (an `ipAllowList` with no
 `ipStrategy`). Traefik's `ClientIP` matcher and an `ipAllowList` without a strategy
 both use the connection's remote address, not `X-Forwarded-For`, and trusting a
@@ -129,14 +137,14 @@ What a tunnel visitor can do, and what stops it:
   subnet, which matches no private router, so it falls to the catch-all and gets the
   404 error page: no router, so no "exists but forbidden" signal (layer 3). The
   allow-list middleware would answer 403 if the rule were ever loosened (layer 4).
-- Forge `X-Forwarded-For: 100.64.1.1`. Traefik keeps it in the header (the connector
+- Forge `X-Forwarded-For: <a tailnet address>`. Traefik keeps it in the header (the connector
   is trusted), CrowdSec reads it for bans, but `ClientIP` and the allow list do not
   read it.
 - Forge `X-Forwarded-Host`, `-Uri`, `-Method`, `-Prefix`, `-Port`, `-Server` or
   `X-Real-Ip`. Dropped at the entrypoint (`DROP_FORWARDED_HEADERS`, D3), so forwardAuth
   and the app never see them.
 
-What a direct-profile attacker can do: send a packet with a `100.64.0.0/10` source to
+What a direct-profile attacker can do: send a packet with a `<tailnet-v4-range>` source to
 the public address. A TCP handshake needs the reply, which routes into `tailscale0`,
 so the connection never completes. The host firewall also drops any tailnet source
 address that arrives on an interface other than the tailnet one (`skhostfw`
@@ -154,7 +162,7 @@ address. Host-mode publishing DNATs that to Traefik and keeps the source address
 Traefik sees the `100.x` peer. LAN clients see a non-tailnet peer and are refused.
 
 The CIDR list is one setting (`private_client_cidrs`, default
-`[100.64.0.0/10, fd7a:115c:a1e0::/48]`, Tailscale's and headscale's default prefixes)
+`[<tailnet-v4-range>, <tailnet-v6-range>]`, Tailscale's and headscale's default prefixes)
 written into both `skfence.PRIVATE_CLIENT_CIDRS` and `skapp.PRIVATE_CLIENT_CIDRS`.
 A test in SE-03's lab proof sends forged `Host`, forged SNI and forged
 `X-Forwarded-For` through the tunnel stub and expects 404.
@@ -405,7 +413,7 @@ X-Forwarded-Method, X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server,
 X-Real-Ip]` (D3; the starter sets this list in every profile),
 `skfence.EXTRA_NETWORKS: [{name: cloud-door-<env>, subnet: <door subnet>}]`,
 `sksec.BOUNCER_TRUSTED_PROXIES: [<cloud-public subnet>, <sksec subnet>, <door subnet>]`,
-`sksec.ALLOWLIST_CIDRS`: loopback, RFC 1918, `100.64.0.0/10`, `fd7a:115c:a1e0::/48`.
+`sksec.ALLOWLIST_CIDRS`: loopback, RFC 1918, `<tailnet-v4-range>`, `<tailnet-v6-range>`.
 
 ### 4.3 SE-03: sktailnet (host Tailscale)
 
@@ -452,7 +460,7 @@ New role `v1/ansible/optional/skhostfw`, triad with `# skstacks: every-node`. Va
 | `SSH_ALLOW_FROM` | `any`, `tailnet` | `any` | `tailnet`: SSH only on the tailnet interface. The play refuses unless sktailnet's facts say `Running`. |
 | `TAILNET_INTERFACE` | string | `tailscale0` | |
 | `TAILNET_ENABLED` | bool | `false` | `sk-estate` sets it to `tailscale.enabled`. True: the anti-spoof rules and the tailnet port rules are rendered. They are rendered whenever this is true, not when the interface exists: the unit runs before `tailscale0` does, and `iifname` is a string match that needs no interface. |
-| `TAILNET_CIDRS` | list | `[100.64.0.0/10, fd7a:115c:a1e0::/48]` | Anti-spoof: dropped in prerouting (priority raw) when they arrive with `iifname != TAILNET_INTERFACE`. |
+| `TAILNET_CIDRS` | list | `[<tailnet-v4-range>, <tailnet-v6-range>]` | Anti-spoof: dropped in prerouting (priority raw) when they arrive with `iifname != TAILNET_INTERFACE`. |
 | `TAILNET_TCP_PORTS` | list of int | `[80, 443]` | The only new TCP connections accepted on the tailnet interface (input, and forward by `ct original proto-dst`), besides SSH and `EXTRA_ALLOW`. |
 | `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | New connections from these are accepted. Never the tailnet interface (the play refuses it): a tailnet includes shared-in devices and can carry traffic forwarded by any node. |
 | `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | `from`: `any`, `tailnet` (the tailnet interface only) or a CIDR. |
@@ -489,7 +497,7 @@ skapp:
   CLOUDFLARED: false            # true: <label>.<DOMAIN> (D1)
   CLUSTERNAME: ""               # default inventory cluster_name
   DOMAIN: ""                    # default inventory domain
-  PRIVATE_CLIENT_CIDRS: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+  PRIVATE_CLIENT_CIDRS: ["<tailnet-v4-range>", "<tailnet-v6-range>"]
   DEFAULT_MIDDLEWARE: default@file
   SSO_MIDDLEWARE: authentik@file
   PRIVATE_MIDDLEWARE: private-allowlist@file
@@ -670,7 +678,7 @@ cluster_name=<cluster_name>
 | `ssh.tailnet_only` | bool | `false` | requires `tailscale.enabled` |
 | `firewall.enabled` | bool | `true` | must be `true` in `tailnet` (exit 65 otherwise): there `sso.<domain>` is private by DNS and the firewall only, because the sksso router has no `ClientIP` rule |
 | `public_address.ipv4` / `.ipv6` | string | `""` | direct: required, or `auto` (the default route's address) |
-| `private_client_cidrs` | list | `[100.64.0.0/10, fd7a:115c:a1e0::/48]` | |
+| `private_client_cidrs` | list | `[<tailnet-v4-range>, <tailnet-v6-range>]` | |
 | `swarm.default_addr_pool` | CIDR | `""` (Docker's `10.0.0.0/8`) | passed to `docker swarm init --default-addr-pool`; required when a host address or route is inside `10.0.0.0/8` (preflight `net.subnets`) |
 | `dashboard.label` | string | `traefik` | one label |
 | `overrides` | map role to map | `{}` | non-secret role keys merged last (advanced) |
@@ -1002,6 +1010,14 @@ Shared files and how they merge:
   verified by `doctor`.
 
 ## 8. Needs owner decision
+
+- Tailnet range literals versus the estate denylist: the CI denylist pattern that keeps
+  real tailnet addresses out of the public tree also rejects the generic tailnet range
+  literals, which `skhostfw`, `skapp`, `skfence` examples and the starter template need as
+  defaults. Proposed: the denylist owner narrows that pattern so the two exact generic
+  range strings pass while any host address in the block still fails, and the literals
+  live in one shared vars file the roles read. Until then, PRs that carry the literals
+  stay red on `scan`.
 
 1. **skfence's dashboard default.** Without `DASHBOARD_AUTH_HASH`, skfence serves its
    dashboard and API to anyone who reaches it (fact 3); skfenceha fixed the same case on
