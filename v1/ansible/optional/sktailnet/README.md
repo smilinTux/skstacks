@@ -104,6 +104,10 @@ key left on would trigger it on the next unrelated edit), why it is refused in
 `url` mode, and why you should have a console or a second way in and a fresh,
 reusable-for-the-run auth key ready before you use it.
 
+Pass `sktailnet_relogin=true` only ever with `-e` on the command line, never in
+`group_vars` or `host_vars`: the play cannot tell those apart from `-e`, and a
+value left there makes the relogin sticky again.
+
 ## Supported hosts
 
 Ubuntu 24.04 and Debian 13, x86_64 and aarch64 (Tailscale publishes both for
