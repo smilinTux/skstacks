@@ -405,6 +405,17 @@ def test_an_empty_directory_or_our_own_partial_run_is_accepted(env):
     assert (partial / "estate.yml").exists()
 
 
+def test_a_leftover_tmp_file_from_an_interrupted_run_is_not_stray(tmp_path):
+    inst = tmp_path / "inst"
+    (inst / ".sk-estate").mkdir(parents=True)
+    (inst / "estate.yml.tmp").write_text("partial\n")
+    instance.check_instance_root(inst)
+    (inst / "notes.txt").write_text("x\n")
+    with pytest.raises(EstateError) as exc:
+        instance.check_instance_root(inst)
+    assert exc.value.code == 65 and "notes.txt" in str(exc.value)
+
+
 def test_root_and_system_directories_are_refused():
     for p in (Path("/"), Path("/usr"), Path("/etc")):
         with pytest.raises(EstateError) as exc:

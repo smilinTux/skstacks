@@ -5,6 +5,9 @@ The subcommands live in cli.py's registry; see tools/README.md (## sk-estate).
 """
 from __future__ import annotations
 
+import os
+import re
+
 TOOL = "sk-estate"
 
 EXIT_OK = 0
@@ -18,10 +21,6 @@ EXIT_NOT_ROOT = 77
 EXIT_NO_INSTANCE = 78
 
 APT_HINT = "apt-get install -y git python3-venv python3-yaml"
-
-
-import os
-import re
 
 _SECRET_ENV = re.compile(r"^SK_ESTATE_.*(TOKEN|KEY|PASSWORD|SECRET)", re.I)
 

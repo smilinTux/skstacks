@@ -22,7 +22,7 @@ from typing import Callable
 
 import yaml
 
-from . import EstateError
+from . import EstateError, scrubbed_env
 from . import settings as settings_mod
 from .cloudflare_ro import CloudflareError, CloudflareRO
 
@@ -124,7 +124,7 @@ class HostFacts:
     """The real machine. Tests never construct this; they use a fake with the same methods."""
 
     def _run(self, *cmd: str, timeout: int = 15) -> subprocess.CompletedProcess:
-        return subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout, env=scrubbed_env())
 
     def os_release(self) -> dict[str, str]:
         return parse_os_release(Path("/etc/os-release").read_text())

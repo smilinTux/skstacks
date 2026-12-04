@@ -279,7 +279,7 @@ def check_instance_root(instance: Path) -> None:
         raise EstateError(f"{instance} is not a directory", EXIT_DATA)
     if (instance / SETTINGS_FILE).exists():
         return
-    stray = sorted(n for n in os.listdir(instance) if n not in OWN_FILES)
+    stray = sorted(n for n in os.listdir(instance) if n not in OWN_FILES and not n.endswith(".tmp"))
     if stray:
         raise EstateError(
             f"{instance} is not empty and is not an sk-estate instance (found: {', '.join(stray[:5])})", EXIT_DATA,
