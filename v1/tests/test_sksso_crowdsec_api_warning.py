@@ -58,10 +58,10 @@ def _tasks(env):
     return tasks
 
 
-def edge_file(tmp, env, flavour="skfenceha", crowdsec=True):
+def edge_file(tmp, env, flavour="skfenceha", crowdsec=True, shared_chains=True):
     """Write what the real edge template renders into <root>/<flavour>-<env>/dynamic/."""
     if flavour == "skfence":
-        mw = bt.fence(CROWDSEC_ENABLED=crowdsec)
+        mw = bt.fence(CROWDSEC_ENABLED=crowdsec, SHARED_CHAINS_ENABLED=shared_chains)
     else:
         mw = bt.fenceha(CROWDSEC_ENABLED=crowdsec)
     d = tmp / "cfg" / f"{flavour}-{env}" / "dynamic"
@@ -100,6 +100,24 @@ def test_warns_for_each_override_when_the_edge_rendered_the_bouncer(tmp_path, en
     assert proc.returncode == 0, proc.stdout
     assert MARK in proc.stdout
     assert "carries no CrowdSec bouncer" in proc.stdout
+
+
+def test_warns_on_a_skfence_edge_with_crowdsec_on_and_no_shared_chains(tmp_path):
+    """SHARED_CHAINS_ENABLED off: default-no-error-pages does not exist, but `default` has the bouncer."""
+    edge_file(tmp_path, "prod", "skfence", shared_chains=False)
+    mw = yaml.safe_load((tmp_path / "cfg/skfence-prod/dynamic/middlewares.yml").read_text())["http"]["middlewares"]
+    assert "default-no-error-pages" not in mw and "crowdsec-bouncer@file" in mw["default"]["chain"]["middlewares"]
+    proc = _run(tmp_path, "prod", NO_API_ROUTER)
+    assert proc.returncode == 0, proc.stdout
+    assert MARK in proc.stdout
+    assert "renders no API router" in proc.stdout
+
+
+def test_no_warning_on_a_skfence_edge_without_shared_chains_and_without_crowdsec(tmp_path):
+    edge_file(tmp_path, "prod", "skfence", crowdsec=False, shared_chains=False)
+    proc = _run(tmp_path, "prod", NO_API_ROUTER)
+    assert proc.returncode == 0, proc.stdout
+    assert MARK not in proc.stdout
 
 
 def test_warns_when_sksso_renders_no_api_router_at_all(tmp_path):

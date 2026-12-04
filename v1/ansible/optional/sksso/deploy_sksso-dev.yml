@@ -345,7 +345,7 @@
         _edge_mws_json: >-
           {% set ns = namespace(m={}) %}{% for r in (sksso_edge_slurp.results | default([])) %}{% if r.content is defined %}{% set ns.m = ns.m | combine(((r.content | b64decode | from_yaml).http | default({})).middlewares | default({})) %}{% endif %}{% endfor %}{{ ns.m | to_json }}
         _edge_mws: "{{ _edge_mws_json | from_json }}"
-        _edge_on: "{{ 'crowdsec-bouncer@file' in (((_edge_mws['default-no-error-pages'] | default({})).chain | default({})).middlewares | default([])) }}"
+        _edge_on: "{{ ('crowdsec-bouncer@file' in (((_edge_mws['default-no-error-pages'] | default({})).chain | default({})).middlewares | default([]))) or ('crowdsec-bouncer@file' in (((_edge_mws['default'] | default({})).chain | default({})).middlewares | default([]))) }}"
         _flat_chain: >-
           {% set ns = namespace(out=[]) %}{% for m in (_api_chain.split(',') | map('trim') | reject('equalto', '') | list) %}{% set n = m | regex_replace('@file$', '') %}{% if ((_edge_mws[n] | default({})).chain | default({})).middlewares is defined %}{% set ns.out = ns.out + _edge_mws[n].chain.middlewares %}{% else %}{% set ns.out = ns.out + [m] %}{% endif %}{% endfor %}{{ ns.out | join(',') }}
       debug:

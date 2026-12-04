@@ -156,8 +156,10 @@ Each entry says what an instance must do, if anything.
   set `sksso.API_MIDDLEWARES` or a `sksso.router_middlewares` with no default chain: those leave
   the SSO API without the bouncer, and the sksso deploy then warns "CrowdSec is enabled on the
   edge, but the SSO API router ... carries no CrowdSec bouncer". Add `default-no-error-pages@file`
-  or `crowdsec-bouncer@file` to that chain, or accept the exposure on purpose. No other config
-  change is needed.
+  or `crowdsec-bouncer@file` to that chain, or accept the exposure on purpose. With
+  `sksec.APPSEC_ENABLED` (opt-in, plugin mode, default false; its AppSec calls fail open) these
+  routes are also inspected by CrowdSec AppSec, because it runs inside the same
+  `crowdsec-bouncer@file`. No other config change is needed.
 
 ### sk-estate: `up --execute` on a starter install (four fixes)
 
