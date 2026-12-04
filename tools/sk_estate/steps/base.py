@@ -279,29 +279,41 @@ class Context:
         """Is CrowdSec on at the edge of this estate? Decided from durable signals, never the state file alone.
 
         Any one is enough: edge.final completed in state; the live skfence `middlewares.yml` already
-        names the bouncer; the skfence vault already says CROWDSEC_ENABLED true. Only a true first
+        names the bouncer; the skfence Traefik service already exists; the skfence vault already says
+        CROWDSEC_ENABLED true. Only a true first
         install (none of them) deploys the edge with CrowdSec off, so a re-run of `edge` on a live
         estate (new framework commit, an override change, a deleted state file) never turns it off."""
         if self.state.is_done("edge.final"):
             return True
         if "crowdsec" in self.cache:
             return self.cache["crowdsec"]
-        on = False
-        mw = self.path("/var/data/config/skfence-prod/dynamic/middlewares.yml")
-        try:
-            on = "crowdsec-bouncer@file" in mw.read_text()
-        except OSError:
-            pass
-        if not on:
-            dest = self.instance / instance_mod.role_vault_rel("skfence")
-            try:
-                data = yaml.safe_load(self.vault().view_text(dest)) if dest.exists() else {}
-                on = bool(((data or {}).get("skfence") or {}).get("CROWDSEC_ENABLED"))
-            except (EstateError, yaml.YAMLError):
-                on = False
+        on = self._crowdsec_signal()
         if on:
             self.cache["crowdsec"] = True  # once seen on, always on for this run (never cache "off")
         return on
+
+    def _crowdsec_signal(self) -> bool:
+        """The durable signals. A signal that exists but cannot be read is an error, never "off":
+        guessing "first install" on a live estate would turn the shield off."""
+        mw = self.path("/var/data/config/skfence-prod/dynamic/middlewares.yml")
+        if mw.exists():
+            try:
+                if "crowdsec-bouncer@file" in mw.read_text():
+                    return True
+            except OSError as exc:
+                raise EstateError(f"cannot read {mw} ({type(exc).__name__}), so CrowdSec's state is unknown",
+                                  EXIT_FAILED, "fix its permissions, then run `sk-estate up --execute` again") from None
+        if self.runner.run(["docker", "service", "inspect", "skfence-prod_traefik"], timeout=60).ok:
+            return True  # the edge already exists: this is not a first install
+        dest = self.instance / instance_mod.role_vault_rel("skfence")
+        if dest.exists():
+            try:
+                data = yaml.safe_load(self.vault().view_text(dest))
+            except (EstateError, yaml.YAMLError):
+                raise EstateError(f"cannot decrypt or parse {dest.name}, so CrowdSec's state is unknown", EXIT_FAILED,
+                                  "restore the vault password file this instance was created with, then run `sk-estate up --execute` again") from None
+            return bool(((data or {}).get("skfence") or {}).get("CROWDSEC_ENABLED"))
+        return False
 
     def impatient(self):
         """`with ctx.impatient():` verifications probe once and never wait (used for the skip check)."""

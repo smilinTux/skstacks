@@ -204,6 +204,8 @@ class FakeWorld(Runner):
         sub = a[1]
         if sub == "info":
             fmt = a[-1]
+            if "DefaultAddrPool" in fmt:
+                return Proc(0, json.dumps(self.swarm_pool))
             if "ServerVersion" in fmt:
                 return Proc(0, self.docker_version + "\n") if self.docker_version else Proc(1, "", "Cannot connect")
             if not self.docker_version:
@@ -211,13 +213,13 @@ class FakeWorld(Runner):
             sw = {"LocalNodeState": self.swarm, "ControlAvailable": self.swarm == "active", "Nodes": 1 if self.swarm == "active" else 0,
                   "NodeID": "node123"}
             return Proc(0, json.dumps(sw))
-        if sub == "swarm" and a[2] == "inspect":
-            return Proc(0, json.dumps(self.swarm_pool))
         if sub == "swarm" and a[2] == "init":
             self.swarm = "active"
             return Proc(0, "Swarm initialized\n")
         if sub == "node":
             return Proc(0, json.dumps({"Status": "Ready", "Availability": "Active", "ManagerStatus": "Leader"}) + "\n") if self.swarm == "active" else Proc(1)
+        if sub == "service" and a[2] == "inspect":
+            return Proc(0 if a[3] in self.services else 1, "[]" if a[3] in self.services else "", "")
         if sub == "service" and a[2] == "ls":
             return Proc(0, "".join(f"{n} {r}/{w}\n" for n, (r, w) in sorted(self.services.items())))
         if sub == "stack" and a[2] == "ls":

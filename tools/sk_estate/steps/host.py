@@ -357,7 +357,7 @@ class Swarm(Step):
                             "the starter estate is single-node: leave the swarm (`docker swarm leave --force`) or use another host")
             pool = ctx.settings["swarm"]["default_addr_pool"]
             if pool:
-                got = ctx.runner.run(["docker", "swarm", "inspect", "--format", "{{json .DefaultAddrPool}}"], timeout=30)
+                got = ctx.runner.run(["docker", "info", "--format", "{{json .Swarm.Cluster.DefaultAddrPool}}"], timeout=30)
                 try:
                     have = json.loads(got.out) if got.ok else None
                 except ValueError:

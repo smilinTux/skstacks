@@ -194,6 +194,7 @@ def run_up(args: argparse.Namespace) -> Result:
         state = State.load(inst)
         ctx = make_context(args, settings, state, execute)
         ctx.secrets()  # arms the redactor before any command runs, and fails early on a wrong vault password
+        ctx.crowdsec_on()  # an unreadable edge or vault stops the run here, before anything is deployed
         ctx.apps()     # a bad app file or an unenforceable visibility is exit 65 before the host is touched
         check_roles_present(ctx, [pb for s in steps if s.id in chosen and s.enabled(ctx) is None for pb in s.playbooks])
         check_security_order(steps, chosen, ctx, state)

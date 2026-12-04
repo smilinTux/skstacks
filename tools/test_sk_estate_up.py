@@ -1161,3 +1161,51 @@ def test_route_probes_use_documentation_addresses(env):
     env.up()
     probes = [a for a in env.world.names() if a[:2] == ["ip", "-j"]]
     assert probes and all(a[-1] in ("192.0.2.1", "2001:db8::1") for a in probes)
+
+
+# --------------------------------- CrowdSec: an unreadable signal stops the run ----
+
+def _lived_in_estate_without_state(env):
+    env.up()
+    env.world.deploy_log.clear()
+    env.world.calls.clear()
+    (env.inst / ".sk-estate" / "state.json").unlink()
+
+
+def test_an_unreadable_middlewares_file_stops_the_run_instead_of_assuming_a_first_install(env):
+    _lived_in_estate_without_state(env)
+    mw = env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml"
+    mw.unlink()
+    mw.mkdir()                                            # exists, cannot be read as a file
+    code, obj, _ = env.up()
+    assert code == 1 and "cannot read" in obj["error"] and "CrowdSec" in obj["error"] and obj["next_action"]
+    assert not [a for a in env.world.names() if mutating(a)] and env.world.deploy_log == []
+
+
+def test_an_undecryptable_skfence_vault_stops_the_run(env):
+    _lived_in_estate_without_state(env)
+    (env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml").unlink()
+    env.world.services.pop("skfence-prod_traefik")        # no live signal left, only the vault could say
+    (env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml").write_text("not a vault\n")
+    code, obj, _ = env.up()
+    assert code == 1 and "cannot decrypt" in obj["error"] and "vault password file" in obj["next_action"]
+    assert env.world.deploy_log == []
+
+
+def test_an_existing_traefik_service_keeps_crowdsec_on_when_the_vault_says_off_and_state_is_gone(env):
+    _lived_in_estate_without_state(env)                   # as after `init --update`, which rewrites the vault off
+    (env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml").unlink()
+    vault = env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml"
+    data = kit.decrypt(vault)
+    data["skfence"]["CROWDSEC_ENABLED"] = False
+    vault.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\n" + __import__("base64").b64encode(yaml.safe_dump(data).encode()))
+    assert "skfence-prod_traefik" in env.world.services
+    assert env.up()[0] == 0
+    deploys = fence_deploys(env)
+    assert deploys and all(deploys)
+    assert any(c[0][:3] == ["docker", "service", "inspect"] for c in env.world.calls)
+
+
+def test_a_first_install_with_a_readable_off_vault_and_no_edge_is_still_off_first(env):
+    env.up()
+    assert fence_deploys(env)[0] is False
