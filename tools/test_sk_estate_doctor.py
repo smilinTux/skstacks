@@ -404,6 +404,9 @@ def test_bouncer_live(env):
     assert env.run("shield.bouncer_live").status == PASS
     env.world.bouncer_state = "stale"
     assert env.run("shield.bouncer_live").status == FAIL
+    env.world.bouncer_state = "future"
+    r = env.run("shield.bouncer_live")
+    assert r.status == FAIL and "in the future" in r.detail and "clock" in r.detail
     env.world.bouncer_state = "none"
     assert env.run("shield.bouncer_live").status == FAIL
     env.world.bouncer_state = "fresh"
@@ -459,7 +462,7 @@ def test_ban_in_the_direct_profile_uses_the_public_address(tmp_path, monkeypatch
     e = dk.install(tmp_path, monkeypatch, capsys, profile="direct", tailscale={"enabled": False},
                    public_address={"ipv4": "198.51.100.10", "ipv6": ""})
     r = e.run("shield.ban_enforced")
-    assert r.status == SKIP and "--ban-public-address" in r.title and "--ban-public-address" in r.next_action
+    assert r.status == WARN and "--ban-public-address" in r.title and "--ban-public-address" in r.next_action
     assert not [c for c in e.world.calls if "decisions" in c[0]]  # nothing was touched without the flag
     assert e.run("shield.ban_enforced", ban_public=True).status == PASS
     assert e.world.decisions == set() and not e.world.probes
@@ -472,6 +475,20 @@ def test_a_decision_that_is_not_ours_is_never_touched(env):
     r = env.run("shield.ban_enforced")
     assert r.status == SKIP and "already exists" in r.title
     assert not [c for c in env.world.calls if "decisions" in c[0] and ("add" in c[0] or "delete" in c[0])]
+
+
+def test_direct_ban_says_when_the_address_is_on_the_allow_list(tmp_path, monkeypatch, capsys):
+    e = dk.install(tmp_path, monkeypatch, capsys, profile="direct", tailscale={"enabled": False},
+                   public_address={"ipv4": "198.51.100.10", "ipv6": ""})
+    e.edit_estate(overrides={"sksec": {"ALLOWLIST_CIDRS": ["198.51.100.0/24"]}})
+    r = e.run("shield.ban_enforced", ban_public=True)
+    assert r.status == WARN and "allow list" in r.title and "never banned" in r.detail and "public address" in r.next_action
+    assert not [c for c in e.world.calls if "decisions" in c[0]]
+
+
+def test_the_probe_is_a_200_route_with_the_nonce_in_the_query(env):
+    env.run("shield.real_ip", nonce="abc123abc123abcd")
+    assert any("sk-estate-probe=abc123abc123abcd" in " ".join(c[0]) for c in env.world.calls)
 
 
 def test_ban_and_real_ip_are_skipped_in_the_tailnet_profile(tmp_path, monkeypatch, capsys):
@@ -813,6 +830,14 @@ def test_no_secret_environment_variable_reaches_a_child(env):
     assert env.world.calls and not [v for v in seen if str(v).startswith("known-value-of-")]
     assert not [k for c in env.world.calls for k in c[1] if k in names]
     assert "known-value-of-" not in out.out + out.err
+
+
+def test_the_real_runner_scrubs_secret_variables_when_no_env_is_given(monkeypatch):
+    from sk_estate.steps.base import Runner
+    monkeypatch.setenv("SK_ESTATE_CLOUDFLARE_API_TOKEN", "known-value-not-real")
+    monkeypatch.setenv("SK_ESTATE_FRAMEWORK_ROOT", "/x")
+    out = Runner(lambda t: t).run([sys.executable, "-c", "import os,sys;sys.stdout.write(' '.join(sorted(k for k in os.environ if k.startswith('SK_ESTATE')))+'|'+os.environ.get('PATH','')[:1])"])
+    assert out.ok and out.out.split("|")[0] == "SK_ESTATE_FRAMEWORK_ROOT" and out.out.split("|")[1]
 
 
 def test_no_secret_reaches_output_argv_or_the_command_log(env):

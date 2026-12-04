@@ -364,6 +364,8 @@ def bouncer_pull_problem(ctx: Context, rows: list) -> str | None:
             continue
     if not ages:
         return "the Traefik bouncer has not pulled decisions from CrowdSec yet"
+    if min(ages) < -30:
+        return f"the Traefik bouncer's last pull is {int(-min(ages))}s in the future: the clock of this machine or of CrowdSec is wrong"
     if min(ages) > 2 * interval:
         return f"the Traefik bouncer last pulled {int(min(ages))}s ago, more than twice its {interval}s interval"
     return None

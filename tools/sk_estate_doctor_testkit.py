@@ -130,7 +130,7 @@ class DoctorWorld(upkit.FakeWorld):
         f = self._path("/var/data/logs/skfence-prod/traefik/web-01/access.log")
         f.parent.mkdir(parents=True, exist_ok=True)
         with open(f, "a") as fh:
-            fh.write(json.dumps({"ClientHost": addr, "ClientAddr": "172.16.196.5:4000", "RequestPath": path, "DownstreamStatus": 200}) + "\n")
+            fh.write(json.dumps({"ClientHost": addr, "ClientAddr": "172.16.196.5:4000", "RequestPath": path.split("?")[0], "RequestLine": f"GET {path} HTTP/1.1", "DownstreamStatus": 200}) + "\n")
 
     def _probe(self, a):
         host = next(x.split(": ", 1)[1] for x in a if x.startswith("Host: "))
@@ -168,6 +168,7 @@ class DoctorEnv:
         monkeypatch.setenv("SK_ESTATE_FRAMEWORK_ROOT", str(self.fw))
         self.world = DoctorWorld(host_root=self.host, instance=self.inst)
         self.world.redact = self.redactor
+        self.world.clock_now = lambda: "2026-12-04T12:00:00Z"
         monkeypatch.setattr(doctor, "make_context", lambda args, settings, state: self.context(settings, state))
         monkeypatch.setattr(up, "make_context", lambda args, settings, state, execute, label=None: self.context(settings, state, execute))
         monkeypatch.setattr(doctor, "tls_probe", lambda host, address="127.0.0.1": {"ok": True, "reason": "", "days_left": 60.0, "issuer": "Test CA"})

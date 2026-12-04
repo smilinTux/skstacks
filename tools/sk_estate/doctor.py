@@ -37,8 +37,8 @@ from .cli import Result
 from .preflight import DISK_GIB, FAIL, GIB, PASS, SKIP, WARN, CheckResult, summarize
 from .state import State
 from .status import DUMP_DIR, NOT_BACKED_UP, summary_lines
-from .steps.base import (AppInfo, Context, Redactor, Runner, Verdict, curl_status, service_replicas, services_up,
-                         wait_until)
+from .steps.base import (AppInfo, Context, Redactor, Runner, Verdict, curl_status, render_roles, service_replicas,
+                         services_up, wait_until)
 from .steps.host import swarm_info, swarm_nodes
 from .steps.stacks import (ADMIN_USER, Door, Firewall, _ak, _container, admin_group, bouncer_pull_problem, cf_status,
                            edge_answers)
@@ -576,13 +576,18 @@ def check_ban(ctx: Context, o: Opts) -> CheckResult:
     if _s(ctx)["profile"] == "tailnet":
         return _r("shield.ban_enforced", SKIP, "Nothing is public in the tailnet profile")
     if _s(ctx)["profile"] == "direct" and not o.ban_public:
-        return _r("shield.ban_enforced", SKIP, "Needs --ban-public-address in the direct profile",
+        return _r("shield.ban_enforced", WARN, "Needs --ban-public-address in the direct profile",
                   "the test bans this machine's own public address for a few minutes, so requests the estate makes to its own names "
                   "(sign-in callbacks, webhooks) and LAN clients behind hairpin NAT fail meanwhile",
                   "run `sk-estate doctor --check shield.ban_enforced --ban-public-address` in a quiet moment")
     addr = _ban_address(ctx, o)
     if not addr:
         return _r("shield.ban_enforced", SKIP, "This machine's public address is not known", "", "set public_address.ipv4 in estate.yml")
+    allow = [ipaddress.ip_network(c, strict=False) for c in render_roles(ctx)["sksec"]["sksec"].get("ALLOWLIST_CIDRS") or []]
+    if _s(ctx)["profile"] == "direct" and any(ipaddress.ip_address(addr) in n for n in allow if n.version == ipaddress.ip_address(addr).version):
+        return _r("shield.ban_enforced", WARN, f"{addr} is on sksec's allow list, so CrowdSec would refuse to ban it",
+                  "an address in ALLOWLIST_CIDRS (private ranges, such as a machine behind NAT, and the tailnet) is never banned, so the ban cannot be proven from it",
+                  "run this check from a machine with a public address (public_address.ipv4 must be that address), or accept that the ban is not proven here")
     cid = _container(ctx, "sksec-prod_crowdsec")
     if not cid:
         return _r("shield.ban_enforced", FAIL, "CrowdSec is not running", "", "run `sk-estate up --execute --from shield`")
@@ -619,7 +624,7 @@ def check_ban(ctx: Context, o: Opts) -> CheckResult:
 
 
 def access_log_has(ctx: Context, addr: str, nonce: str) -> bool:
-    """A line of the current access log that this run's probe wrote: the nonce is in its path, ClientHost is `addr`."""
+    """A line of the current access log that this run's probe wrote: the nonce is in its request (path, query or request line), ClientHost is `addr`."""
     base = ctx.path("/var/data/logs/skfence-prod/traefik")
     for f in sorted(base.glob("*/access.log")) if base.is_dir() else []:
         try:
@@ -632,7 +637,7 @@ def access_log_has(ctx: Context, addr: str, nonce: str) -> bool:
         for ln in reversed(lines):
             try:
                 row = json.loads(ln)
-                if row.get("ClientHost") == addr and nonce in str(row.get("RequestPath", "")):
+                if row.get("ClientHost") == addr and any(nonce in str(v) for v in row.values()):
                     return True
             except (ValueError, AttributeError):
                 continue
@@ -646,7 +651,7 @@ def check_real_ip(ctx: Context, o: Opts) -> CheckResult:
     if not addr:
         return _r("shield.real_ip", SKIP, "This machine's public address is not known", "", "set public_address.ipv4 in estate.yml")
     nonce = o.nonce or uuid.uuid4().hex[:16]
-    _client_probe(ctx, addr, f"/sk-estate-probe-{nonce}")()
+    _client_probe(ctx, addr, f"{SSO_PATH}?sk-estate-probe={nonce}")()  # a 200 route: the access log records it
     if wait_until(ctx, lambda: Verdict(access_log_has(ctx, addr, nonce)), 30, 3).ok:
         return _r("shield.real_ip", PASS, "The access log records the visitor's address")
     return _r("shield.real_ip", FAIL, "The access log does not show the visitor's address", f"no line for this probe with ClientHost {addr}",
