@@ -597,6 +597,25 @@ def test_a_bouncer_with_another_name_does_not_count(env):
     assert code == 1 and "found: other" in env.steps(obj)["edge.final"]["detail"]
 
 
+def test_a_traefik_restart_on_a_new_address_does_not_make_the_bouncer_look_stale(env):
+    # CrowdSec keeps the old `traefik` row and registers the new plugin instance as `traefik@<ip>`.
+    env.world.bouncer_state = "renamed"
+    code, obj, _ = env.up()
+    assert code == 0 and env.steps(obj)["edge.final"]["status"] != "failed"
+
+
+def test_both_traefik_rows_stale_still_fails_edge_final(env):
+    env.world.bouncer_state = "renamed_stale"
+    code, obj, _ = env.up()
+    assert code == 1 and "more than twice its 60s interval" in env.steps(obj)["edge.final"]["detail"]
+
+
+def test_a_fresh_unrelated_bouncer_does_not_hide_stale_traefik_rows(env):
+    env.world.bouncer_state = "other_fresh"
+    code, obj, _ = env.up()
+    assert code == 1 and "more than twice its 60s interval" in env.steps(obj)["edge.final"]["detail"]
+
+
 def test_the_bouncer_interval_follows_the_sksec_override(env):
     env.edit_estate(overrides={"sksec": {"BOUNCER_UPDATE_INTERVAL_SECONDS": 7200}})
     env.world.bouncer_state = "stale"

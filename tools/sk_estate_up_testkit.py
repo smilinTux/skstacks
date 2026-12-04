@@ -82,10 +82,10 @@ class FakeWorld(Runner):
     kill_on: str | None = None                          # role: raise Killed when its playbook runs
     ak_replies: list = field(default_factory=list)      # queued `admin:` lines, then "ok (added)"
     curl_override: dict = field(default_factory=dict)   # (host, path) or host -> (code, redirect)
-    bouncer_state: str = "fresh"                        # fresh | stale | wrong_name | none
+    bouncer_state: str = "fresh"                        # fresh | stale | future | wrong_name | none | renamed | renamed_stale | other_fresh | lookalike_fresh
     unshare_mode: str = "ok"                            # ok | missing | denied | nft_error
     ak_traceback: bool = False
-    outpost_host: str = ""                              # the embedded outpost's authentik_host in the fake Authentik
+    outpost_host: str = ""                              # the configured outpost's authentik_host in the fake Authentik
     outpost_present: bool = True                        # False: the outpost is not in Authentik yet
     outpost_reply: str = ""                             # a fixed `outpost:` line, when set
     outpost_traceback: bool = False                     # the outpost script fails inside `ak shell`
@@ -260,11 +260,21 @@ class FakeWorld(Runner):
         if "cscli" in a and "bouncers" in a:
             from datetime import datetime, timedelta, timezone
             now = datetime.fromisoformat(self.clock_now().replace("Z", "+00:00")) if self.clock_now else datetime.now(timezone.utc)
-            pull = {"fresh": now, "stale": now - timedelta(hours=1), "future": now + timedelta(hours=1)}.get(self.bouncer_state, now).strftime("%Y-%m-%dT%H:%M:%SZ")
-            name = "other" if self.bouncer_state == "wrong_name" else "traefik"
+            fmt = "%Y-%m-%dT%H:%M:%SZ"
+            fresh, stale = now.strftime(fmt), (now - timedelta(hours=1)).strftime(fmt)
             if self.bouncer_state == "none":
                 return Proc(0, "[]")
-            return Proc(0, json.dumps([{"name": name, "last_pull": pull}]))
+            # After Traefik restarts on a new overlay address CrowdSec keeps the old row and adds `traefik@<ip>`.
+            rows = {
+                "renamed": [("traefik", stale), ("traefik@192.0.2.15", fresh)],
+                "renamed_stale": [("traefik", stale), ("traefik@192.0.2.15", stale)],
+                "other_fresh": [("traefik", stale), ("traefik@192.0.2.15", stale), ("other", fresh)],
+                "lookalike_fresh": [("traefik", stale), ("mytraefik", fresh)],
+            }.get(self.bouncer_state)
+            if rows is None:
+                pull = {"fresh": fresh, "stale": stale, "future": (now + timedelta(hours=1)).strftime(fmt)}.get(self.bouncer_state, fresh)
+                rows = [("other" if self.bouncer_state == "wrong_name" else "traefik", pull)]
+            return Proc(0, json.dumps([{"name": n, "last_pull": t} for n, t in rows]))
         if "cscli" in a:
             return Proc(0, "ok\n")
         if "cloudflared" in a:

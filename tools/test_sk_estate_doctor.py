@@ -7,6 +7,7 @@ Cloudflare or a tailnet.
 from __future__ import annotations
 
 import fcntl
+import ipaddress
 import json
 import os
 import socket
@@ -22,6 +23,7 @@ sys.path.insert(0, str(HERE))
 import sk_estate_doctor_testkit as dk  # noqa: E402
 import sk_estate_testkit as kit  # noqa: E402
 from sk_estate import cli, doctor  # noqa: E402
+from sk_estate import settings as settings_mod  # noqa: E402
 from sk_estate.steps.final import Verify  # noqa: E402
 
 PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
@@ -441,6 +443,35 @@ def test_bouncer_live(env):
     assert env.run("shield.bouncer_live").status == FAIL
 
 
+def test_bouncer_live_follows_a_traefik_restart_on_a_new_address(env):
+    env.world.bouncer_state = "renamed"
+    assert env.run("shield.bouncer_live").status == PASS
+    env.world.bouncer_state = "renamed_stale"
+    assert env.run("shield.bouncer_live").status == FAIL
+    env.world.bouncer_state = "other_fresh"
+    assert env.run("shield.bouncer_live").status == FAIL
+
+
+def test_a_fresh_lookalike_bouncer_does_not_hide_stale_traefik_rows(env):
+    env.world.bouncer_state = "lookalike_fresh"
+    assert env.run("shield.bouncer_live").status == FAIL
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("traefik", True), ("TRAEFIK", True), ("traefik@192.0.2.1", True), ("traefik-1", True),
+    ("traefikx", False), ("mytraefik", False), ("crowdsec-firewall-bouncer", False),
+    ("traefik\n", False), ("", False),
+])
+def test_bouncer_name_pins_against_lookalikes(name, ok):
+    from sk_estate.steps.stacks import BOUNCER_NAME
+    assert bool(BOUNCER_NAME.fullmatch(name)) is ok
+
+
+def test_a_non_ascii_digit_port_is_not_a_listener():
+    assert doctor.parse_local_address("0.0.0.0:\u0662\u0662") is None
+    assert doctor.listeners(_FakeSs("0.0.0.0:\u0662\u0662")) == []
+
+
 def test_ban_is_enforced_and_lifted_and_leaves_no_decision(env):
     r = env.run("shield.ban_enforced")
     assert r.status == PASS
@@ -549,6 +580,46 @@ def test_ports_listening(env):
     env.world.nft_loaded = False
     r = env.run("ports.listening")
     assert r.status == FAIL and "no host firewall" in r.detail
+
+
+class _FakeSs:
+    def __init__(self, local):
+        self.local = local
+        self.runner = self
+
+    def run(self, argv, **kw):
+        class P:
+            out = f"LISTEN 0 4096 {self.local} 0.0.0.0:*\n"
+        return P()
+
+
+_V6_TAIL = ipaddress.ip_network(settings_mod.TAILNET_CIDRS[1]).network_address + 5
+_V4_TAIL = ipaddress.ip_network(settings_mod.TAILNET_CIDRS[0]).network_address + 5
+
+
+@pytest.mark.parametrize("local, want", [
+    ("0.0.0.0:22", ("0.0.0.0", 22)),
+    ("127.0.0.1:53", ("127.0.0.1", 53)),
+    ("*:80", ("*", 80)),
+    ("[::]:443", ("::", 443)),
+    ("[::1]:631", ("::1", 631)),
+    ("[2001:db8::2]%eth0:47166", ("2001:db8::2", 47166)),
+    ("2001:db8::2%eth0:47166", ("2001:db8::2", 47166)),
+    ("192.0.2.5%eth0:53", ("192.0.2.5", 53)),
+    (f"[{_V6_TAIL}]%tailscale0:443", (str(_V6_TAIL), 443)),
+    (f"{_V4_TAIL}%tailscale0:443", (str(_V4_TAIL), 443)),
+])
+def test_listeners_parses_every_form_ss_prints(local, want):
+    assert doctor.listeners(_FakeSs(local)) == [want]
+
+
+def test_a_scoped_tailnet_ipv6_listener_is_exempt_and_a_scoped_other_one_still_warns(env):
+    env.edit_estate(private_client_cidrs=list(settings_mod.TAILNET_CIDRS))
+    env.world.listeners.append(f"[{_V6_TAIL}]%tailscale0:47166")
+    assert env.run("ports.listening").status == PASS
+    env.world.listeners.append("[2001:db8::2]%eth0:47166")
+    r = env.run("ports.listening")
+    assert r.status == WARN and "2001:db8::2:47166" in r.detail and str(_V6_TAIL) not in r.detail
 
 
 def test_ports_listening_does_not_expect_the_swarm_ports_open_without_a_firewall(env):

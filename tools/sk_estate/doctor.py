@@ -215,11 +215,29 @@ def listeners(ctx: Context) -> list[tuple[str, int]]:
         cols = line.split()
         if len(cols) < 4 or ":" not in cols[3]:
             continue
-        addr, _, port = cols[3].rpartition(":")
-        addr = addr.strip("[]").split("%")[0]
-        if port.isdigit():
-            out.append((addr, int(port)))
+        parsed = parse_local_address(cols[3])
+        if parsed:
+            out.append((parsed[0], parsed[2]))
     return out
+
+
+def parse_local_address(local: str) -> tuple[str, str, int] | None:
+    """(address, scope, port) from an `ss` local address column, or None when it has no numeric port.
+
+    ss prints `0.0.0.0:22`, `*:80`, `[::]:443`, `[::1]:631`, and for a socket bound to one interface
+    `192.0.2.5%eth0:53` and `[2001:db8::2]%eth0:47166` (the scope sits after the closing bracket).
+    An unbracketed `2001:db8::2%eth0:47166` is accepted too. The scope is "" when absent; callers may use it
+    (`listeners()` drops it). A non-ASCII digit in the port returns None."""
+    host, _, port = local.rpartition(":")
+    if not (port.isascii() and port.isdigit()):
+        return None
+    scope = ""
+    if host.startswith("["):
+        addr, _, rest = host[1:].partition("]")
+        scope = rest.lstrip("%")
+    else:
+        addr, _, scope = host.partition("%")
+    return addr, scope, int(port)
 
 
 def is_loopback(addr: str) -> bool:
