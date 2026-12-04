@@ -266,6 +266,17 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none; opt in by deploying the role. Existing estates render and
   deploy exactly as before.
 
+### sk-estate: `up` (Starter Estate tool, the build step)
+
+- `tools/sk-estate up` now builds a single-node estate: Docker, a one-node Swarm, `/var/data`, then
+  tailnet, host firewall, edge, shield, SSO gate (with the first admin put into the admin group),
+  edge with CrowdSec on, door and your apps, verifying after each step and recording progress in
+  `.sk-estate/state.json` so a killed run resumes. It is a dry run unless `--execute`, takes a lock
+  on the instance, runs `ansible-playbook` itself (not `skstacks-deploy`), and keeps every secret
+  out of argument lists and logs. Steps, exit codes and `--json`: `tools/README.md`, section
+  "sk-estate", `### up`. Nothing in the framework's roles or render output changes.
+- **Instance action**: none; opt in by running `sk-estate up` against an `sk-estate init` instance.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

@@ -217,7 +217,6 @@ def test_instance_defaults_to_the_environment_then_srv_estate(root, monkeypatch)
 
 
 STUBS = [
-    ["up"], ["up", "--execute", "--only", "edge", "--from", "gate"],
     ["doctor"], ["doctor", "--check", "gate.closed", "--no-outside"],
     ["status"], ["app", "list"], ["app", "add", "notes", "--image", "x", "--port", "80", "--force"],
     ["app", "secret", "set", "notes", "DB_PASSWORD"], ["down", "--execute", "--teardown-cloudflare"],
@@ -262,6 +261,6 @@ def test_the_shim_is_executable_and_minimal():
 
 
 def test_stubs_exit_70_even_without_an_instance(root, capsys):
-    for argv in (["up"], ["doctor"], ["status"], ["app", "list"], ["down"], ["reveal", "sso-admin-password"]):
+    for argv in (["doctor"], ["status"], ["app", "list"], ["down"], ["reveal", "sso-admin-password"]):
         code, out, _ = call(capsys, *argv, "--instance", str(root / "none"), "--json")
         assert code == 70 and json.loads(out)["exit_code"] == 70

@@ -74,10 +74,12 @@ def _preflight_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--check", action="append", metavar="ID", help="run only this check (repeatable)")
 
 
-def _up_args(p: argparse.ArgumentParser) -> None:  # SE-06b replaces this and _run_up
-    p.add_argument("--execute", action="store_true")
-    p.add_argument("--only", action="append", metavar="STEP")
-    p.add_argument("--from", dest="from_step", metavar="STEP")
+def _up_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--execute", action="store_true", help="do the work (the default is a dry run that changes nothing)")
+    p.add_argument("--only", action="append", metavar="STEP", help="run only this step (repeatable)")
+    p.add_argument("--from", dest="from_step", metavar="STEP", help="run this step and every step after it")
+    p.add_argument("--console", action="store_true",
+                   help="you are at the machine's console, not in an SSH session (lets the firewall step apply ssh.tailnet_only)")
 
 
 def _doctor_args(p: argparse.ArgumentParser) -> None:  # SE-06c
@@ -131,11 +133,24 @@ def _stub(name: str) -> Callable[[argparse.Namespace], Result]:
     return run
 
 
+def _run_up(args: argparse.Namespace) -> Result:
+    from . import up
+    return up.run_up(args)
+
+
 def _run_init(args: argparse.Namespace) -> Result:
+    _require_init_prereqs()
+    if args.update and (Path(args.instance) / "estate.yml").is_file():
+        from .up import Lock  # `init --update` rewrites the vaults: not while `up` runs
+        with Lock(Path(args.instance), exclusive=True):
+            return _run_init_locked(args)
+    return _run_init_locked(args)
+
+
+def _run_init_locked(args: argparse.Namespace) -> Result:
     from . import answers as answers_mod
     from . import framework, instance
 
-    _require_init_prereqs()
     ans = answers_mod.load(Path(args.answers)) if args.answers else answers_mod.prompt()
     ref = args.framework_ref or framework.running_tag()
     if args.framework_ref and not framework.TAG_RE.match(args.framework_ref):
@@ -174,7 +189,7 @@ def _run_preflight(args: argparse.Namespace) -> Result:
 COMMANDS: dict[str, Command] = {
     "init": Command(_init_args, _run_init, needs_instance=False, help="create the instance directory"),
     "preflight": Command(_preflight_args, _run_preflight, help="read-only checks of this host and Cloudflare"),
-    "up": Command(_up_args, _stub("up"), needs_instance=False, help="build the estate (SE-06b)"),
+    "up": Command(_up_args, _run_up, help="build the estate, step by step (dry run unless --execute)"),
     "doctor": Command(_doctor_args, _stub("doctor"), needs_instance=False, help="prove the estate is healthy (SE-06c)"),
     "status": Command(_no_args, _stub("status"), needs_instance=False, help="show the estate (SE-06c)"),
     "app": Command(_app_args, _stub("app"), needs_instance=False, help="add and list apps (SE-06c)"),
