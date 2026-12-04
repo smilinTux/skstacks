@@ -98,6 +98,9 @@ services:
       - cloud-edge-{{ env }}
       - cloud-public-{{ env }}
       - cloud-socket-proxy-{{ env }}
+{% for _net in skfence.EXTRA_NETWORKS | default([], true) %}
+      - {{ _net.name }}  # skfence.EXTRA_NETWORKS
+{% endfor %}
 
   socket-proxy:
     image: tecnativa/docker-socket-proxy:v0.5.0
@@ -233,3 +236,8 @@ networks:
     external: true
   cloud-socket-proxy-{{ env }}:
     external: true
+{% for _net in skfence.EXTRA_NETWORKS | default([], true) %}
+  # skfence.EXTRA_NETWORKS: created by create_networks.yml, joined by traefik only.
+  {{ _net.name }}:
+    external: true
+{% endfor %}

@@ -6,6 +6,27 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### sksso: the role ships one branding pack; an instance's own pack lives in its repo
+
+- The role shipped two packs under `branding/`. One of them was a single instance's own
+  brand (its logo, colours and wording), which does not belong in a public framework repo.
+  It is removed. `skworld` is the only pack in the role now; a pack that belongs to one
+  instance loads from that instance's repo through `sksso.branding_dir` (in the framework
+  since v2.26.27). The role's tasks, the pack layout and the helpers are unchanged, and the
+  README section "Instance packs" now also describes the two helpers a pack can bring
+  (`apply-branding.sh`, `nextcloud-theming.sh`).
+- **Instance action**: nothing to do when `sksso.branding` is unset or `skworld`, or when
+  `sksso.branding_dir` is already set. An instance that names any other pack and leaves
+  `sksso.branding_dir` empty must act BEFORE it pins this release: copy that pack's directory
+  from the release it runs today into its own repo (for example `branding/sksso/<pack>/`)
+  and set `sksso.branding_dir` to it (relative to the inventory dir, or absolute). Keep the
+  pack name: `media/public/<pack>/` and everything Authentik points at stay where they are,
+  so nothing visible changes. Without it the sksso deploy stops at the branding step with
+  "the pack dir ... does not exist (set sksso.branding_dir for an instance pack)". That is
+  before the stack is redeployed, but after the env files, settings and blueprint files on
+  shared storage were rewritten, so treat it as a half-applied deploy and run it again once
+  the setting is in place.
+
 ### CI: the skred secret scan reads only the commit under test
 
 - `gitleaks detect` defaults to `git log --all`, and the scan job fetches every branch
@@ -78,6 +99,59 @@ Each entry says what an instance must do, if anything.
   restricted trust. If `cloud-public-<env>` was created with a subnet other than the default,
   or the estate sits behind a tunnel or CDN, set `skmesh.TRUSTED_PROXIES` (README, "Reverse
   proxy trust").
+
+### sktailnet: new optional role, Tailscale on the host (starter estate)
+
+- New optional every-node role `v1/ansible/optional/sktailnet` (`deploy_sktailnet-{dev,staging,prod}.yml`):
+  Tailscale installed on the host from the vendor's apt repository, `tailscale=<VERSION>` pinned
+  (default `1.104.7`, confirmed in the vendor's stable index) and held, the vendor signing key checked against
+  `APT_KEY_FINGERPRINT` on every run, on Ubuntu 24.04 and Debian 13 (x86_64, aarch64). `LOGIN_MODE`
+  `authkey` joins with `AUTH_KEY` from the vault, written to a root-only file, passed to
+  `tailscale up` as `--auth-key=file:<path>` and removed after the login (never on a command line,
+  hidden by `no_log`); `url` fails the play with the single line `SKTAILNET_NEEDS_LOGIN url=<url>` for a
+  human to open. `LOGIN_SERVER` (`--login-server`, for headscale) is passed only when set;
+  `HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES`, `ADVERTISE_TAGS`, `SSH`, `STATE`; a relogin is the one-run extra var `sktailnet_relogin`.
+  A logged-in node is changed with `tailscale set`, never a fresh `up`. Writes
+  `/var/lib/sktailnet/facts.json` (`backend_state`, `ipv4`, `ipv6`, `dns_name`, `login_server`) for
+  the other starter roles. Edits no existing role, so nothing an existing estate renders changes.
+  Tests: `v1/tests/test_sktailnet_apply.py` (stub `tailscale`), `v1/tests/test_sktailnet_render.py`
+  and the render gate.
+- **Instance action**: none; opt in by adding a `sktailnet:` vault block and running
+  `deploy_sktailnet-<env>.yml`.
+
+### config template: starter profile for a single machine
+
+- `templates/config-repo/starter/` adds reference files for the starter estate: `estate.yml.example` (settings, schema 1, `tunnel` | `tailnet` | `direct`), `answers.yml.example`, a one-host inventory, `apps/hello.yml.example` (`traefik/whoami` pinned by tag and digest), a secrets example with separate Cloudflare API and ACME tokens, and plaintext examples of the role vaults (named `*.vault-example.yml`, so no encrypted siblings are needed). `CONFIG_SCHEMA` stays `1` and the multi-node layout is unchanged. Test: `scripts/tests/test_starter_template.py`. The published template repo must be regenerated and pushed by its owner, until then `config-template-drift` is red.
+- **Instance action**: none.
+
+### skfence: opt-in SSO gate on the single-node edge
+
+- skfence gains what skfenceha already has, so sksso can gate apps and the dashboard on
+  one node: `SSO_MIDDLEWARE_ENABLED` renders `authentik@file` (copied from skfenceha),
+  `DASHBOARD_AUTH_MODE` (`sso`, `basic`, `lan`, same semantics as skfenceha; unset is
+  `legacy`, today's rendering) with `DASHBOARD_SSO_MIDDLEWARE`, `DASHBOARD_AUTH_REALM` and
+  `DASHBOARD_FALLBACK_ALLOW_CIDRS`, `SHARED_CHAINS_ENABLED` (the chains other roles' labels
+  name, such as `default-no-error-pages@file`), `DROP_FORWARDED_HEADERS` (removed on the
+  `websecure` entrypoint before any router middleware) and `SECURITY_HEADERS`.
+- New for a starter estate: `DASHBOARD_CLIENT_CIDRS` (dashboard routers match only those
+  client addresses), `PRIVATE_CLIENT_CIDRS` (`private-allowlist@file`, an allow list on the
+  connection's remote address), `EXTRA_NETWORKS` (extra overlays the `traefik` service
+  joins) and `SKAPP_ROUTES_ENABLED` (reserves `skapp-*.yml` in `EXTRA_DYNAMIC_FILES` through
+  a new `extra_dynamic_reserved_prefixes` input of the shared render task, default `[]`, so
+  skfenceha is unchanged).
+- The play refuses `DASHBOARD_AUTH_MODE: sso` with the default middleware unless
+  `SSO_MIDDLEWARE_ENABLED: true`, malformed values for the new knobs, a `lan` (or hashless
+  `basic`) dashboard whose allow list covers an `EXTRA_NETWORKS` subnet or a
+  `TRUSTED_PROXIES` entry while `DASHBOARD_CLIENT_CIDRS` is empty, and client ranges that
+  cover such a proxy or tunnel range, before writing anything. With none of them set every rendered file is byte-identical to before
+  (`v1/tests/test_skfence_legacy_render.py` against a frozen copy of the old templates in
+  `v1/tests/fixtures/skfence-legacy/`). Tests: `test_skfence_sso_gate.py`,
+  `test_skfence_sso_gate_play.py`, `test_skfence_legacy_render_ansible.py` (the same
+  byte-identity check through Ansible's Templar); the render gate's skfence set pass turns
+  every knob on.
+  **Instance action**: none; opt in with `skfence.SSO_MIDDLEWARE_ENABLED: true` and
+  `skfence.DASHBOARD_AUTH_MODE: sso` (needs sksso), plus the other keys in the skfence
+  README, "SSO gate".
 
 ## skstacks-v2.26.39 - 2026-12-03
 

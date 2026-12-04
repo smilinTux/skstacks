@@ -1,8 +1,16 @@
 # Traefik HTTP middlewares (dynamic/middlewares.yml).
 # This file is managed by Ansible - do not edit manually.
 
+{# skfence.DASHBOARD_AUTH_MODE: unset or legacy (default) | sso | basic | lan.
+   legacy renders exactly what skfence always rendered (basic auth from
+   DASHBOARD_AUTH_HASH, or an empty chain when the hash is empty). sso, basic
+   and lan are skfenceha's three modes. Same expression as routers.yml.j2. #}
+{% set dashboard_auth_mode = skfence.DASHBOARD_AUTH_MODE | default('legacy', true) %}
+{% set sso_middleware_on = (skfence.SSO_MIDDLEWARE_ENABLED | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
+{% set shared_chains_on = (skfence.SHARED_CHAINS_ENABLED | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
 http:
   middlewares:
+{% if dashboard_auth_mode == 'legacy' %}
 {% if skfence.DASHBOARD_AUTH_HASH | default('') != '' %}
     traefikAuth:
       basicAuth:
@@ -15,6 +23,55 @@ http:
     traefikAuth:
       chain:
         middlewares: []
+{% endif %}
+{% elif dashboard_auth_mode == 'sso' %}
+    # Dashboard auth is SSO only (skfence.DASHBOARD_AUTH_MODE: sso): routers.yml
+    # gates the dashboard with the forward-auth middleware
+    # (skfence.DASHBOARD_SSO_MIDDLEWARE), so there is no basic-auth or
+    # allowlist middleware here.
+{% elif dashboard_auth_mode == 'basic' and skfence.DASHBOARD_AUTH_HASH | default('') != '' %}
+    traefikAuth:
+      basicAuth:
+        users:
+          - '{{ skfence.DASHBOARD_AUTH_HASH }}'
+{% if skfence.DASHBOARD_AUTH_REALM | default('TraefikDashboard') != '' %}
+        realm: "{{ skfence.DASHBOARD_AUTH_REALM | default('TraefikDashboard') }}"
+{% endif %}
+{% else %}
+    # Mode lan, or mode basic with no credentials configured
+    # (skfence.DASHBOARD_AUTH_HASH is empty). Fail safe: the dashboard and API
+    # answer only skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS, never the whole
+    # internet.
+    traefikAuth:
+      ipAllowList:
+        sourceRange:
+{% for _cidr in skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS | default(['127.0.0.1/32', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'], true) %}
+          - "{{ _cidr }}"
+{% endfor %}
+{% endif %}
+{% if skfence.DROP_FORWARDED_HEADERS | default([], true) | length > 0 %}
+
+    # skfence.DROP_FORWARDED_HEADERS: the websecure entrypoint applies this to
+    # every router (traefik.yml), before any router middleware; an empty value
+    # removes the header.
+    drop-forwarded-headers:
+      headers:
+        customRequestHeaders:
+{% for h in skfence.DROP_FORWARDED_HEADERS %}
+          {{ h }}: ""
+{% endfor %}
+{% endif %}
+{% if skfence.PRIVATE_CLIENT_CIDRS | default([], true) | length > 0 %}
+
+    # skfence.PRIVATE_CLIENT_CIDRS: allow list for private routers. No IP
+    # strategy on purpose: it then reads the connection's remote address,
+    # never X-Forwarded-For.
+    private-allowlist:
+      ipAllowList:
+        sourceRange:
+{% for _cidr in skfence.PRIVATE_CLIENT_CIDRS %}
+          - "{{ _cidr }}"
+{% endfor %}
 {% endif %}
 
     # Default middleware chain applied to most routers.
@@ -48,6 +105,14 @@ http:
 
     default-security-headers:
       headers:
+{% if skfence.SECURITY_HEADERS is defined and skfence.SECURITY_HEADERS is mapping and skfence.SECURITY_HEADERS | length > 0 %}
+{# skfence.SECURITY_HEADERS (non-empty map of Traefik headers options)
+   replaces the options below entirely; no per-key merge (as skfenceha).
+   Unset, null or {} keeps the defaults (the play refuses {}). #}
+{% for _opt_name, _opt_value in skfence.SECURITY_HEADERS.items() %}
+        {{ _opt_name }}: {{ _opt_value | tojson }}
+{% endfor %}
+{% else %}
         browserXssFilter: true
         contentTypeNosniff: true
         forceSTSHeader: true
@@ -62,6 +127,7 @@ http:
           X-Permitted-Cross-Domain-Policies: "none"
           X-Robots-Tag: "none"
           Server: ""
+{% endif %}
 
     dashboard-redirect:
       redirectRegex:
@@ -93,3 +159,115 @@ http:
           - "application/rss+xml"
           - "image/svg+xml"
         minResponseBodyBytes: 1024
+{% if shared_chains_on %}
+
+    # skfence.SHARED_CHAINS_ENABLED: chains and standalone middlewares that
+    # OTHER services' own labels name (sksso's API router, skwhoami, skgit,
+    # skport, skai, skgallery, ...), as skfenceha defines them. Traefik
+    # disables a router whose middleware does not exist. Rate limiting is
+    # always on here, as in skfence's default chain.
+
+    # Captures 401 too: only for web-only services that do not need
+    # WWW-Authenticate to survive.
+    error-pages-all:
+      errors:
+        status:
+          - "400-599"
+        service: error-pages@file
+        query: "/error/{status}"
+
+    # Bypasses the CrowdSec bouncer while keeping every other default protection.
+    default-no-crowdsec:
+      chain:
+        middlewares:
+          - rate-limit@file
+          - default-security-headers@file
+          - error-pages@file
+          - gzip@file
+
+    # Preserves raw HTTP status codes (no error-pages interception) for
+    # services where intercepting 401/403 breaks auth flows.
+    default-no-error-pages:
+      chain:
+        middlewares:
+          - rate-limit@file
+          - default-security-headers@file
+          - gzip@file
+
+    # SKPort (Portainer): tells it the original request was HTTPS so it
+    # does not redirect-loop behind this edge's TLS termination.
+    skport-headers:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+          X-Forwarded-Port: "443"
+
+    # SKAI: same as default-security-headers but allows camera/microphone
+    # for voice/video chat, and SAMEORIGIN framing instead of DENY.
+    skai-headers:
+      headers:
+        browserXssFilter: true
+        contentTypeNosniff: true
+        forceSTSHeader: true
+        stsIncludeSubdomains: true
+        stsPreload: true
+        stsSeconds: 63072000
+        customFrameOptionsValue: "SAMEORIGIN"
+        referrerPolicy: "strict-origin-when-cross-origin"
+        permissionsPolicy: "microphone=(*), camera=(*), geolocation=()"
+        customResponseHeaders:
+          Permissions-Policy: "microphone=(*), camera=(*), geolocation=()"
+
+    skai-chain:
+      chain:
+        middlewares:
+          - skai-headers@file
+          - error-pages@file
+          - gzip@file
+
+    # Disables request/response body buffering for large file transfers.
+    # Use only for trusted upload-heavy services.
+    large-upload-buffering:
+      buffering:
+        maxRequestBodyBytes: 21474836480
+        memRequestBodyBytes: 2097152
+        maxResponseBodyBytes: 21474836480
+        memResponseBodyBytes: 2097152
+
+    # gzip is intentionally excluded: compression during chunked uploads
+    # can cause buffering issues and ECONNRESET errors.
+    upload-chain:
+      chain:
+        middlewares:
+          - large-upload-buffering@file
+          - default-security-headers@file
+          - error-pages@file
+
+    upload-chain-no-crowdsec:
+      chain:
+        middlewares:
+          - large-upload-buffering@file
+          - default-security-headers@file
+          - error-pages@file
+{% endif %}
+{% if sso_middleware_on %}
+
+    # skfence.SSO_MIDDLEWARE_ENABLED: Authentik SSO forward-auth, as skfenceha.
+    # Requires an sksso service reachable as sksso-{{ env }}_server.
+    authentik:
+      forwardAuth:
+        address: "http://sksso-{{ env }}_server:9000/outpost.goauthentik.io/auth/traefik"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - X-authentik-username
+          - X-authentik-groups
+          - X-authentik-email
+          - X-authentik-name
+          - X-authentik-uid
+          - X-authentik-jwt
+          - X-authentik-meta-jwks
+          - X-authentik-meta-outpost
+          - X-authentik-meta-provider
+          - X-authentik-meta-app
+          - X-authentik-meta-version
+{% endif %}

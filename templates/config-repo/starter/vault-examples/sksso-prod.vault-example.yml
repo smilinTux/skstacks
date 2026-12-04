@@ -1,0 +1,16 @@
+# Role vault sksso (optional). Placeholders only.
+sksso:
+  CLUSTERNAME: estate
+  DOMAIN: example.com
+  CLOUDFLARED: true                       # flat hostnames: sso.example.com
+  placement_use_worker_constraint: false  # single node: no worker exists
+  IMAGE: ghcr.io/goauthentik/server:2026.8.7@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7
+  postgres_user: authentik
+  postgres_password: example-postgres-password-not-a-secret
+  authentik_secret_key: example-authentik-secret-key-not-a-secret
+  router_middlewares: [default@file]
+  api_token: example-bootstrap-token-not-a-secret
+  extra_env:
+    AUTHENTIK_BOOTSTRAP_EMAIL: admin@example.com
+    AUTHENTIK_BOOTSTRAP_PASSWORD: example-bootstrap-password-not-a-secret
+    AUTHENTIK_BOOTSTRAP_TOKEN: example-bootstrap-token-not-a-secret

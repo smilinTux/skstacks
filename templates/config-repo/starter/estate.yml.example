@@ -1,0 +1,53 @@
+# Starter estate settings (schema 1). `sk-estate init` writes this file into
+# your instance directory; you edit it, then run `sk-estate up --execute`.
+# Plaintext and secret free: every secret lives in secrets.vault.yml.
+# Every key is shown with its default. Placeholders: example.com, 192.0.2.x.
+schema: 1                           # required, must be 1
+
+domain: example.com                 # required: the Cloudflare zone apex, lowercase, two or more labels
+cluster_name: estate                # required: ^[a-z][a-z0-9-]{1,30}$
+env: prod                           # only prod
+profile: tunnel                     # tunnel | tailnet | direct
+hostnames: flat                     # flat | cluster ; tunnel requires flat
+framework_ref: skstacks-v2.26.39    # a released skstacks-v* tag; sk-estate writes the pinned release tag
+vault_password_file: /etc/sk-estate/estate.vault-pass   # default /etc/sk-estate/<cluster_name>.vault-pass
+
+acme_email: admin@example.com       # required: Let's Encrypt contact
+
+sso:
+  admin_email: admin@example.com    # required: bootstrap admin, put into the skadmin group
+  # Pinned Authentik server image (multi-arch index digest, verified 2026-12-03).
+  image: ghcr.io/goauthentik/server:2026.8.7@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7
+
+cloudflare:
+  tunnel_source: api                # api | token ; tunnel profile only
+  account_id: ""                    # empty: taken from the zone lookup
+  dns_proxied: false                # direct profile only
+
+tailscale:
+  enabled: true                     # default true (tunnel, tailnet), false (direct); must be true for tailnet
+  login: authkey                    # authkey | url
+  login_server: ""                  # a headscale URL, or empty for Tailscale's own
+  hostname: ""                      # empty: the machine's hostname
+  accept_dns: false
+
+ssh:
+  tailnet_only: false               # true needs tailscale.enabled
+
+firewall:
+  enabled: true                     # must be true in the tailnet profile (sso.<domain> is private by DNS and firewall only)
+
+public_address:                     # direct profile: required, or "auto" (the default route's address)
+  ipv4: ""
+  ipv6: ""
+
+# private_client_cidrs: []          # who counts as "on the tailnet" for private apps.
+#                                   # Default: Tailscale's ranges, filled in by sk-estate. Leave unset.
+
+swarm:
+  default_addr_pool: ""             # empty: Docker's own default pool. Set a free CIDR when a host address or route sits inside it.
+
+dashboard:
+  label: traefik                    # one DNS label for the Traefik dashboard
+
+overrides: {}                       # advanced: non-secret role keys merged last, {role: {KEY: value}}
