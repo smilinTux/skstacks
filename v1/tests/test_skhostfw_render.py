@@ -500,3 +500,59 @@ def test_the_three_env_plays_differ_only_in_env():
     texts = {e: (ROLE / f"deploy_skhostfw-{e}.yml").read_text() for e in ("dev", "staging", "prod")}
     for e, t in texts.items():
         assert t.replace(f"env: {e}", "env: X") == texts["prod"].replace("env: prod", "env: X")
+
+
+def _jinja():
+    import jinja2
+    env = jinja2.Environment(undefined=jinja2.ChainableUndefined)
+    env.filters["bool"] = lambda v: str(v).lower() in ("true", "1", "yes")
+    return env
+
+
+def _when(expr, **ctx):
+    return _jinja().from_string("{{ " + expr + " }}").render(**ctx) == "True"
+
+
+def test_enable_needs_positive_evidence_that_the_table_was_confirmed():
+    play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
+    tasks = {x["name"].split(" (")[0]: x for x in play["tasks"]}
+    look = tasks["Look for the table"]
+    enable = tasks["Enable the firewall unit"]
+    cond = enable["when"]
+    fw = {"STATE": "present"}
+    # a check that ran and found the table
+    assert _when(cond, fw=fw, skhostfw_table={"rc": 0})
+    # found nothing, never ran (skipped register), or not defined at all: never enable
+    assert not _when(cond, fw=fw, skhostfw_table={"rc": 1})
+    assert not _when(cond, fw=fw, skhostfw_table={"skipped": True})
+    assert not _when(cond, fw=fw)
+    assert not _when(cond, fw={"STATE": "absent"}, skhostfw_table={"rc": 0})
+    # simulate --skip-tags: whichever tag skips the check, the enable either is skipped too or sees a skipped check
+    for skip in ({"post-deploy"}, {"units"}):
+        look_runs = not (set(look["tags"]) & skip)
+        enable_runs = not (set(enable["tags"]) & skip)
+        table = {"rc": 0} if look_runs else {"skipped": True}
+        assert not enable_runs or not look_runs or _when(cond, fw=fw, skhostfw_table=table)
+        if enable_runs and not look_runs:
+            assert not _when(cond, fw=fw, skhostfw_table=table), skip
+
+
+def test_partial_runs_are_refused_unless_explicitly_allowed():
+    play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
+    first = play["pre_tasks"][0]
+    assert first["name"].startswith("Refuse a partial run") and first["tags"] == ["always"]
+    cond = first["assert"]["that"][0]
+    assert _when(cond, ansible_run_tags=["all"], ansible_skip_tags=[])
+    assert not _when(cond, ansible_run_tags=["config"], ansible_skip_tags=[])
+    assert not _when(cond, ansible_run_tags=["units", "config"], ansible_skip_tags=[])
+    assert not _when(cond, ansible_run_tags=["all"], ansible_skip_tags=["post-deploy"])
+    assert _when(cond, ansible_run_tags=["config"], ansible_skip_tags=["units"], skhostfw_partial_ok=True)
+    assert not _when(cond, ansible_run_tags=["config"], ansible_skip_tags=[], skhostfw_partial_ok=False)
+
+
+def test_vault_and_defaults_tasks_carry_always():
+    play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
+    pre = {x["name"]: x for x in play["pre_tasks"]}
+    for name in ("Select vault file based on domain and cluster", "Load vault file",
+                 "Load the skhostfw defaults", "Merge the instance vault over the defaults"):
+        assert pre[name]["tags"] == ["always"], name

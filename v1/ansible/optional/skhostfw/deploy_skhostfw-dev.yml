@@ -35,21 +35,33 @@
     skhostfw_rules: /etc/skhostfw/skhostfw.nft
     skhostfw_unit: /etc/systemd/system/skhostfw.service
   pre_tasks:
+    - name: Refuse a partial run (tags would skip the vault, the guards or the confirmation)
+      assert:
+        that:
+          - skhostfw_partial_ok | default(false) | bool or (ansible_run_tags == ['all'] and ansible_skip_tags | length == 0)
+        fail_msg: >-
+          ERROR: skhostfw must run whole. This run uses --tags or --skip-tags, which can skip
+          the guards, the rollback or the confirmation and leave rules written or loaded that
+          were never confirmed. Rerun without them. Experts can pass -e skhostfw_partial_ok=true.
+      tags: [always]
+
     - name: Select vault file based on domain and cluster
       import_tasks: ../../shared/tasks/select_vault_file.yml
+      tags: [always]
 
     - name: Load vault file
       include_vars: "{{ vault_file_path }}"
       when: vault_file_path is defined
+      tags: [always]
 
     - name: Load the skhostfw defaults
       include_vars: "{{ playbook_dir }}/vars/defaults.yml"
-      tags: [config]
+      tags: [always]
 
     - name: Merge the instance vault over the defaults
       set_fact:
         fw: "{{ skhostfw_defaults | combine(skhostfw | default({}), recursive=True) }}"
-      tags: [config]
+      tags: [always]
 
     - name: Validate the state, the SSH port and the tailnet settings
       assert:
@@ -343,7 +355,7 @@
       systemd:
         name: skhostfw.service
         enabled: true
-      when: fw.STATE == 'present'
+      when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
       tags: [units]
 
     - name: Read whether nftables.service is enabled

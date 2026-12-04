@@ -198,9 +198,13 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   the play fails that host and re-applies nothing, because loading rules with no rollback armed
   could cut the connection for good. Rerun with fewer hosts at a time (`--limit` or `serial`).
   Commit-confirm is skipped when `ansible_connection` is `local`.
-- Run the whole play, not `--tags config` alone. On a host where the unit is already
-  enabled, `--tags config` writes a new rules file with no load and no rollback, so those
-  rules take effect, unconfirmed, at the next boot.
+- Partial runs are refused. The play fails at its first task when `--tags` or `--skip-tags`
+  is used, because a partial run can skip the guards, the rollback or the confirmation and leave
+  rules written or loaded that were never confirmed. `-e skhostfw_partial_ok=true` bypasses
+  this for experts. The vault and defaults tasks are tagged `always`, so even an allowed
+  partial run reads the instance's vault; without the vault only the role defaults apply (SSH
+  on the SSH port, nothing else open). The boot-time enable only runs when the table check ran
+  and found the table.
 - The play refuses when `ansible_port` differs from `SSH_PORT`, and, with `SSH_ALLOW_FROM:
   tailnet`, when `ansible_host` is not inside `TAILNET_CIDRS` (a remote play must come over the
   tailnet).
