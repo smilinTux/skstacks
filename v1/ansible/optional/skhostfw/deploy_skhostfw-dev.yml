@@ -325,7 +325,7 @@
       changed_when: false
       failed_when: false
       when: fw.STATE == 'present'
-      tags: [post-deploy]
+      tags: [units, post-deploy]
 
     - name: Fail the host when the rollback fired before the load was confirmed
       fail:
@@ -337,7 +337,7 @@
           armed. Rerun with fewer hosts at a time (--limit, or serial) once the rules are
           known to be safe.
       when: fw.STATE == 'present' and skhostfw_table.rc | default(0) | int != 0
-      tags: [post-deploy]
+      tags: [units, post-deploy]
 
     - name: Enable the firewall unit (it loads at boot) now that the load is confirmed
       systemd:

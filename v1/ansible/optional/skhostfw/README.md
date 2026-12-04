@@ -198,6 +198,9 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   the play fails that host and re-applies nothing, because loading rules with no rollback armed
   could cut the connection for good. Rerun with fewer hosts at a time (`--limit` or `serial`).
   Commit-confirm is skipped when `ansible_connection` is `local`.
+- Run the whole play, not `--tags config` alone. On a host where the unit is already
+  enabled, `--tags config` writes a new rules file with no load and no rollback, so those
+  rules take effect, unconfirmed, at the next boot.
 - The play refuses when `ansible_port` differs from `SSH_PORT`, and, with `SSH_ALLOW_FROM:
   tailnet`, when `ansible_host` is not inside `TAILNET_CIDRS` (a remote play must come over the
   tailnet).
