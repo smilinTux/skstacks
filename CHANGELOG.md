@@ -84,7 +84,8 @@ Each entry says what an instance must do, if anything.
   router of every app that swaps `default@file` for it (skaegis, skai, skboard, skbook, skflow,
   skgallery, skgit, skhub, skorch, skpayment, skpdf, skpeek, skport, skpulse, skrac, skseek,
   skstream), and the apps that default to it (skstor, skvector, skwhoami, skgym, skhome, sknet,
-  skbom, skpatch-hosts, sksec-web, skpayment's webhook router, skgit's runner RPC router).
+  skbom, skpatch-hosts, sksec-web), and, until the opt-out fix below, skpayment's Stripe
+  webhook router and skgit's runner RPC router.
   `default-no-crowdsec@file` is the explicit bypass; this chain was never meant to be one.
 - **Fix.** Both skfence (with `SHARED_CHAINS_ENABLED`) and skfenceha now put
   `crowdsec-bouncer@file` in `default-no-error-pages`, under the same switch
@@ -105,10 +106,20 @@ Each entry says what an instance must do, if anything.
   off) is what `default-no-crowdsec@file` now maps to in every app's `-api` swap table. The
   upload chains already mapped to chains without a bouncer and are unchanged. `default@file`
   still maps to `default-no-error-pages@file`, so apps without an opt-out get the bouncer.
+  Two routers that bypass CrowdSec by design keep doing so: skpayment's Stripe webhook router
+  (`WEBHOOK_MIDDLEWARES`) and skgit's runner RPC router (`RUNNER_RPC_MIDDLEWARES`) now default to
+  `default-no-crowdsec-no-error-pages@file` instead of `default-no-error-pages@file`.
 - **sksso always has the bouncer.** The SSO login, OAuth and API router (`sksso-server-api`) maps
   `default-no-crowdsec@file` and the upload chains from `router_middlewares` to
-  `default-no-error-pages@file`, so no opt-out reaches it. Only `sksso.API_MIDDLEWARES` (a whole
-  replacement) or a custom chain with no default chain in it can leave the bouncer out.
+  `default-no-error-pages@file`, so no opt-out reaches it. An instance that uses an upload chain
+  on sksso also gets the rate limit and gzip on the SSO API from that chain, because the upload
+  chains map to `large-upload-buffering@file,default-no-error-pages@file` there. Only
+  `sksso.API_MIDDLEWARES` (a whole replacement) or a custom `router_middlewares` with no default
+  chain in it can leave the bouncer out. The bouncer is not forced there (a middleware the edge
+  does not define would disable the router), so the sksso deploy prints a warning when CrowdSec is
+  enabled on the edge (`CROWDSEC_ENABLED` under `skfence` or `skfenceha` in the same vault) and the
+  rendered SSO API chain carries no bouncer. It never stops the deploy, and prints nothing when
+  CrowdSec is off or unknown.
 - **Docs.** The READMEs and `docs/v1-service-catalog.md` said this chain had no CrowdSec; they
   now say what it carries. skgym, skhome: listing `crowdsec-bouncer@file` yourself in
   `TRAEFIK_MIDDLEWARES` is no longer needed (it is harmless if kept).
@@ -122,8 +133,7 @@ Each entry says what an instance must do, if anything.
   CrowdSec ban is refused on: the SSO machine paths (always), the `-api` routers of apps whose
   main chain is `default@file` (skaegis, skpayment by default, and any app or vault chain that
   names `default@file`), and the apps that default to `default-no-error-pages@file` (skstor,
-  skvector, skwhoami, skgym, skhome, sknet, skbom, skpatch-hosts, sksec-web, skpayment's webhook,
-  skgit's runner RPC). Before redeploying, check that nothing internal that calls those routes
+  skvector, skwhoami, skgym, skhome, sknet, skbom, skpatch-hosts, sksec-web). Before redeploying, check that nothing internal that calls those routes
   can be banned: sksec's `ALLOWLIST_CIDRS` is empty by default in the role (the starter estate
   fills it with the private ranges, and the tailnet range when it is on), and neither the Docker
   bridge, the Swarm overlay and ingress ranges nor a tailnet or VPN range is allow-listed unless
@@ -131,7 +141,17 @@ Each entry says what an instance must do, if anything.
   overlay and ingress subnets (Authentik outposts, apps calling the SSO API, CI runners), the node
   addresses, your tailnet or VPN range and the site's own public address, then redeploy sksec. If
   your swarm masks client addresses at the ingress, the bouncer sees the node address, so
-  allow-list the node addresses. No other config change is needed.
+  allow-list the node addresses. Order: deploy skfence or skfenceha first, then the apps; an app
+  whose `-api` router names `default-no-crowdsec-no-error-pages@file` before the edge defines it
+  has that router disabled. A ban that was ineffective on these routes takes effect at once, so
+  before rolling out run `cscli decisions list` in the sksec crowdsec container and look for
+  internal or caller addresses; `sksec.BOUNCER_CLIENT_TRUSTED_IPS` is the immediate bypass for a
+  client that must not be refused (`ALLOWLIST_CIDRS` is the durable tool). Also check whether you
+  set `sksso.API_MIDDLEWARES` or a `sksso.router_middlewares` with no default chain: those leave
+  the SSO API without the bouncer, and the sksso deploy then warns "CrowdSec is enabled on the
+  edge, but the SSO API router ... carries no CrowdSec bouncer". Add `default-no-error-pages@file`
+  or `crowdsec-bouncer@file` to that chain, or accept the exposure on purpose. No other config
+  change is needed.
 
 ### sk-estate: `up --execute` on a starter install (four fixes)
 

@@ -20,10 +20,23 @@ skfence:
 
 **CrowdSec (opt-in)**: `CROWDSEC_ENABLED: true` puts `crowdsec-bouncer@file` first
 in the `default@file` chain, the same switch skfenceha has. Deploy sksec first: the
-middleware is defined by sksec's `dynamic/sksec.yml`, and the bouncer fails closed, so
-every router on `default@file` then depends on it. `default-no-error-pages` (rendered with
+middleware is defined by sksec's `dynamic/sksec.yml`, so every router on `default@file` then
+depends on it (a missing middleware disables the router). What the bouncer does when the CrowdSec
+LAPI is unreachable is set by sksec: in plugin mode (the default) a failed pull keeps the last list
+and `BOUNCER_UPDATE_MAX_FAILURE: -1` never refuses traffic (fail open); only forwardauth mode, or a
+positive `BOUNCER_UPDATE_MAX_FAILURE`, fails closed. `default-no-error-pages` (rendered with
 `SHARED_CHAINS_ENABLED`) gets it too, in the same place, so the routes that keep raw status codes
-are still refused to a banned client; `default-no-crowdsec` and `dashboard-chain` never get it.
+are still refused to a banned client; `default-no-crowdsec`, `default-no-crowdsec-no-error-pages`
+(raw status codes and no bouncer, for apps that deliberately skip CrowdSec) and `dashboard-chain`
+never get it. Roll the edge out before the apps: an app's `-api` router that names
+`default-no-crowdsec-no-error-pages@file` before the edge defines it is disabled.
+
+**SSO API and CrowdSec**: the SSO login, OAuth and API router (`sksso-server-api`) always gets the
+bouncer through the default chains (`default-no-error-pages@file`), whatever opt-out the main router
+has. Two sksso settings replace that chain and can leave the bouncer out: `sksso.API_MIDDLEWARES`
+and a `sksso.router_middlewares` with no default chain in it. The bouncer is not forced there (a
+middleware the edge does not define would disable the router), so the sksso deploy prints a warning
+when CrowdSec is enabled and the rendered chain has no bouncer.
 Default `false` renders the chain exactly as before.
 
 **CrowdSec bouncer plugin**: `CROWDSEC_PLUGIN_ENABLED` (default `true`) installs the
