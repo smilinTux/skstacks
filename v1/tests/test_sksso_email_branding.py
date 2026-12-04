@@ -14,7 +14,7 @@ import yaml
 ROLE = Path(__file__).resolve().parents[1] / "ansible" / "optional" / "sksso"
 EMAIL = ROLE / "branding" / "_email"
 TASKS = ROLE / "tasks" / "branding.yml"
-PACKS = ["skworld", "nam"]
+PACKS = ["skworld"]
 # every template Authentik can send (EmailTemplates choices, OTP and test email)
 KINDS = ["password_reset", "account_confirmation", "email_otp", "invitation", "event_notification", "setup"]
 

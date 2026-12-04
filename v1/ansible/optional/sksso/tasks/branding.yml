@@ -1,8 +1,9 @@
-# sksso.branding (a pack name under branding/: "nam" or "skworld"): put the pack
+# sksso.branding (a pack name: "skworld" under branding/, or an instance pack, see
+# sksso.branding_dir below): put the pack
 # on shared storage so Authentik serves it. Authentik reads logo, favicon and
 # flow background from media/public/<pack>/ and email templates from
 # custom-templates/. A pack may omit templates/ and nextcloud-theming.sh (the
-# skworld pack has no nextcloud-theming.sh); both are skipped when absent. A pack
+# skworld pack has neither); both are skipped when absent. A pack
 # with email.yml also gets the shared email set (branding/_email, see below). This only copies files; applying them to the database is
 # the idempotent helper rendered next to the deploy script
 # (/var/data/<app>-<env>/apply-branding), run once after the stack is up.
@@ -82,7 +83,7 @@
 # notification, test) with the pack's brand values into custom-templates/email/,
 # where they override Authentik's stock email/*.html. apply_email.py, rendered
 # alongside, points the stages and notification transports at them; it runs from
-# the apply-email-branding helper (the skworld and nam apply-branding call it).
+# the apply-email-branding helper (a pack's apply-branding calls it last).
 - name: Check whether the pack ships email brand values
   stat:
     path: "{{ sksso_branding_src }}/email.yml"

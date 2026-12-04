@@ -1,0 +1,5 @@
+# Role vault skhostfw (optional). Placeholders only.
+skhostfw:
+  PUBLIC_TCP_PORTS: []          # [80, 443] in the direct profile
+  SSH_ALLOW_FROM: any           # any | tailnet
+  TAILNET_ENABLED: true         # = tailscale.enabled

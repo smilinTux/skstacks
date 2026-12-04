@@ -6,6 +6,27 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### sksso: the role ships one branding pack; an instance's own pack lives in its repo
+
+- The role shipped two packs under `branding/`. One of them was a single instance's own
+  brand (its logo, colours and wording), which does not belong in a public framework repo.
+  It is removed. `skworld` is the only pack in the role now; a pack that belongs to one
+  instance loads from that instance's repo through `sksso.branding_dir` (in the framework
+  since v2.26.27). The role's tasks, the pack layout and the helpers are unchanged, and the
+  README section "Instance packs" now also describes the two helpers a pack can bring
+  (`apply-branding.sh`, `nextcloud-theming.sh`).
+- **Instance action**: nothing to do when `sksso.branding` is unset or `skworld`, or when
+  `sksso.branding_dir` is already set. An instance that names any other pack and leaves
+  `sksso.branding_dir` empty must act BEFORE it pins this release: copy that pack's directory
+  from the release it runs today into its own repo (for example `branding/sksso/<pack>/`)
+  and set `sksso.branding_dir` to it (relative to the inventory dir, or absolute). Keep the
+  pack name: `media/public/<pack>/` and everything Authentik points at stay where they are,
+  so nothing visible changes. Without it the sksso deploy stops at the branding step with
+  "the pack dir ... does not exist (set sksso.branding_dir for an instance pack)". That is
+  before the stack is redeployed, but after the env files, settings and blueprint files on
+  shared storage were rewritten, so treat it as a half-applied deploy and run it again once
+  the setting is in place.
+
 ### CI: the skred secret scan reads only the commit under test
 
 - `gitleaks detect` defaults to `git log --all`, and the scan job fetches every branch
@@ -13,6 +34,11 @@ Each entry says what an instance must do, if anything.
   even one that only changed a CHANGELOG heading. The gitleaks adapter now passes
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
+
+### config template: starter profile for a single machine
+
+- `templates/config-repo/starter/` adds reference files for the starter estate: `estate.yml.example` (settings, schema 1, `tunnel` | `tailnet` | `direct`), `answers.yml.example`, a one-host inventory, `apps/hello.yml.example` (`traefik/whoami` pinned by tag and digest), a secrets example with separate Cloudflare API and ACME tokens, and plaintext examples of the role vaults (named `*.vault-example.yml`, so no encrypted siblings are needed). `CONFIG_SCHEMA` stays `1` and the multi-node layout is unchanged. Test: `scripts/tests/test_starter_template.py`. The published template repo must be regenerated and pushed by its owner, until then `config-template-drift` is red.
+- **Instance action**: none.
 
 ### skfence: opt-in SSO gate on the single-node edge
 

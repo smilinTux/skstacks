@@ -1,0 +1,22 @@
+# Role vault skdoor (optional). Placeholders only.
+skdoor:
+  MODE: tunnel                  # tunnel | dns
+  TUNNEL_SOURCE: api            # api | token
+  CLOUDFLARE_API_TOKEN: test-token-not-real
+  TUNNEL_TOKEN: ""
+  HOSTS:
+    - {name: sso.example.com, visibility: public}
+    - {name: traefik.example.com, visibility: private-sso}
+    - {name: hello.example.com, visibility: sso}
+  PRIVATE_ADDRESS_V4: ""        # the tailnet address, filled in after the tailscale step
+  PRIVATE_ADDRESS_V6: ""
+  PUBLIC_ADDRESS_V4: ""         # direct profile: 192.0.2.10 style address
+  PUBLIC_ADDRESS_V6: ""
+  DNS_PROXIED: false            # = cloudflare.dns_proxied, dns mode only
+  # Left at the role's defaults unless you override them in estate.yml (overrides.skdoor):
+  # TUNNEL_NAME: skdoor-<cluster_name>-prod
+  # ZONE: example.com
+  # ACCOUNT_ID: ""              # = cloudflare.account_id
+  # ORIGIN_SERVICE: https://skfence-prod_traefik:443
+  # ADOPT_DNS: false
+  # REPLICAS: 1

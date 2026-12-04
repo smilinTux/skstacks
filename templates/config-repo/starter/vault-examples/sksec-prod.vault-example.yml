@@ -1,0 +1,8 @@
+# Role vault sksec (core). Placeholders only.
+sksec:
+  # ALLOWLIST_CIDRS is deliberately truncated to loopback in this example (the
+  # scrub check rejects the private ranges). sk-estate renders the real vault and
+  # fills in the rest: the host's private ranges and the tailnet ranges.
+  ALLOWLIST_CIDRS: [127.0.0.0/8]
+  # tunnel profile only:
+  # BOUNCER_TRUSTED_PROXIES: [<cloud-public subnet>, <sksec subnet>, <door subnet>]
