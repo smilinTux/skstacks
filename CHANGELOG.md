@@ -14,6 +14,70 @@ Each entry says what an instance must do, if anything.
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
 
+### traefik: aliasHeadersStrategy on every entrypoint (GHSA-rf44-j88r-hh8c)
+
+- Traefik advisory GHSA-rf44-j88r-hh8c (ForwardAuth identity spoofing via dot-form header
+  alias): backends that derive variable names from header names (PHP, WSGI, CGI, nginx) read
+  `X_Auth_User`, `X.Auth.User` or `X!Auth!User` as `X-Auth-User`, so a client could spoof the
+  identity headers a forwardAuth middleware (Authentik) sets. Traefik v3.7.12+ has the
+  entrypoint option `http.aliasHeadersStrategy`, but its default `keep` does not protect and it
+  logs a startup warning for every entrypoint left without it.
+- skfence and skfenceha now render `http.aliasHeadersStrategy` on every entrypoint of every
+  static config: skfence `traefik.yml` (`web`, `websecure`, `metrics`), skfenceha
+  `traefik-worker.yml` (`web`, `websecure`, `ssh`, the `MAIL_ENTRYPOINTS` ones, `metrics`) and
+  the ACME master's `traefik.yml` (`websecure`, `metrics`). Existing `http:` blocks
+  (redirections, encodedCharacters, the DROP_FORWARDED_HEADERS middleware) are kept.
+- New knob per role, `skfence.ALIAS_HEADERS_STRATEGY` / `skfenceha.ALIAS_HEADERS_STRATEGY`:
+  `delete` (default; drops every request header whose name has a character other than a
+  letter, digit or dash, so legitimate `X_Request_Id` style headers are dropped too), `reject`
+  (400) or `keep` (the old behavior). Any other value fails the play right after the vault
+  loads. The deprecated `underscoreHeadersStrategy` is never set. Both READMEs document it.
+- Tests: `v1/tests/test_traefik_alias_headers_strategy.py` (every static entrypoint carries the
+  knob value, every static config in the tree is covered, existing `http:` keys survive, the
+  validation through `ansible-playbook`, the default Traefik image is v3.7.12 or later);
+  `test_skfence_timeouts.py` ignores the new lines in its byte-identical comparison.
+- **Instance action**: none required; the next skfence/skfenceha deploy restarts Traefik onto
+  the new static config. Set `ALIAS_HEADERS_STRATEGY: keep` only if an app behind the edge
+  relies on underscore or dotted header names. An instance pinning `TRAEFIK_IMAGE` below
+  v3.7.12 must move to v3.7.12 or later first (older Traefik does not know the option).
+
+### sksec: CrowdSec 1.8.2
+
+- The default `crowdsec` image moves from `crowdsecurity/crowdsec:v1.6.11` to
+  `crowdsecurity/crowdsec:v1.8.2@sha256:65b74942f7e7ed5c60fde4ac15fc4ba715904c398c8b16dd451f4907d90347d4`
+  (the multi-arch OCI index: amd64, arm64, arm v6/v7, 386). LAPI migrates its SQLite schema on
+  the first start. The 1.7 requirement of a volume on `/var/lib/crowdsec/data/` is met (sksec
+  always bind-mounts it), and the `cscli dashboard` command 1.7 removed was never used. The
+  service stays one stop-first replica. README: new "CrowdSec image" section. The skpatch
+  patched-image override for v1.6.11 no longer matches and is left to the next generated
+  `skpatch_patched_images.yml` run.
+- **Instance action**: none required; the next sksec deploy pulls 1.8.2 and restarts crowdsec
+  (plugin mode keeps the last decision list meanwhile). Back up the LAPI db
+  (`CROWDSEC_DB_PATH`) before it if a rollback to 1.6.x must stay possible. An instance that
+  pins `sksec.CROWDSEC_IMAGE` keeps its pin.
+
+### skmesh: NetBird management trusts forwarded client IPs only from the Traefik overlay
+
+- `management.json` rendered `ReverseProxy.TrustedPeers: ["0.0.0.0/0"]`, so management took
+  `X-Forwarded-For` / `X-Real-Ip` from any client (for example one connecting straight to the
+  published gRPC port 33073) and let it claim any connection IP. NetBird's upgrade notes
+  ("reverseProxy.trustedPeers", after v0.79, where an empty list also means every source) say
+  to set both `trustedHTTPProxies` and `trustedPeers` to the reverse proxy's network.
+- `TrustedPeers` and `TrustedHTTPProxies` now default to the `cloud-public-<env>` subnet from
+  the play's network list (`172.16.200.0/24` prod, `172.16.202.0/24` dev), the overlay the
+  Traefik routers reach management on; `TrustedHTTPProxiesCount` stays 0. New
+  `skmesh.TRUSTED_PROXIES` (list of CIDRs) replaces it; the play refuses an empty result,
+  non-CIDR entries and any `/0`.
+- README: new "Reverse proxy trust" section. The "Traefik middlewares" paragraph said the
+  bouncer fails closed; since v2.26.39 `crowdsec-bouncer@file` is the plugin, fail-open by
+  default (`BOUNCER_UPDATE_MAX_FAILURE: -1`), and only `forwardauth` mode fails closed. Bans
+  still apply to peers, so the `sksec.ALLOWLIST_CIDRS` advice stays.
+- Tests: `v1/tests/test_skmesh_reverse_proxy_trust.py`.
+- **Instance action**: none required; the next skmesh deploy restarts management with the
+  restricted trust. If `cloud-public-<env>` was created with a subnet other than the default,
+  or the estate sits behind a tunnel or CDN, set `skmesh.TRUSTED_PROXIES` (README, "Reverse
+  proxy trust").
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
