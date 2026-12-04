@@ -36,9 +36,44 @@ http:
           # default rides out a crowdsec restart (stop-first) without 403s.
           updateMaxFailure: {{ sksec.BOUNCER_UPDATE_MAX_FAILURE | default(-1, true) | int }}
           streamStartupBlock: true
+{% if sksec.APPSEC_ENABLED | default(false) | bool %}
+          # No CAPI or captcha here: the LAPI already carries the community
+          # blocklist. sksec.APPSEC_ENABLED: every request is also sent to the
+          # CrowdSec AppSec (WAF) component in the crowdsec service (same
+          # host as the LAPI, port 7422, same bouncer key, which the plugin
+          # reuses when no AppSec key is set) and refused when a rule matches.
+          crowdsecAppsecEnabled: true
+          crowdsecAppsecHost: "{{ (sksec.CROWDSEC_AGENT_HOST | default('sksec-' ~ sksec.APP_ENV ~ '_crowdsec:8080', true)).split(':')[0] }}:7422"
+          # Fail open, like updateMaxFailure -1 above. The plugin's own
+          # defaults are all true (fail closed): a crowdsec restart
+          # (stop-first) or an AppSec error would then 403 every request.
+          # - FailureBlock: AppSec answered something other than 200 or a
+          #   rule's 403 (a 401 for a key it does not know yet, a 500).
+          # - UnreachableBlock: AppSec did not answer (crowdsec restarting,
+          #   timeout after httpTimeoutSeconds, 502/503/504).
+          # - UnreadableBodyBlock: an HTTP/2 or HTTP/3 POST, PUT or PATCH with
+          #   no Content-Length (a streamed upload); its body cannot be read
+          #   ahead, so it is checked on its headers alone instead of refused.
+          crowdsecAppsecFailureBlock: false
+          crowdsecAppsecUnreachableBlock: false
+          crowdsecAppsecUnreadableBodyBlock: false
+{% set _sksec_body_limit = sksec.APPSEC_BODY_LIMIT | default(none) %}
+{% if _sksec_body_limit is not none and _sksec_body_limit | string | length > 0 %}
+          # sksec.APPSEC_BODY_LIMIT: bytes of each request body sent to
+          # AppSec (0 sends none). Only that prefix is held in memory; the
+          # rest streams through untouched.
+          crowdsecAppsecBodyLimit: {{ sksec.APPSEC_BODY_LIMIT | int }}
+{% else %}
+          # sksec.APPSEC_BODY_LIMIT unset: the plugin's default applies, the
+          # first 10 MiB of a body is sent to AppSec and only that prefix is
+          # held in memory; the rest streams through untouched. Large uploads
+          # are never buffered whole.
+{% endif %}
+{% else %}
           # No CAPI, captcha or AppSec here: the LAPI already carries the
           # community blocklist, and sksec runs no AppSec component.
           crowdsecAppsecEnabled: false
+{% endif %}
 {% if sksec.BOUNCER_TRUSTED_PROXIES | default([], true) | length > 0 %}
           # Same trust as the forwardauth bouncer's TRUSTED_PROXIES: the client
           # address comes from X-Forwarded-For only when the peer is one of
