@@ -168,8 +168,8 @@ def test_present_with_global_allow_actions_true_adds_the_action_lines(tmp_path):
 
 
 def test_custom_provision_user_name_is_used_in_the_rule(tmp_path):
-    text = sudoers(tmp_path, {"SSH_PUBLIC_KEY": PUBKEY, "PROVISION_USER": "skpatch-nam"})
-    assert "skpatch-nam ALL=(root) NOPASSWD:" in text
+    text = sudoers(tmp_path, {"SSH_PUBLIC_KEY": PUBKEY, "PROVISION_USER": "skpatch-acme"})
+    assert "skpatch-acme ALL=(root) NOPASSWD:" in text
     assert "skpatch-ro" not in text
 
 

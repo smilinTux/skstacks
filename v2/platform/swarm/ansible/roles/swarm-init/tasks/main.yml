@@ -9,7 +9,7 @@
   changed_when: false
 
 # The overlay pool. Docker's own default is 10.0.0.0/8, which overlaps estate
-# LANs and mesh ranges (nam's LAN is 10.0.0.0/24; meshes use 10.250-10.255).
+# LANs and mesh ranges (a 10.x LAN is common; meshes use 10.250-10.255).
 # Only `swarm init` can set it; an existing swarm keeps the pool it was born with.
 - name: Initialize Docker Swarm
   ansible.builtin.command: >

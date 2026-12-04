@@ -45,6 +45,17 @@ Each entry says what an instance must do, if anything.
   from loopback or the LAN), the dashboard stays reachable through it and the play cannot
   warn, so set a hash or use `sso`.
 
+### scripts: one instance's Windmill ops scripts leave the framework
+
+- `v1/scripts/windmill-ops/` held one instance's own alert scripts and policy (its chat rooms,
+  their tokens and the people in them), which do not belong in a public framework repo. They
+  are removed; the skmesh README section "Pending-approval alerts" now describes what such a
+  job needs without naming any instance. Comments and test fixtures that named an estate, its
+  LAN range or a person are reworded. No role, template or default changes, and no rendered
+  output changes.
+- **Instance action**: none for deploys (nothing in the framework ran these scripts). An
+  instance that copied them from `v1/scripts/windmill-ops/` keeps its own copy in its repo.
+
 ### sksso: the role ships one branding pack; an instance's own pack lives in its repo
 
 - The role shipped two packs under `branding/`. One of them was a single instance's own
@@ -641,7 +652,7 @@ redeploy sksso before skai.
 
 - Swarm creates a `<stack>_default` overlay for any service that names no network, and takes its
   subnet from the swarm's address pool. Docker's default pool is 10.0.0.0/8, which overlaps the
-  estate LANs and meshes: on nam, `skfenceha-prod_default` got 10.0.0.0/24, the nam LAN itself.
+  estate LANs and meshes: on one estate, `skfenceha-prod_default` got the estate's own LAN range.
 - skfenceha `traefik-certs-watch` gets its own `internal` overlay `certs-watch` with a pinned
   subnet (172.16.209.0/28 prod, .16/28 staging, .32/28 dev; `skfenceha.CERTS_WATCH_SUBNET`
   overrides it). It still reaches nothing, as before, and Swarm refuses the `none` network.

@@ -1,13 +1,13 @@
 """skhub Talk TURN server domain override (skhub.TURN_DOMAIN).
 
-NAM relays Talk's TURN/STUN through nor's eturnal (a Chef-approved cross-cluster
-exception: NAM's own ingress blocks inbound 3478 at the ISP). Before this knob,
+An instance whose own ingress cannot take inbound 3478 (blocked at the ISP) can
+relay Talk's TURN/STUN through another cluster's eturnal. Before this knob,
 the "Configure Talk signaling and TURN servers in Nextcloud" task always
 registered the local skhub hostname as the TURN server
 (`skhub.{{ CLUSTERNAME }}.{{ DOMAIN }}:3478`), with no way to point Nextcloud's
 `turn_servers` config at a different TURN host while still rendering that
-instance's own `turn_secret` (which, for NAM, is set to the remote cluster's
-TURN secret rather than a value NAM's own eturnal uses).
+instance's own `turn_secret` (which, in that case, is set to the remote cluster's
+TURN secret rather than a value the local eturnal uses).
 
 skhub.TURN_DOMAIN (optional, default unset): overrides the TURN server
 hostname advertised to Nextcloud. Default (unset) renders exactly as before

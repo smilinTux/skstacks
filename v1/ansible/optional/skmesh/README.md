@@ -409,26 +409,23 @@ gateway, and an alert per link state change. Measured: a live bridge withdrawn u
 0 of 600 pings. Full pattern, failure matrix and failover drill:
 [docs/ha-estate-links.md](docs/ha-estate-links.md). Code: `src/estate-link/`.
 
-## Pending-approval alerts (NAM)
+## Pending-approval alerts
 
-NAM keeps `extra_user_approval_required` true, so a new SSO user lands as `pending_approval` until someone approves
-them at `https://<skmesh-host>/team/users`. A Windmill job tells Talk when that happens.
+With `extra_user_approval_required` true, a new SSO user lands as `pending_approval` until someone approves them at
+`https://<skmesh-host>/team/users`. An instance can watch for that with a small scheduled job (Windmill, cron, anything)
+that reads `GET /api/users` and posts newly pending users to a chat room. The framework does not ship such a job: the
+room, its token and the people in it are the instance's own, so the script lives in the instance repo.
 
-- Service user: `svc-pending-approvals`, role `auditor` (read-only, enough for `GET /api/users`), created 2026-10-18.
-  There was no owner session, so the user and its personal access token were inserted into the NetBird Postgres
-  (`users`, `personal_access_tokens`) following NetBird's own code: PAT = `nbp_` + 30 char base62 secret + 6 char
-  base62 crc32 of the secret, stored as `base64(sha256(plain))`, expiry 365 days (2027-10-18). Management reads
-  these from the store, so no restart was needed. To rotate, repeat that with a new token row and update both copies.
-- Base URL: plain Windmill variable `f/ops/skmesh_base_url` (the skmesh public URL, no path); the script holds no hostname.
-- Token storage (names only): Windmill secret variable `f/ops/skmesh_api_token` (workspace `fwe`) and skvault entry
-  `NAM_SKMESH_API_TOKEN`. API header is `Authorization: Token <pat>`.
-- Job: `v1/scripts/windmill-ops/skmesh_pending_approvals.py` is Windmill script `f/ops/skmesh_pending_approvals`,
-  schedule every 5 minutes (UTC cron `0 */5 * * * *`). It posts once per newly pending user through `f/ops/notify`
-  (with `room="NAM Admin"`, see `v1/scripts/windmill-ops/ALERT-POLICY.md`), one reminder after 24 hours, and drops the user
-  from state (`f/ops/skmesh_pending_state`) once approved, blocked or deleted. Args: `dry_run`, `test` (posts a fake
-  user message, no state).
-- Failures: schedule `on_failure` runs `f/ops/skmesh_on_failure` (`v1/scripts/windmill-ops/skmesh_on_failure.py`),
-  at most one post per hour (`f/ops/skmesh_failure_last`).
+What the job needs:
+
+- A read-only service user (role `auditor` is enough for `GET /api/users`) and its personal access token, sent as
+  `Authorization: Token <pat>`. Keep the token in the instance vault and the job's secret store, never in the repo.
+  If there is no owner session to create the token from the dashboard, NetBird's own code defines the format:
+  PAT = `nbp_` + 30 char base62 secret + 6 char base62 crc32 of the secret, stored as `base64(sha256(plain))`, with an
+  expiry. Management reads these from the store, so inserting a row needs no restart.
+- The skmesh public URL as configuration, not a literal in the script.
+- State, so it posts once per newly pending user (plus, if wanted, one reminder later) and forgets a user once they
+  are approved, blocked or deleted, and a failure handler that posts at most once an hour.
 
 ## Upgrading Postgres to 18
 

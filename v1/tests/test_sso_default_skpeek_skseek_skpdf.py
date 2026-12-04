@@ -113,8 +113,8 @@ def test_never_duplicated_when_the_chain_already_has_it(svc, over):
 
 @pytest.mark.parametrize("svc", SERVICES)
 def test_custom_sso_middleware(svc):
-    assert chain(svc, SSO_MIDDLEWARE="authentik-nam@file")[-1] == "authentik-nam@file"
-    assert SSO not in chain(svc, SSO_MIDDLEWARE="authentik-nam@file")
+    assert chain(svc, SSO_MIDDLEWARE="authentik-acme@file")[-1] == "authentik-acme@file"
+    assert SSO not in chain(svc, SSO_MIDDLEWARE="authentik-acme@file")
 
 
 @pytest.mark.parametrize("svc", SERVICES)

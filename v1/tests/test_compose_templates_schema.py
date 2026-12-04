@@ -316,8 +316,8 @@ def check_swarm(doc, errors):
         if uses_default and not _default_network_pinned(doc) and not svc.get("network_mode"):
             errors.append(
                 f"service {name}: joins the implicit stack default network, which Swarm allocates "
-                "from its 10.0.0.0/8 pool and can collide with an estate LAN (nam's skfenceha "
-                "default network took 10.0.0.0/24); list its networks explicitly"
+                "from its 10.0.0.0/8 pool and can collide with an estate LAN (one estate's skfenceha "
+                "default network took its LAN range); list its networks explicitly"
             )
 
         check_labels(name, "service", svc, "labels", errors)
