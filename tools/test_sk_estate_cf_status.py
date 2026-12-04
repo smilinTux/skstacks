@@ -54,20 +54,24 @@ def cf_api_output(monkeypatch, tmp_path, status=None, token=None):
         monkeypatch.setenv("CF_API_TOKEN", token)
     else:
         monkeypatch.delenv("CF_API_TOKEN", raising=False)
-    if status is not None:
-        monkeypatch.setattr(cf.Door, "report_status", lambda self: setattr(self, "status", status))
+    if status is not None:  # a healthy status needs the Cloudflare API: stand in for the door, keep the real printer
         monkeypatch.setattr(cf, "load_spec", lambda p: {})
-        monkeypatch.setattr(cf, "Door", _door_with(cf.Door))
+        monkeypatch.setattr(cf, "Door", _door_with(status))
     out = io.StringIO()
     cf.run(["status", "--spec", str(spec), "--record", str(tmp_path / "record.json")], out=out)
     return out.getvalue()
 
 
-def _door_with(real):
-    class FakeDoor(real):
+def _door_with(status):
+    class FakeDoor:
+        changed, actions, tunnel_id, warnings, connector_token = False, [], "tid", [], ""
+
         def __init__(self, *a, **kw):
-            self.changed, self.actions, self.tunnel_id, self.warnings = False, [], "tid", []
-            self.status, self.connector_token = {}, ""
+            self.status = status
+
+        def report_status(self):
+            pass
+
     return FakeDoor
 
 
