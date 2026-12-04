@@ -26,7 +26,7 @@ FALLBACK = ["127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0
 TAILNET = ["198.51.100.0/24", "2001:db8:100::/48"]
 DROP = ["X-Forwarded-Host", "X-Forwarded-Uri", "X-Forwarded-Method", "X-Forwarded-Prefix",
         "X-Forwarded-Port", "X-Forwarded-Server", "X-Real-Ip"]
-SHARED_CHAINS = ["default-no-crowdsec", "default-no-error-pages", "error-pages-all",
+SHARED_CHAINS = ["default-no-crowdsec", "default-no-error-pages", "default-no-crowdsec-no-error-pages", "error-pages-all",
                  "large-upload-buffering", "upload-chain", "upload-chain-no-crowdsec",
                  "skport-headers", "skai-headers", "skai-chain"]
 DASHBOARD_ROUTERS = ["dashboard", "dashboard-redirect-http", "dashboard-redirect-https"]

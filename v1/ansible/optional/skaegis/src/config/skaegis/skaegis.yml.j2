@@ -248,8 +248,9 @@ services:
     4xx/5xx for an HTML page and replays the ORIGINAL method there. This router sends `/api/`
     through the same chain (SSO_MIDDLEWARE included) with each error-pages-bearing chain swapped
     for its no-error-pages form. skaegis.API_MIDDLEWARES replaces the derived chain whole (put
-    the SSO middleware in it yourself). Note default@file's optional IP allowlist and CrowdSec
-    are not part of default-no-error-pages@file: set API_MIDDLEWARES if the main chain relies on them. #}
+    the SSO middleware in it yourself). Note default@file's optional IP allowlist is not part of
+    default-no-error-pages@file: set API_MIDDLEWARES if the main chain relies on it. default-no-crowdsec@file
+    maps to default-no-crowdsec-no-error-pages@file, so a CrowdSec opt-out carries over. #}
 {% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-crowdsec-no-error-pages@file', 'upload-chain@file': 'large-upload-buffering@file,default-security-headers@file', 'upload-chain-no-crowdsec@file': 'large-upload-buffering@file,default-security-headers@file', 'skai-chain@file': 'skai-headers@file,gzip@file', 'error-pages@file': '', 'error-pages-all@file': ''} %}
 {% set _api_mw = [] %}
 {% for _m in (ska_middlewares | default('', true)).split(',') %}

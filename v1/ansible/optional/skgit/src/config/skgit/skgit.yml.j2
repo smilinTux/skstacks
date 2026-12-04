@@ -96,8 +96,10 @@ services:
     of Forgejo's JSON error (a failed PR merge read as a proxy block), and git
     and LFS clients lost their real error text. This router sends /api/ and the
     git smart-HTTP and LFS paths through the same chain with each
-    error-pages-bearing chain swapped for default-no-error-pages@file, so
-    CrowdSec, rate limit and security headers stay. Priority 150 sits below
+    error-pages-bearing chain swapped for its no-error-pages form (default@file to
+    default-no-error-pages@file, default-no-crowdsec@file to
+    default-no-crowdsec-no-error-pages@file, so an opt-out carries over), so the
+    rate limit and security headers stay. Priority 150 sits below
     runner-rpc (200) and above registry (100). skgit.API_MIDDLEWARES replaces
     the derived chain (set it when your main chain relies on default@file's
     ipwhitelist, which default-no-error-pages@file does not carry). #}
