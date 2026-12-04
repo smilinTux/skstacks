@@ -73,19 +73,37 @@ is unconditional (always on) in skfence's own dynamic-middlewares template;
 there is no `RATE_LIMIT_ENABLED` toggle here (that knob only exists on
 skfenceha).
 
+**Dashboard protection (default)**: the Traefik dashboard and API (`/dashboard/`, `/api`)
+always carry a gate. With `DASHBOARD_AUTH_MODE` unset (`legacy`):
+
+1. `DASHBOARD_AUTH_HASH` set (`htpasswd -nbB user password`): basic auth, realm
+   `TraefikDashboard`, exactly as before.
+2. No hash: LAN only. An `ipAllowList` (`traefikAuth@file`) admits
+   `DASHBOARD_FALLBACK_ALLOW_CIDRS` (default loopback and the RFC 1918 ranges; add a
+   tailnet or VPN range here to reach the dashboard over it) and answers 403 to everyone
+   else. This is what skfenceha does for the same case since 2026-11-09. Until v2.26.40
+   skfence rendered an empty chain here, so an estate that never set the hash served its
+   dashboard and API to anyone who could reach the edge.
+
+There is no setting that brings the open dashboard back (skfenceha has none either). To
+keep reaching it from outside the default ranges, set a hash, use `DASHBOARD_AUTH_MODE:
+sso` (below), or list your own client ranges in `DASHBOARD_FALLBACK_ALLOW_CIDRS`. Behind
+a tunnel or proxy on a private network the allow list also admits the connector, so the
+play prints a warning (it does not refuse the legacy default); see the warning below.
+
 **SSO gate (opt-in)**: skfence can put [sksso](../../optional/sksso/README.md) (Authentik)
 in front of apps and its own dashboard on a single node, with the same middlewares
 skfenceha has. Every knob below defaults to what skfence rendered before it existed, so
 an instance that sets none of them renders byte-identical (a test compares the templates
-with a frozen copy of the old ones).
+with a frozen copy of the old ones, with the one intended change above applied to it).
 
 | Key | Default | Effect |
 |---|---|---|
 | `SSO_MIDDLEWARE_ENABLED` | `false` | Renders `authentik@file`, the forwardAuth middleware to `http://sksso-<env>_server:9000/outpost.goauthentik.io/auth/traefik` (`trustForwardHeader: true`, the `X-authentik-*` response headers), copied from skfenceha. A router that names it is gated by SSO. Needs sksso on the same env. |
-| `DASHBOARD_AUTH_MODE` | unset = `legacy` | `legacy`: as before (basic auth from `DASHBOARD_AUTH_HASH`, or an open dashboard when the hash is empty). `sso`: the dashboard and API carry `DASHBOARD_SSO_MIDDLEWARE` and nothing else. `basic`: basic auth from `DASHBOARD_AUTH_HASH` with realm `DASHBOARD_AUTH_REALM`, or the `lan` allow list when the hash is empty. `lan`: only `DASHBOARD_FALLBACK_ALLOW_CIDRS` get in, everyone else gets 403. Same semantics as skfenceha. |
+| `DASHBOARD_AUTH_MODE` | unset = `legacy` | `legacy`: basic auth from `DASHBOARD_AUTH_HASH`, or the `lan` allow list when the hash is empty (an open dashboard before v2.26.40). `sso`: the dashboard and API carry `DASHBOARD_SSO_MIDDLEWARE` and nothing else. `basic`: basic auth from `DASHBOARD_AUTH_HASH` with realm `DASHBOARD_AUTH_REALM`, or the `lan` allow list when the hash is empty. `lan`: only `DASHBOARD_FALLBACK_ALLOW_CIDRS` get in, everyone else gets 403. Same semantics as skfenceha. |
 | `DASHBOARD_SSO_MIDDLEWARE` | `authentik@file` | The middleware `sso` mode attaches. With the default, the play refuses `sso` unless `SSO_MIDDLEWARE_ENABLED: true`, because Traefik disables a router whose middleware does not exist. |
 | `DASHBOARD_AUTH_REALM` | `TraefikDashboard` | Basic-auth realm in `basic` mode; empty omits it. |
-| `DASHBOARD_FALLBACK_ALLOW_CIDRS` | loopback and RFC 1918 | Allow list for `lan`, and for `basic` without a hash. |
+| `DASHBOARD_FALLBACK_ALLOW_CIDRS` | loopback and RFC 1918 | Allow list for `lan`, and for `basic` or `legacy` (the default) without a hash. |
 | `DASHBOARD_CLIENT_CIDRS` | `[]` | Non-empty: the `dashboard`, `dashboard-redirect-http` and `dashboard-redirect-https` rules get `&& (ClientIP(...) \|\| ...)`, so only those client addresses match (for example the tailnet ranges). `ClientIP` reads the connection's remote address, never `X-Forwarded-For`. |
 | `PRIVATE_CLIENT_CIDRS` | `[]` | Non-empty: renders `private-allowlist@file`, an `ipAllowList` with no IP strategy (remote address only), for routers that must only answer those clients. |
 | `DROP_FORWARDED_HEADERS` | `[]` | Header names removed on the `websecure` entrypoint, before any router or router middleware (forward-auth included) sees the request (`drop-forwarded-headers@file`). Use it with `TRUSTED_PROXIES` behind a tunnel or CDN. |
@@ -117,10 +135,15 @@ overlay subnets, so the play refuses:
 These checks only apply once one of the new knobs is set: an instance that sets
 `TRUSTED_PROXIES` and nothing else deploys as before. With a client range or a `lan`
 style dashboard set, every entry of `TRUSTED_PROXIES` must be a valid address or CIDR.
+The legacy default without a hash uses the same allow list but is only warned about, not
+refused, so an existing estate keeps deploying: the play prints `WARNING: the dashboard
+has no DASHBOARD_AUTH_HASH ...` naming the overlap. Such an estate's dashboard is still
+reachable through the tunnel or proxy until it acts on the warning.
 
-`lan` and hashless `basic` also admit anything relayed from loopback or the LAN (a
-host-installed cloudflared or nginx, a LAN reverse proxy not in `TRUSTED_PROXIES`), which
-the play cannot see: behind such a relay use `sso` or `basic` with a hash.
+`lan`, hashless `basic` and hashless `legacy` (the default) also admit anything relayed
+from loopback or the LAN (a host-installed cloudflared or nginx, a LAN reverse proxy not
+in `TRUSTED_PROXIES`), which the play cannot see: behind such a relay use `sso` or
+`basic` with a hash.
 
 A single-node estate behind a tunnel, gated by sksso (`<door subnet>` is the tunnel
 connector's own overlay; the tailnet ranges are the address ranges your tailnet hands

@@ -109,10 +109,87 @@ def test_sso_middleware_values_outside_the_rule_render_nothing(value):
 AUTH = "admin:$2y$05$fakefakefakefakefakefake"
 
 
+# Since v2.26.40 the legacy default without a hash is LAN only, as skfenceha
+# since 2026-11-09 (it was an open dashboard and API before).
+LEGACY_SPELLINGS = [{}, {"DASHBOARD_AUTH_MODE": "legacy"}, {"DASHBOARD_AUTH_MODE": ""},
+                    {"DASHBOARD_AUTH_MODE": None}]
+# A null hash is not "no hash": the template has always compared with '' only
+# (default('') does not replace None), so a null DASHBOARD_AUTH_HASH renders
+# basic auth with a single user that has no colon ('None' in plain Jinja, ''
+# under Ansible). Traefik rejects that middleware and disables the dashboard
+# router: disabled, not open. This
+# change keeps it as it was; test_null_hash_renders_a_user_traefik_rejects pins
+# it, so a future default('', true) is a deliberate change.
+NO_HASH = [{}, {"DASHBOARD_AUTH_HASH": ""}]
+
+
 @pytest.mark.parametrize("env", ENVS)
-def test_mode_unset_keeps_legacy_open_dashboard_without_a_hash(env):
-    assert routers(env)["dashboard"]["middlewares"] == ["dashboard-chain@file"]
-    assert mws(env)["traefikAuth"] == {"chain": {"middlewares": []}}
+def test_null_hash_renders_a_user_traefik_rejects(env):
+    auth = mws(env, DASHBOARD_AUTH_HASH=None)["traefikAuth"]
+    assert auth == {"basicAuth": {"users": ["None"], "realm": "TraefikDashboard"}}
+    # htpasswd users are user:hash; one with no colon is refused by Traefik
+    assert all(":" not in u for u in auth["basicAuth"]["users"])
+    assert routers(env, DASHBOARD_AUTH_HASH=None)["dashboard"]["middlewares"] == [
+        "dashboard-chain@file", "traefikAuth@file"]
+
+
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("mode", LEGACY_SPELLINGS)
+@pytest.mark.parametrize("hash_", NO_HASH)
+def test_mode_unset_without_a_hash_is_lan_only(env, mode, hash_):
+    k = {**mode, **hash_}
+    assert routers(env, **k)["dashboard"]["middlewares"] == ["dashboard-chain@file", "traefikAuth@file"]
+    assert mws(env, **k)["traefikAuth"] == {"ipAllowList": {"sourceRange": FALLBACK}}
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_mode_unset_without_a_hash_is_never_open(env):
+    m = mws(env)
+    assert "chain" not in m["traefikAuth"]
+    src = m["traefikAuth"]["ipAllowList"]["sourceRange"]
+    assert not any(c.startswith("0.0.0.0") or c.endswith("/0") for c in src)
+    # the redirect routers carry no gate (they only redirect to /dashboard/),
+    # every router that serves api@internal does
+    for name, r in routers(env).items():
+        if r.get("service") == "api@internal":
+            assert "traefikAuth@file" in r["middlewares"], name
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_mode_unset_without_a_hash_matches_skfenceha(env):
+    """Mirrors skfenceha's hashless dashboard: the same allow list, the same
+    fallback CIDRs and the same override knob."""
+    assert mws(env)["traefikAuth"] == ha_mws(env, DASHBOARD_AUTH_MODE="lan")["traefikAuth"]
+    own = ["192.0.2.0/24", "2001:db8::/32"]
+    assert (mws(env, DASHBOARD_FALLBACK_ALLOW_CIDRS=own)["traefikAuth"]
+            == ha_mws(env, DASHBOARD_AUTH_MODE="lan", DASHBOARD_FALLBACK_ALLOW_CIDRS=own)["traefikAuth"]
+            == {"ipAllowList": {"sourceRange": own}})
+
+
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("value", [None, []])
+def test_mode_unset_empty_fallback_list_uses_the_default(env, value):
+    """An empty or null DASHBOARD_FALLBACK_ALLOW_CIDRS is the default list,
+    never an empty sourceRange (which Traefik would read as "deny all"
+    differently across versions) and never open."""
+    assert mws(env, DASHBOARD_FALLBACK_ALLOW_CIDRS=value)["traefikAuth"] == {
+        "ipAllowList": {"sourceRange": FALLBACK}}
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_mode_unset_without_a_hash_and_client_cidrs_keeps_both_gates(env):
+    r = routers(env, DASHBOARD_CLIENT_CIDRS=TAILNET)["dashboard"]
+    assert r["middlewares"] == ["dashboard-chain@file", "traefikAuth@file"]
+    assert "ClientIP(`198.51.100.0/24`)" in r["rule"]
+    assert mws(env, DASHBOARD_CLIENT_CIDRS=TAILNET)["traefikAuth"] == {"ipAllowList": {"sourceRange": FALLBACK}}
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_mode_unset_with_a_hash_is_unchanged(env):
+    assert routers(env, DASHBOARD_AUTH_HASH=AUTH)["dashboard"]["middlewares"] == [
+        "dashboard-chain@file", "traefikAuth@file"]
+    m = mws(env, DASHBOARD_AUTH_HASH=AUTH, DASHBOARD_FALLBACK_ALLOW_CIDRS=["192.0.2.0/24"])
+    assert m["traefikAuth"] == {"basicAuth": {"users": [AUTH], "realm": "TraefikDashboard"}}
 
 
 @pytest.mark.parametrize("env", ENVS)

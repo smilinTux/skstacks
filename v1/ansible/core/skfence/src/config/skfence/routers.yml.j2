@@ -30,11 +30,9 @@ http:
         - websecure
       middlewares:
         - dashboard-chain@file
-{% if dashboard_auth_mode == 'legacy' %}
-{% if skfence.DASHBOARD_AUTH_HASH | default('') != '' %}
-        - traefikAuth@file
-{% endif %}
-{% elif dashboard_auth_mode == 'sso' %}
+{# Every mode but sso uses traefikAuth@file: basic auth with a hash, the
+   LAN allow list without one (legacy too, since v2.26.40). #}
+{% if dashboard_auth_mode == 'sso' %}
         - {{ skfence.DASHBOARD_SSO_MIDDLEWARE | default('authentik@file', true) }}
 {% else %}
         - traefikAuth@file

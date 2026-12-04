@@ -11,7 +11,7 @@
 #   - skfence.ACME_ENABLED / CLOUDFLARE_EMAIL / vault_skfence_cloudflare_dns_token
 #     (only when ACME_ENABLED is true; otherwise Traefik's own self-signed
 #     certificate is used)
-#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty disables dashboard auth)
+#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty: LAN-only dashboard)
 #
 # For multi-node HA, this framework does not (yet) publish an HA variant.
 

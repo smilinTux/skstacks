@@ -210,6 +210,15 @@ roles' labels name, `DROP_FORWARDED_HEADERS` strips forged forwarded headers on
 extra overlays and `SKAPP_ROUTES_ENABLED` reserves `skapp-*.yml`. All default off;
 the README has the table and an example.
 
+**Dashboard default**: with no `DASHBOARD_AUTH_HASH` and no `DASHBOARD_AUTH_MODE`
+the dashboard and API are LAN only (`DASHBOARD_FALLBACK_ALLOW_CIDRS`, default
+loopback and RFC 1918), as on skfenceha; until v2.26.40 they were open. Set a
+hash, `DASHBOARD_AUTH_MODE: sso`, or your own client ranges in
+`DASHBOARD_FALLBACK_ALLOW_CIDRS` to reach it from elsewhere. Behind a
+host-installed tunnel or a LAN reverse proxy (cloudflared or nginx on the host,
+relaying from loopback or the LAN), the dashboard stays reachable through it and
+the play cannot warn, so set a hash or use `sso`.
+
 ### skfenceha
 
 The HA alternative to skfence for multi-manager clusters: a dedicated

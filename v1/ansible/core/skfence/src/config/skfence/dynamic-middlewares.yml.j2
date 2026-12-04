@@ -2,28 +2,22 @@
 # This file is managed by Ansible - do not edit manually.
 
 {# skfence.DASHBOARD_AUTH_MODE: unset or legacy (default) | sso | basic | lan.
-   legacy renders exactly what skfence always rendered (basic auth from
-   DASHBOARD_AUTH_HASH, or an empty chain when the hash is empty). sso, basic
-   and lan are skfenceha's three modes. Same expression as routers.yml.j2. #}
+   legacy is basic auth from DASHBOARD_AUTH_HASH (realm TraefikDashboard,
+   as skfence always rendered it) and, when the hash is empty, the LAN allow
+   list below, as skfenceha does since 2026-11-09. Until v2.26.40 legacy with
+   no hash rendered an empty chain: an open dashboard and API. sso, basic and
+   lan are skfenceha's three modes. Same expression as routers.yml.j2. #}
 {% set dashboard_auth_mode = skfence.DASHBOARD_AUTH_MODE | default('legacy', true) %}
 {% set sso_middleware_on = (skfence.SSO_MIDDLEWARE_ENABLED | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
 {% set shared_chains_on = (skfence.SHARED_CHAINS_ENABLED | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
 http:
   middlewares:
-{% if dashboard_auth_mode == 'legacy' %}
-{% if skfence.DASHBOARD_AUTH_HASH | default('') != '' %}
+{% if dashboard_auth_mode == 'legacy' and skfence.DASHBOARD_AUTH_HASH | default('') != '' %}
     traefikAuth:
       basicAuth:
         users:
           - '{{ skfence.DASHBOARD_AUTH_HASH }}'
         realm: "TraefikDashboard"
-{% else %}
-    # No dashboard credentials configured (skfence.DASHBOARD_AUTH_HASH is
-    # empty): stub middleware so traefikAuth@file references never fail.
-    traefikAuth:
-      chain:
-        middlewares: []
-{% endif %}
 {% elif dashboard_auth_mode == 'sso' %}
     # Dashboard auth is SSO only (skfence.DASHBOARD_AUTH_MODE: sso): routers.yml
     # gates the dashboard with the forward-auth middleware
@@ -38,10 +32,10 @@ http:
         realm: "{{ skfence.DASHBOARD_AUTH_REALM | default('TraefikDashboard') }}"
 {% endif %}
 {% else %}
-    # Mode lan, or mode basic with no credentials configured
-    # (skfence.DASHBOARD_AUTH_HASH is empty). Fail safe: the dashboard and API
-    # answer only skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS, never the whole
-    # internet.
+    # Mode lan, or mode basic or legacy (the default) with no credentials
+    # configured (skfence.DASHBOARD_AUTH_HASH is empty). Fail safe: the
+    # dashboard and API answer only skfence.DASHBOARD_FALLBACK_ALLOW_CIDRS,
+    # never the whole internet.
     traefikAuth:
       ipAllowList:
         sourceRange:

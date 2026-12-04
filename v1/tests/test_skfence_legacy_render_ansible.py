@@ -6,6 +6,11 @@ jinja2 as in test_skfence_legacy_render.py.
 
 One ansible-playbook task renders every template from both trees for a few
 variable sets through the template lookup and writes the results to disk.
+
+The one intended change since the frozen copy (v2.26.40: no dashboard hash
+means a LAN-only dashboard, not an open one) is applied to the frozen render
+by skfence_legacy_support.intended_render before comparing, exactly as in
+test_skfence_legacy_render.py; the frozen templates are not edited.
 """
 import json
 import os
@@ -15,6 +20,8 @@ import subprocess
 
 import pytest
 import yaml
+
+from skfence_legacy_support import intended_render
 
 V1 = pathlib.Path(__file__).resolve().parents[1]
 CFG = V1 / "ansible/core/skfence/src/config/skfence"
@@ -72,7 +79,8 @@ def test_ansible_render_of_unset_knobs_matches_the_frozen_templates(tmp_path):
     for key, old in renders.items():
         if ".old." not in key:  # the new ones and the control
             continue
-        assert renders[key.replace(".old.", ".new.")] == old, key
+        case, _env, _tree, name = key.split(".", 3)
+        assert renders[key.replace(".old.", ".new.")] == intended_render(name, old, CASES[case]), key
         assert old.strip(), key
         compared += 1
     assert compared == len(CASES) * 2 * len(TEMPLATES)

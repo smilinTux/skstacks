@@ -286,3 +286,58 @@ def test_play_and_template_share_one_truthiness_rule():
         assert text.count(f"| string | lower) in {tokens}") == 2
     mw = (SKFENCE / "src/config/skfence/dynamic-middlewares.yml.j2").read_text()
     assert mw.count(f"| string | lower) in {tokens.replace(chr(39), chr(34))}") == 2
+
+
+# --- legacy default without a hash: LAN only since v2.26.40 ------------------
+# Not refused (an existing estate keeps deploying), but warned about when the
+# allow list also admits a proxy or tunnel network.
+
+WARN = "Warn when the legacy LAN-only dashboard admits the proxy or tunnel network"
+
+
+def _warn_tasks(env):
+    play = next(p for p in _plays(env) if isinstance(p, dict) and p.get("pre_tasks"))
+    tasks = [t for t in play["pre_tasks"] if t.get("name") == WARN]
+    assert len(tasks) == 1
+    return tasks
+
+
+def _warn(tmp, env, skfence):
+    return _run(tmp, _gate_pre_tasks(env) + _warn_tasks(env), {"env": env, "skfence": skfence})
+
+
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("skfence", [
+    {"TRUSTED_PROXIES": ["172.16.196.0/24"]},
+    {"EXTRA_NETWORKS": [DOOR]},
+    {"DASHBOARD_AUTH_MODE": "legacy", "DASHBOARD_AUTH_HASH": "", "TRUSTED_PROXIES": ["10.0.9.0/24"]},
+])
+def test_legacy_without_a_hash_behind_a_private_proxy_warns_but_deploys(tmp_path, env, skfence):
+    proc, _ = _warn(tmp_path, env, skfence)
+    assert proc.returncode == 0, proc.stdout
+    assert "WARNING: the dashboard has no DASHBOARD_AUTH_HASH" in proc.stdout
+    assert " overlaps " in proc.stdout
+
+
+@pytest.mark.parametrize("skfence", [
+    {},                                                                   # no proxy at all
+    {"TRUSTED_PROXIES": ["198.51.100.0/24"]},                             # public CDN range
+    {"TRUSTED_PROXIES": ["172.16.196.0/24"], "DASHBOARD_AUTH_HASH": "admin:fake-hash-not-real"},
+    {"TRUSTED_PROXIES": ["172.16.196.0/24"], "DASHBOARD_CLIENT_CIDRS": TAILNET},
+    {"TRUSTED_PROXIES": ["172.16.196.0/24"], "DASHBOARD_FALLBACK_ALLOW_CIDRS": ["192.168.0.0/16"]},
+    {"TRUSTED_PROXIES": ["999.1.1.1", "not-an-address"]},                 # unparseable: not an overlap
+    {"DASHBOARD_AUTH_MODE": "sso", "SSO_MIDDLEWARE_ENABLED": True, "TRUSTED_PROXIES": ["172.16.196.0/24"]},
+])
+def test_legacy_warning_stays_quiet_when_nothing_is_admitted(tmp_path, skfence):
+    proc, _ = _warn(tmp_path, "prod", skfence)
+    assert proc.returncode == 0, proc.stdout
+    assert "WARNING: the dashboard has no DASHBOARD_AUTH_HASH" not in proc.stdout
+
+
+@pytest.mark.parametrize("bad", [["999.0.0.0/8"], ["10.0.0.0/40"], "10.0.0.0/8"])
+def test_legacy_mode_still_refuses_a_bad_fallback_list(tmp_path, bad):
+    """The fallback list is now read by the default mode too; a bad one is
+    refused before anything is written, as in lan mode."""
+    proc, _ = _gate(tmp_path, "prod", {"DASHBOARD_FALLBACK_ALLOW_CIDRS": bad})
+    assert proc.returncode != 0
+    assert "DASHBOARD_FALLBACK_ALLOW_CIDRS must be" in proc.stdout, proc.stdout
