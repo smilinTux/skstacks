@@ -14,7 +14,7 @@ Each entry says what an instance must do, if anything.
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
 
-## Unreleased (v2.26.39)
+## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
