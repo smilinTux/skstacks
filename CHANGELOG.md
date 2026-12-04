@@ -15,15 +15,17 @@ Each entry says what an instance must do, if anything.
   since v2.26.27). The role's tasks, the pack layout and the helpers are unchanged, and the
   README section "Instance packs" now also describes the two helpers a pack can bring
   (`apply-branding.sh`, `nextcloud-theming.sh`).
-- Instances: nothing to do when `sksso.branding` is unset or `skworld`, or when
+- **Instance action**: nothing to do when `sksso.branding` is unset or `skworld`, or when
   `sksso.branding_dir` is already set. An instance that names any other pack and leaves
   `sksso.branding_dir` empty must act BEFORE it pins this release: copy that pack's directory
   from the release it runs today into its own repo (for example `branding/sksso/<pack>/`)
   and set `sksso.branding_dir` to it (relative to the inventory dir, or absolute). Keep the
   pack name: `media/public/<pack>/` and everything Authentik points at stay where they are,
-  so nothing visible changes. Without it the sksso deploy stops at the branding step, before
-  the stack is redeployed, with "the pack dir ... does not exist (set sksso.branding_dir for
-  an instance pack)".
+  so nothing visible changes. Without it the sksso deploy stops at the branding step with
+  "the pack dir ... does not exist (set sksso.branding_dir for an instance pack)". That is
+  before the stack is redeployed, but after the env files, settings and blueprint files on
+  shared storage were rewritten, so treat it as a half-applied deploy and run it again once
+  the setting is in place.
 
 ### CI: the skred secret scan reads only the commit under test
 
