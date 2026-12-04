@@ -69,10 +69,11 @@ def test_branding_yml_templates_and_nextcloud_helper_are_optional():
     assert "apply-branding.sh" not in helpers["when"].replace("item.src", "")
 
 
-def test_nam_pack_still_complete():
-    nam = ROLE / "branding" / "nam"
-    assert (nam / "nextcloud-theming.sh").is_file()
-    assert (nam / "email.yml").is_file()
+def test_only_framework_packs_ship():
+    """A pack that belongs to one instance lives in that instance's repo
+    (sksso.branding_dir), never in this public role."""
+    shipped = {p.name for p in (ROLE / "branding").iterdir() if p.is_dir()}
+    assert shipped == {"_email", "skworld"}, shipped
 
 
 def test_no_estate_identifiers_in_pack():
@@ -116,7 +117,7 @@ def _render(branding, branding_dir, inventory_dir="/inst/envs/prod", playbook_di
 
 def test_resolver_default_is_role_pack():
     assert _render("skworld", None) == "/fw/sksso/branding/skworld"
-    assert _render("nam", "") == "/fw/sksso/branding/nam"
+    assert _render("acme", "") == "/fw/sksso/branding/acme"
 
 
 def test_resolver_relative_is_inventory_dir_and_absolute_is_kept():
@@ -128,7 +129,7 @@ def test_pack_name_must_be_plain():
     check = next(t for t in _tasks() if t.get("name", "").startswith("Fail on a branding pack name"))
     cond = check["assert"]["that"]
     rx = re.search(r"match\('([^']+)'\)", cond).group(1)
-    for good in ("skworld", "nam", "acme", "acme-2.x"):
+    for good in ("skworld", "acme", "acme-2.x"):
         assert re.match(rx, good) and ".." not in good
     for bad in ("../x", "a/b", "", ".hidden"):
         assert not (re.match(rx, bad) and ".." not in bad), bad
