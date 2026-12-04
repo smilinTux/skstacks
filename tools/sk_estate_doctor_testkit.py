@@ -124,6 +124,9 @@ class DoctorWorld(upkit.FakeWorld):
         if ip == "127.0.0.1":
             return super()._dispatch(a, {}, None)
         code, red = self.tailnet_codes.get(host, (200, ""))
+        path = "/" + a[-1].split("/", 3)[3]
+        if host.startswith("traefik.") and path not in ("/api", "/dashboard", "/dashboard/"):
+            code, red = 404, ""  # skfence's dashboard routers match only /api, /dashboard and /dashboard/
         return Proc(0, f"{code} {red}")
 
     def _log_client(self, addr, path="/"):

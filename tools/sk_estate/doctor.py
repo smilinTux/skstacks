@@ -471,7 +471,7 @@ def check_private_tailnet(ctx: Context, o: Opts) -> CheckResult:
     if not ip:
         return _r("private.reachable_tailnet", FAIL, "This machine has no tailnet address", "", "run `sk-estate up --execute --from tailnet`")
     apps = [a for a in ctx.apps() if a.effective in ("private", "private-sso")]
-    targets = [(a.host, a.health or "/", a.effective) for a in apps] + [(dashboard_app(ctx).host, "/", "private-sso")]
+    targets = [(a.host, a.health or "/", a.effective) for a in apps] + [(dashboard_app(ctx).host, "/dashboard/", "private-sso")]  # skfence's dashboard routers match only /api, /dashboard, /dashboard/
     bad = []
     for host, path, eff in targets:
         code, redirect = http_status(ctx, host, path, ip=ip)

@@ -357,6 +357,27 @@ def test_reachable_on_the_tailnet(env):
     assert r.status == FAIL and "vault.example.com answered 404" in r.detail
 
 
+def tailnet_probes(env, host):
+    return [a[-1] for a in env.world.names() if "--resolve" in a and a[a.index("--resolve") + 1].startswith(f"{host}:443:")
+            and not a[a.index("--resolve") + 1].endswith(":127.0.0.1")]
+
+
+def test_tailnet_check_probes_the_dashboard_on_a_path_its_routers_match(env):
+    env.heal()
+    assert env.run("private.reachable_tailnet").status == PASS
+    urls = tailnet_probes(env, "traefik.example.com")
+    assert urls and all(u == "https://traefik.example.com/dashboard/" for u in urls)
+
+
+def test_tailnet_dashboard_redirect_to_sso_passes_and_a_404_fails(env):
+    env.heal()
+    assert env.world.tailnet_codes["traefik.example.com"][0] == 302
+    assert env.run("private.reachable_tailnet").status == PASS
+    env.world.tailnet_codes["traefik.example.com"] = (404, "")
+    r = env.run("private.reachable_tailnet")
+    assert r.status == FAIL and "traefik.example.com answered 404" in r.detail
+
+
 def test_reachable_on_the_tailnet_fails_without_an_address(env):
     env.world._path("/var/lib/sktailnet/facts.json").unlink()
     st = dk.State.load(env.inst)

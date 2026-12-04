@@ -6,7 +6,7 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
-### sk-estate: `up --execute` on a starter install (three blockers)
+### sk-estate: `up --execute` on a starter install (four blockers)
 
 - **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus
   `BOUNCER_TRUSTED_PROXIES` on the tunnel profile), so `deploy_sksec-prod.yml` failed with
@@ -28,6 +28,10 @@ Each entry says what an instance must do, if anything.
   never overwritten, the step reports a change only when it writes, and `verify` and the
   rerun check it. The outpost name follows `overrides.sksso.FORWARD_AUTH_OUTPOST`. No token is
   involved and the sksso role is unchanged.
+- **Doctor tailnet probe.** `private.reachable_tailnet` probed `/` on the Traefik dashboard
+  host, but skfence's dashboard routers match only `/api`, `/dashboard` and `/dashboard/`, so it
+  answered 404 on a healthy path. It now probes `/dashboard/` and, as before, passes on a
+  redirect to the SSO host.
 - Only `tools/sk_estate` and its tests change: no role, template or playbook. An existing
   estate that does not run `sk-estate` is unaffected, and one that does gets the missing keys
   only where its vault lacked them.
