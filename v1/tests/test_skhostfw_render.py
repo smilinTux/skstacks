@@ -323,7 +323,8 @@ def test_tailnet_ssh_is_accepted_when_tailscale_runs(tmp_path):
 def test_no_other_role_or_template_references_skhostfw():
     hits = []
     for p in sorted(rp.ANSIBLE.rglob("*")):
-        if not p.is_file() or ROLE in p.parents:
+        # the tailnet role's own docs may point at this one; no other role may reference it
+        if not p.is_file() or ROLE in p.parents or (rp.ANSIBLE / "optional/sktailnet") in p.parents:
             continue
         try:
             if "skhostfw" in p.read_text():

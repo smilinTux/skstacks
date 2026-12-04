@@ -225,7 +225,7 @@
         fail_msg: >-
           ERROR: skhostfw.SSH_ALLOW_FROM is tailnet but Tailscale on this host does
           not report Running. Applying it would lock SSH out. Bring the tailnet up
-          first (optional/sktailnet), then rerun.
+          first, then rerun.
       when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
       tags: [config]
 
