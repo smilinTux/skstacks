@@ -23,6 +23,31 @@ import json, os, sys
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
 with open(os.path.join(here, "calls.jsonl"), "a") as fh:
     fh.write(json.dumps(sys.argv[1:]) + "\n")
+UP_FLAGS = {{"reset", "timeout", "login-server", "accept-dns", "accept-routes", "ssh", "hostname",
+            "advertise-tags", "auth-key"}}
+# the real `tailscale set` flags this role could meaningfully use: no advertise-tags (an `up` flag)
+SET_FLAGS = {{"accept-dns", "accept-routes", "ssh", "hostname", "advertise-routes", "advertise-exit-node",
+             "exit-node", "operator", "shields-up", "auto-update", "update-check", "webclient",
+             "snat-subnet-routes", "stateful-filtering", "report-posture", "nickname"}}
+ALLOWED = {{"status": ({{"json"}}, 0), "up": (UP_FLAGS, 0), "set": (SET_FLAGS, 0), "logout": (set(), 0)}}
+
+def strict():
+    """exit 2 on any flag or positional the real subcommand does not take"""
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    rest = sys.argv[2:]
+    if cmd == "debug":
+        if rest != ["prefs"]:
+            sys.stderr.write("tailscale debug: unsupported " + repr(rest) + "\n"); sys.exit(2)
+        return
+    if cmd not in ALLOWED:
+        sys.stderr.write("tailscale: unknown command " + cmd + "\n"); sys.exit(2)
+    flags = ALLOWED[cmd][0]
+    for a in rest:
+        name = a[2:].split("=", 1)[0] if a.startswith("--") else None
+        if name not in flags:
+            sys.stderr.write("flag provided but not defined: " + a + "\n"); sys.exit(2)
+
+strict()
 st_path = os.path.join(here, "state.json")
 st = json.load(open(st_path))
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -76,6 +101,9 @@ elif cmd == "set":
     p["AdvertiseTags"] = [t for t in (flag("advertise-tags") or "").split(",") if t]
     save()
 elif cmd == "logout":
+    if st.get("logout_fails"):
+        sys.stderr.write("logout failed\n")
+        sys.exit(1)
     st["backend"] = "NeedsLogin"
     st["node"] = {{}}
     save()
@@ -210,14 +238,14 @@ def test_running_node_never_reruns_up_and_a_stray_key_file_is_removed(host):
 def test_changed_settings_use_set_not_up(host):
     host.put_key()
     host.run("apply")
-    host.cfg.update(accept_dns=True, ssh=True, advertise_tags=["tag:estate"])
+    host.cfg.update(accept_dns=True, ssh=True)
     host.write_cfg()
     (host.root / "bin" / "calls.jsonl").unlink()
     res = host.run("apply")
     assert res.returncode == 0
     assert host.verbs() == ["set"]
     setc = [c for c in host.calls() if c[0] == "set"][0]
-    assert "--accept-dns=true" in setc and "--ssh=true" in setc and "--advertise-tags=tag:estate" in setc
+    assert "--accept-dns=true" in setc and "--ssh=true" in setc and not any("advertise-tags" in a for a in setc)
     assert json.loads(res.stdout)["changed"] is True
     # and then it settles
     (host.root / "bin" / "calls.jsonl").unlink()
@@ -340,3 +368,107 @@ def test_check_os(tmp_path, osid, ver, arch, ok):
     h.cfg.update(os_release=str(rel), arch=arch)
     h.write_cfg()
     assert (h.run("check-os").returncode == 0) is ok
+
+
+def test_stub_is_strict_about_flags(host):
+    res = subprocess.run([str(host.stub), "set", "--advertise-tags=tag:x"], capture_output=True, text=True)
+    assert res.returncode == 2 and "not defined" in res.stderr
+
+
+def test_set_never_carries_advertise_tags(tmp_path):
+    h = Host(tmp_path, advertise_tags=["tag:estate"])
+    h.put_key()
+    assert h.run("apply").returncode == 0
+    h.cfg["accept_dns"] = True
+    h.write_cfg()
+    (h.root / "bin" / "calls.jsonl").unlink()
+    res = h.run("apply")
+    assert res.returncode == 0, res.stderr
+    setc = [c for c in h.calls() if c[0] == "set"][0]
+    assert not any("advertise-tags" in a for a in setc)
+
+
+def test_tags_change_without_relogin_fails_clearly(tmp_path):
+    h = Host(tmp_path)
+    h.put_key()
+    h.run("apply")
+    h.cfg["advertise_tags"] = ["tag:estate"]
+    h.write_cfg()
+    (h.root / "bin" / "calls.jsonl").unlink()
+    res = h.run("apply")
+    assert res.returncode == 1 and "RELOGIN" in res.stderr and "ADVERTISE_TAGS" in res.stderr
+    assert h.verbs() == []
+    assert h.run("state").stdout.strip() == "running"
+
+
+def test_tags_change_with_relogin_logs_in_again_with_the_tags(tmp_path):
+    h = Host(tmp_path, relogin=True)
+    h.put_key()
+    h.run("apply")
+    h.cfg["advertise_tags"] = ["tag:estate"]
+    h.write_cfg()
+    assert h.run("state").stdout.strip() == "login-needed"
+    h.put_key()
+    (h.root / "bin" / "calls.jsonl").unlink()
+    res = h.run("apply")
+    assert res.returncode == 0, res.stderr
+    assert h.verbs() == ["logout", "up"]
+    up = [c for c in h.calls() if c[0] == "up"][0]
+    assert "--advertise-tags=tag:estate" in up
+
+
+def test_key_file_is_removed_when_logout_fails(tmp_path):
+    h = Host(tmp_path, login_server="https://headscale.example.test", relogin=True)
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]}, logout_fails=True,
+                prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
+    h.put_key()
+    res = h.run("apply")
+    assert res.returncode == 1
+    assert not h.key_file.exists()
+    assert FAKE_KEY not in res.stdout + res.stderr
+
+
+def test_key_file_is_removed_when_the_daemon_is_unreachable(tmp_path):
+    h = Host(tmp_path)
+    h.cfg["tailscale_bin"] = str(tmp_path / "missing-tailscale")
+    h.write_cfg()
+    h.put_key()
+    res = h.run("apply")
+    assert res.returncode == 1
+    assert not h.key_file.exists()
+
+
+def test_remove_twice_is_idempotent(host):
+    host.put_key()
+    host.run("apply")
+    first = host.run("remove")
+    assert json.loads(first.stdout)["changed"] is True
+    (host.root / "bin" / "calls.jsonl").unlink()
+    second = host.run("remove")
+    assert second.returncode == 0
+    assert json.loads(second.stdout) == {"changed": False}
+    assert host.verbs() == []
+
+
+def test_the_two_vendor_control_names_are_the_same_server(host):
+    host.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
+                   prefs={"ControlURL": "https://login.tailscale.com", "Hostname": "web-01"})
+    res = host.run("apply")
+    assert res.returncode == 0, res.stderr
+    assert host.verbs() == []
+
+
+def test_url_mode_reuses_a_pending_login_url(tmp_path):
+    h = Host(tmp_path, login_mode="url")
+    h.set_state(backend="NeedsLogin", auth_url="https://login.example.test/a/pending")
+    res = h.run("apply")
+    assert res.returncode == 75
+    assert res.stdout == "SKTAILNET_NEEDS_LOGIN url=https://login.example.test/a/pending\n"
+    assert h.verbs() == []
+
+
+def test_check_os_works_before_any_config_exists(tmp_path):
+    res = subprocess.run([sys.executable, str(SCRIPT), "--config", str(tmp_path / "none.json"), "check-os"],
+                         capture_output=True, text=True)
+    # the real /etc/os-release decides: either answer is fine, a config error is not
+    assert "cannot read" not in res.stderr

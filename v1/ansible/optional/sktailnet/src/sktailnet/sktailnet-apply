@@ -41,6 +41,8 @@ import time
 
 DEFAULT_CONFIG = "/etc/sktailnet/config.json"
 DEFAULT_CONTROL = "https://controlplane.tailscale.com"
+# the same Tailscale-run control plane under its two public names
+DEFAULT_ALIASES = {"https://controlplane.tailscale.com", "https://login.tailscale.com"}
 NEEDS_LOGIN_EXIT = 75
 SUPPORTED_OS = {("ubuntu", "24.04"), ("debian", "13")}
 
@@ -98,11 +100,16 @@ class Tool:
 
     # -- desired state ----------------------------------------------------
 
+    @staticmethod
+    def _norm(url):
+        url = (url or DEFAULT_CONTROL).rstrip("/")
+        return DEFAULT_CONTROL if url in DEFAULT_ALIASES else url
+
     def desired_server(self):
-        return (self.cfg.get("login_server") or DEFAULT_CONTROL).rstrip("/")
+        return self._norm(self.cfg.get("login_server"))
 
     def current_server(self, prefs):
-        return (prefs.get("ControlURL") or DEFAULT_CONTROL).rstrip("/")
+        return self._norm(prefs.get("ControlURL"))
 
     def setting_flags(self):
         """The flags `up` and `set` share, as (name, value) pairs."""
@@ -113,18 +120,19 @@ class Tool:
         ]
         if self.cfg.get("hostname"):
             flags.append(("hostname", self.cfg["hostname"]))
+        # advertise-tags is an `up` flag only: `tailscale set` does not know it
         tags = list(self.cfg.get("advertise_tags") or [])
         flags.append(("advertise-tags", ",".join(tags)))
         return flags
 
+    def tags_drift(self, prefs):
+        return sorted(self.cfg.get("advertise_tags") or []) != sorted(prefs.get("AdvertiseTags") or [])
+
     def settings_drift(self, prefs):
-        want_tags = sorted(self.cfg.get("advertise_tags") or [])
-        have_tags = sorted(prefs.get("AdvertiseTags") or [])
         drift = (
             bool(prefs.get("CorpDNS", False)) != bool(self.cfg.get("accept_dns", False))
             or bool(prefs.get("RouteAll", False)) != bool(self.cfg.get("accept_routes", False))
             or bool(prefs.get("RunSSH", False)) != bool(self.cfg.get("ssh", False))
-            or want_tags != have_tags
         )
         if self.cfg.get("hostname") and prefs.get("Hostname", "") != self.cfg["hostname"]:
             drift = True
@@ -143,7 +151,7 @@ class Tool:
         if status.get("BackendState") != "Running":
             return "login-needed", status, {}
         prefs = self.prefs()
-        if self.current_server(prefs) != self.desired_server():
+        if self.current_server(prefs) != self.desired_server() or self.tags_drift(prefs):
             return "mismatch", status, prefs
         return "running", status, prefs
 
@@ -164,6 +172,8 @@ class Tool:
     def set_flags(self):
         args = ["set"]
         for name, value in self.setting_flags():
+            if name == "advertise-tags":
+                continue
             args.append("--%s=%s" % (name, value))
         rc, out, err = self.run(args, timeout=60)
         if rc != 0:
@@ -220,6 +230,14 @@ def cmd_state(tool):
 
 
 def cmd_apply(tool):
+    try:
+        return _apply(tool)
+    finally:
+        # the key file never outlives a run, whatever happened
+        tool.drop_key_file()
+
+
+def _apply(tool):
     mode = tool.cfg.get("login_mode", "authkey")
     changed = False
     actions = []
@@ -227,9 +245,13 @@ def cmd_apply(tool):
 
     if state == "mismatch":
         if not tool.cfg.get("relogin"):
+            if tool.current_server(prefs) != tool.desired_server():
+                raise Failure(
+                    "this host is logged in to %s but LOGIN_SERVER is %s; set RELOGIN: true to log out and "
+                    "join the new server" % (tool.current_server(prefs), tool.desired_server()))
             raise Failure(
-                "this host is logged in to %s but LOGIN_SERVER is %s; set RELOGIN: true to log out and "
-                "join the new server" % (tool.current_server(prefs), tool.desired_server()))
+                "ADVERTISE_TAGS changed (now %s); tags can only be set at login, so set RELOGIN: true to log "
+                "out and join again" % (sorted(prefs.get("AdvertiseTags") or []),))
         rc, out, err = tool.run(["logout"], timeout=60)
         if rc != 0:
             raise Failure("tailscale logout failed: " + (err or out).strip())
@@ -254,6 +276,11 @@ def cmd_apply(tool):
                 raise Failure("tailscale up did not reach Running (state %s): %s"
                               % (status.get("BackendState"), (err or out).strip()))
         else:
+            if status.get("BackendState") == "NeedsLogin" and status.get("AuthURL"):
+                # a login is already pending: hand out the same URL, do not start another
+                tool.write_facts(tool.facts(status, {}))
+                print("SKTAILNET_NEEDS_LOGIN url=%s" % status["AuthURL"])
+                return NEEDS_LOGIN_EXIT
             tool.up(with_key=False, timeout=10)
             actions.append("up")
             status = tool.status()
@@ -326,7 +353,12 @@ def main(argv):
     try:
         with open(cfg_path) as fh:
             cfg = json.load(fh)
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        if args[0] != "check-os":  # check-os runs before the config is written
+            sys.stderr.write("SKTAILNET_ERROR cannot read %s: %s\n" % (cfg_path, exc))
+            return 1
+        cfg = {}
+    except ValueError as exc:
         sys.stderr.write("SKTAILNET_ERROR cannot read %s: %s\n" % (cfg_path, exc))
         return 1
     tool = Tool(cfg)
