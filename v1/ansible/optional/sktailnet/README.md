@@ -63,13 +63,14 @@ mode.
 |---|---|---|
 | `VERSION` | `1.104.7` | Installed as `tailscale=<VERSION>` and held (`apt-mark hold`). Must exist in the stable apt repository for the host's distribution and architecture. Never empty, never `latest`. A new value moves the package (a downgrade included) despite the hold. |
 | `APT_REPO` | `https://pkgs.tailscale.com/stable` | The vendor repository (https only). The source line is `deb [signed-by=<keyring>] <APT_REPO>/<ubuntu or debian> <codename> main`, and the key is fetched from the same place as `<codename>.noarmor.gpg`. |
+| `APT_KEY_FINGERPRINT` | vendor primary key (`2596A99E...5868`) | Fingerprint the fetched signing key must have. The key is fetched on every run and checked with `gpg --show-keys --with-colons`; a mismatch fails the play before anything is trusted, so a rotation is noticed. |
 | `LOGIN_MODE` | `authkey` | `authkey` or `url`, above. |
 | `AUTH_KEY` | none | Required with `authkey`. No whitespace. |
 | `LOGIN_SERVER` | empty | `--login-server`, for a self-hosted control server (headscale). The flag is passed only when this is set. |
-| `HOSTNAME` | first label of the inventory hostname | `--hostname`, one DNS label. |
+| `HOSTNAME` | the host's own short name (`ansible_facts.hostname`) | `--hostname`. Must be one DNS label: not all digits, not `localhost`, no underscores; the play refuses anything else (set `HOSTNAME` explicitly). |
 | `ACCEPT_DNS` | `false` | `--accept-dns`. Off so the tailnet never rewrites the host's resolver unasked. |
 | `ACCEPT_ROUTES` | `false` | `--accept-routes`. |
-| `ADVERTISE_TAGS` | `[]` | `--advertise-tags`, each `tag:<name>`. |
+| `ADVERTISE_TAGS` | `[]` | `--advertise-tags`, each `tag:<name>`. Tags can only be set at login: changing them on a logged-in node is refused unless `RELOGIN: true`. |
 | `SSH` | `false` | `--ssh` (Tailscale SSH). Separate from OpenSSH over the tailnet, which is `skhostfw`'s `SSH_ALLOW_FROM`. |
 | `RELOGIN` | `false` | Allow a logout and fresh login when the login server changed. |
 | `STATE` | `present` | `absent` logs out, stops the daemon, releases the hold, removes the package, the apt source and key, the config and the facts. |
@@ -95,18 +96,23 @@ control server the node is actually logged in to.
 ## Supported hosts
 
 Ubuntu 24.04 and Debian 13, x86_64 and aarch64 (Tailscale publishes both for
-both). Any other OS fails early with a message from `sktailnet-apply check-os`,
-before anything is installed.
+both). Any other OS fails early with a message from `sktailnet-apply check-os`: the
+only file written before that check is the script itself.
 
 ## Known limits
 
-- The apt signing key is fetched over TLS from the vendor and trusted on first
-  use; it is not compared with a fingerprint kept in this repository.
-- `tailscale up` is given `--reset`, so any Tailscale preference this role does
-  not manage goes back to its default on a (re)login. Settings applied later
-  with `tailscale set` are limited to the keys above.
-- The login-server comparison reads `tailscale debug prefs`. A client that does
-  not report a control URL is treated as being on Tailscale's own server.
+- A vendor key rotation makes the play fail until `APT_KEY_FINGERPRINT` is
+  updated (by design: the new fingerprint must be checked out of band).
+- `tailscale up` is given `--reset`. On a node that is not `Running` (first
+  login, a relogin, or a node that lost its login) this drops every preference
+  the role does not manage, such as `--advertise-routes`, `--exit-node` and
+  `--operator`. Settings applied later with `tailscale set` are limited to the
+  keys above.
+- The login-server, tag and settings comparison reads `tailscale debug prefs`,
+  which Tailscale documents as an unstable interface: re-test when bumping
+  `VERSION`. A client that does not report a control URL is treated as being on
+  Tailscale's own server (`login.tailscale.com` and `controlplane.tailscale.com`
+  count as the same server).
 - `private` apps trust the whole tailnet, including devices shared in from
   other tailnets. Restrict who may reach this host's 80 and 443 with tailnet
   access rules (see the starter estate design, known limits).
@@ -120,6 +126,10 @@ server flag only when set, the exact url-mode line, facts shape, no re-run of
 playbook through real Ansible and checks the pin, the hold, the apt source and
 the refusals. `python v1/tests/render/render_playbooks.py --service sktailnet`
 is the render gate.
+
+## More
+
+The full operating procedure, with a diagram, is in [SOP.md](./SOP.md).
 
 ## Related
 

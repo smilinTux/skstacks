@@ -18,7 +18,8 @@ Each entry says what an instance must do, if anything.
 
 - New optional every-node role `v1/ansible/optional/sktailnet` (`deploy_sktailnet-{dev,staging,prod}.yml`):
   Tailscale installed on the host from the vendor's apt repository, `tailscale=<VERSION>` pinned
-  (default `1.104.7`) and held, on Ubuntu 24.04 and Debian 13 (x86_64, aarch64). `LOGIN_MODE`
+  (default `1.104.7`, confirmed in the vendor's stable index) and held, the vendor signing key checked against
+  `APT_KEY_FINGERPRINT` on every run, on Ubuntu 24.04 and Debian 13 (x86_64, aarch64). `LOGIN_MODE`
   `authkey` joins with `AUTH_KEY` from the vault, written to a root-only file, passed to
   `tailscale up` as `--auth-key=file:<path>` and removed after the login (never on a command line,
   hidden by `no_log`); `url` fails the play with the single line `SKTAILNET_NEEDS_LOGIN url=<url>` for a
