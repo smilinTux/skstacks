@@ -274,9 +274,8 @@ def _exit_code_rows(text: str, heading: str | None = None) -> set[int]:
     return {int(m.group(1)) for m in re.finditer(r"^\| (\d+) \|", text, re.M)}
 
 
-ALL_CODES = {sk_estate.EXIT_OK, sk_estate.EXIT_FAILED, sk_estate.EXIT_USAGE, sk_estate.EXIT_DATA,
-             sk_estate.EXIT_UNSUPPORTED, sk_estate.EXIT_INTERNAL, sk_estate.EXIT_TRY_LATER,
-             sk_estate.EXIT_NOT_ROOT, sk_estate.EXIT_NO_INSTANCE}
+# every EXIT_* constant the tool defines, so a new code must be documented
+ALL_CODES = {v for k, v in vars(sk_estate).items() if k.startswith("EXIT_") and isinstance(v, int)}
 
 
 def test_runbook_exit_codes_match_the_tool(runbook):
@@ -298,7 +297,7 @@ def test_runbook_json_fields_are_the_fields_the_tool_prints(runbook, capsys):
         assert key in obj, f"the tool no longer prints {key!r}"
         assert f"`{key}`" in runbook, f"the runbook no longer mentions {key!r}"
     for status in ("planned", "skipped", "done", "changed", "failed", "pending"):
-        assert status in runbook
+        assert f"`{status}`" in runbook
 
 
 def test_the_runbook_section_exists_and_is_linked():
@@ -310,22 +309,37 @@ def test_the_runbook_section_exists_and_is_linked():
 
 # ---- free-form ids: --check, --from, --only, --visibility ----------------------
 
-FLAG_VALUE = re.compile(r"--(check|from|only|visibility)[ =]+([A-Za-z][\w.\-]*)")
+FLAG_VALUE = re.compile(r"--(check|from|only|visibility)(?:[ =]+)[\"']?([A-Za-z][\w.\-]*)")
+COMMAND_WORD = re.compile(r"\b(doctor|preflight)\b")
 
 
-def flag_values(text: str) -> list[tuple[str, str]]:
-    """(flag, value) for every id-like value in the docs. ALL-CAPS words (STEP, ID, V) are placeholders."""
-    return [(m.group(1), m.group(2)) for m in FLAG_VALUE.finditer(text) if not m.group(2).isupper()]
+def flag_values(text: str) -> list[tuple[str, str, str | None]]:
+    """(flag, value, command) for every id-like value. `command` is the last `doctor` or `preflight`
+    before it on the same line, else None. ALL-CAPS words (STEP, ID, V) are placeholders."""
+    out = []
+    for m in FLAG_VALUE.finditer(text):
+        if m.group(2).isupper():
+            continue
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        words = COMMAND_WORD.findall(text[line_start:m.start()])
+        out.append((m.group(1), m.group(2), words[-1] if words else None))
+    return out
 
 
 def check_ids(text: str) -> list[str]:
-    valid = {
-        "check": set(doctor.CHECKS) | set(preflight.CHECKS),
-        "from": set(STEP_IDS),
-        "only": set(STEP_IDS),
-        "visibility": set(framework.load_app_schema(ROOT).VISIBILITIES),
-    }
-    return [f"--{flag} {value}: not a real id" for flag, value in flag_values(text) if value not in valid[flag]]
+    schema = framework.load_app_schema(ROOT)
+    problems = []
+    for flag, value, command in flag_values(text):
+        if flag == "check":
+            valid = {"doctor": set(doctor.CHECKS), "preflight": set(preflight.CHECKS)}.get(
+                command, set(doctor.CHECKS) | set(preflight.CHECKS))  # prose that names no command: either
+        elif flag in ("from", "only"):
+            valid = set(STEP_IDS)
+        else:
+            valid = set(schema.VISIBILITIES)
+        if value not in valid:
+            problems.append(f"--{flag} {value}: not a real id" + (f" for {command}" if command else ""))
+    return problems
 
 
 def test_ids_in_the_docs_are_real(quickstart, runbook):
@@ -334,7 +348,7 @@ def test_ids_in_the_docs_are_real(quickstart, runbook):
 
 
 def test_the_id_extraction_is_not_vacuous(quickstart, runbook):
-    seen = {flag for flag, _ in flag_values(quickstart + runbook)}
+    seen = {flag for flag, _, _ in flag_values(quickstart + runbook)}
     assert {"check", "from", "visibility"} <= seen, seen
     assert len(invocations(quickstart)) >= 10 and len(invocations(runbook)) >= 6
     assert len(runbook_section(AGENTS.read_text())) > 2000
@@ -342,6 +356,10 @@ def test_the_id_extraction_is_not_vacuous(quickstart, runbook):
 
 @pytest.mark.parametrize("text, fragment", [
     ("`sk-estate doctor --check no.such.check`", "--check no.such.check"),
+    ("`sk-estate doctor --check cf.zone`", "--check cf.zone"),            # a preflight id, not a doctor id
+    ("`sk-estate preflight --check gate.closed`", "--check gate.closed"),  # a doctor id, not a preflight id
+    ('`sk-estate up --execute --from="nosuchstep"`', "--from nosuchstep"),
+    ('`sk-estate doctor --check "bogus"`', "--check bogus"),
     ("`sk-estate up --execute --from nosuchstep`", "--from nosuchstep"),
     ("`sk-estate up --execute --only gate.adm`", "--only gate.adm"),
     ("`sk-estate app add a --image x --port 1 --visibility secret`", "--visibility secret"),
@@ -351,7 +369,8 @@ def test_bogus_ids_are_caught(text, fragment):
 
 
 def test_real_ids_are_accepted():
-    assert check_ids("`doctor --check gate.closed`, `--check cf.zone`, `--from edge`, `--only gate.admin`, "
+    assert check_ids("`sk-estate doctor --check gate.closed`, `sk-estate preflight --check cf.zone`, "
+                     "`--check cf.zone` (no command), `--from edge`, `--from=\"edge\"`, `--only gate.admin`, "
                      "`--visibility private-sso`, `--check ID`") == []
 
 
@@ -370,20 +389,72 @@ def test_documented_env_secret_names_match_the_tool(quickstart, runbook):
     assert set(answers.ENV_SECRETS.values()) <= set(re.findall(r"\bSK_ESTATE_[A-Z_]+\b", quickstart))
 
 
-# the --json extras the runbook names, and where the tool builds them
-EXTRAS = {
-    "status.py": ("profile", "hosts", "services", "login", "backups"),
-    "apps_cmd.py": ("apps", "problems", "app", "warnings"),
-    "up.py": ("execute", "changes", "run_dir", "warnings"),
-}
+# the --json extras the runbook names, read from the tool's own source with ast (never a text grep)
+def _extra_key_sets(source: str) -> list[set[str]]:
+    """The keys of the dict literal passed as `extra=` in every `Result(...)` call."""
+    import ast
+    out = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Result":
+            for kw in node.keywords:
+                if kw.arg == "extra" and isinstance(kw.value, ast.Dict):
+                    out.append({k.value for k in kw.value.keys if isinstance(k, ast.Constant)})
+    return out
 
 
-@pytest.mark.parametrize("module", sorted(EXTRAS))
-def test_runbook_json_extras_exist_in_the_source(module, runbook):
+def _collect_keys(source: str) -> set[str]:
+    """The keys of the dict `status.collect` returns (run_status passes it as extra=data)."""
+    import ast
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.FunctionDef) and node.name == "collect":
+            for ret in ast.walk(node):
+                if isinstance(ret, ast.Return) and isinstance(ret.value, ast.Dict):
+                    return {k.value for k in ret.value.keys if isinstance(k, ast.Constant)}
+    return set()
+
+
+# (module, keys that must sit together in one Result(extra=...) or in status.collect)
+EXTRAS = [
+    ("status.py", {"profile", "hosts", "services", "login", "backups"}),   # status
+    ("apps_cmd.py", {"apps", "problems"}),                                  # app list
+    ("apps_cmd.py", {"app", "warnings"}),                                   # app add
+    ("up.py", {"execute", "changes", "run_dir", "warnings"}),               # up
+]
+
+
+def extras_missing(module: str, keys: set[str], source: str) -> bool:
+    sets = [_collect_keys(source)] if module == "status.py" else _extra_key_sets(source)
+    return not any(keys <= have for have in sets)
+
+
+@pytest.mark.parametrize("module, keys", EXTRAS)
+def test_runbook_json_extras_exist_in_the_source(module, keys, runbook):
     src = (HERE / "sk_estate" / module).read_text()
-    for key in EXTRAS[module]:
-        assert f'"{key}"' in src, f"{module} no longer builds {key!r}"
+    assert not extras_missing(module, keys, src), f"{module} no longer builds {sorted(keys)} together"
+    for key in keys:
         assert f"`{key}`" in runbook, f"the runbook no longer names {key!r}"
+
+
+@pytest.mark.parametrize("module, key", [("apps_cmd.py", "app"), ("up.py", "execute"), ("status.py", "login"),
+                                         ("apps_cmd.py", "problems"), ("up.py", "run_dir")])
+def test_dropping_a_json_extra_from_the_code_fails_the_check(module, key):
+    """The check is not vacuous: rename the key in the source and it must notice."""
+    src = (HERE / "sk_estate" / module).read_text()
+    assert f'"{key}"' in src
+    mutated = src.replace(f'"{key}":', f'"{key}_gone":')
+    assert mutated != src
+    wanted = [keys for m, keys in EXTRAS if m == module and key in keys]
+    assert wanted and all(extras_missing(module, keys, mutated) for keys in wanted)
+
+
+# ---- the visibility lists in the quickstart are the schema's -------------------
+
+def test_quickstart_visibility_lists_equal_the_schema(quickstart):
+    real = set(framework.load_app_schema(ROOT).VISIBILITIES)
+    table = set(re.findall(r"^\| `([a-z-]+)` \|", section(quickstart, r"^\| Visibility \| Who gets in \|.*?(?=^$)"), re.M))
+    assert table == real, table
+    bullet = section(quickstart, r"^- `--visibility` is [^\n]*")
+    assert set(re.findall(r"`([a-z-]+)`", bullet.split(" is ", 1)[1])) == real
 
 
 # ---- hygiene the docs must keep -------------------------------------------------

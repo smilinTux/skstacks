@@ -37,7 +37,7 @@ backup (see the limits below).
 - Size: the tool warns below 4 CPUs, 4 GiB of RAM or 20 GiB of free disk, and refuses below
   2 CPUs, 3 GiB or 10 GiB. These are guard rails, not measured needs (see "Footprint").
 - Free ports 80, 443 and 8082, and outbound HTTPS to Docker Hub, ghcr.io, download.docker.com,
-  github.com, pypi.org, files.pythonhosted.org, galaxy.ansible.com, api.cloudflare.com,
+  github.com, pypi.org, files.pythonhosted.org, galaxy.ansible.com (and the download host it redirects to), api.cloudflare.com,
   Let's Encrypt and, with Tailscale, Tailscale's servers.
 - A correct clock (the tool checks that it is synchronised).
 - With Tailscale, a container (LXC) needs `/dev/net/tun`; a full virtual machine is simpler.
@@ -169,8 +169,8 @@ tailscale:
 ```
 
 The example file ships with Tailscale on. If you do not use Tailscale (`tunnel` or `direct`),
-set `enabled: false` under `tailscale:` and delete its `auth_key_file` line: a key file for
-a disabled Tailscale, or a missing file, exits 65. For `direct`, set `public_address.ipv4` to
+set `enabled: false` under `tailscale:` and delete its `auth_key_file` line. A `*_file` path
+to a file that does not exist exits 65. For `direct`, set `public_address.ipv4` to
 your address or `auto`. An inline secret in this file is refused. Leave `sample_app: true`
 to get the `hello` app.
 
@@ -259,7 +259,8 @@ It tries to prove the estate is closed and healthy, from inside and from outside
 at full strength, images pinned, certificates valid, the login gate really stopping
 strangers, private names refused, nothing listening that should not, the firewall loaded,
 secrets with the right permissions. Exit 0 means no check failed. Warnings are allowed;
-read them. A backups warning always appears (see the limits). In `direct` expect three: backups, the
+read them. At least a backups warning always appears (it becomes a failure when the dump is
+stale; see the limits). In `direct` expect three: backups, the
 ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
 from the internet unless `ssh.tailnet_only` is set).
 

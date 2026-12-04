@@ -156,7 +156,7 @@ sk-estate status --json
 ### Reading `--json` and exit codes
 
 Every command takes `--json` (after the command name) and prints exactly one JSON object on
-stdout and nothing else. Read the exit code from the shell, not from the text:
+stdout and nothing else (except an argparse usage error, see 64). Read the exit code from the shell, not from the text:
 
 ```
 sk-estate doctor --json > "$OUT"; echo "exit $?"
