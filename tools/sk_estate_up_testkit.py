@@ -181,7 +181,7 @@ class FakeWorld(Runner):
     def _cf_status(self) -> Proc:
         body = self.cf_status or {"errors": [], "status": {"tunnel": {"status": "healthy", "connections": 4},
                                                           "ingress_matches": True, "dns": [{"name": "x", "ok": True}]}}
-        return Proc(0, "noise\n" + json.dumps(body) + "\n")
+        return Proc(0, json.dumps(body, indent=2, sort_keys=True) + "\n")  # as cf_api.py prints it
 
     def _curl(self, a: list[str]) -> Proc:
         url = a[-1]

@@ -467,8 +467,10 @@ def cf_status(ctx: Context, c: dict) -> tuple[dict | None, Verdict | None]:
          "--record", str(ctx.path("/var/data/config/skdoor-prod/cloudflare-record.json"))],
         env=ctx.env_for_children({"CF_API_TOKEN": token}), timeout=120)  # the token goes by environment, never argv
     try:
-        body = json.loads(p.out.strip().splitlines()[-1])
-    except (ValueError, IndexError):
+        body = json.loads(p.out)  # cf_api.py prints one indented JSON document: the whole stdout, not its last line
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
         return None, Verdict(False, "cf_api.py status printed no JSON")
     if body.get("errors") or not p.ok:
         return None, Verdict(False, "Cloudflare status: " + ctx.redact("; ".join(map(str, body.get("errors") or ["failed"]))[:200]))
