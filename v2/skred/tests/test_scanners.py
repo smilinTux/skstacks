@@ -30,6 +30,14 @@ def test_gitleaks_clean_run_yields_nothing():
     assert GitleaksScanner().scan("/x", run=FakeRunner(stdout="[]", returncode=0)) == []
 
 
+def test_gitleaks_scans_only_the_checked_out_history():
+    # Default gitleaks reads `git log --all`: another branch's finding would fail
+    # this commit's gate. Scope it to HEAD.
+    runner = FakeRunner(stdout="[]", returncode=0)
+    GitleaksScanner().scan("/x", run=runner)
+    assert "--log-opts=HEAD" in runner.calls[0]
+
+
 # ── trivy: vuln + misconfig + secret scanning over fs/images/IaC ──
 TRIVY_JSON = json.dumps({"Results": [
     {"Target": "Dockerfile", "Misconfigurations": [
