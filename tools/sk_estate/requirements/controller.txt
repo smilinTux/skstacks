@@ -1,0 +1,8 @@
+# Controller venv packages (sk-estate init builds <instance>/.sk-estate/venv from this).
+# Installed with: pip install -r tools/sk_estate/requirements/controller.txt
+ansible-core==2.21.3
+PyYAML==6.0.3
+docker==7.1.0
+requests==2.32.5
+# The packages the framework's own playbooks need on the controller.
+-r ../../../v1/ansible/requirements-controller.txt

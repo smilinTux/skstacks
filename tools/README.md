@@ -127,3 +127,143 @@ a real docker daemon, ansible controller, or network beyond a loopback
 ```
 python -m pytest -q tools
 ```
+
+## sk-estate
+
+The Starter Estate tool: one command line that builds a single-host SKStacks estate
+(Cloudflare Tunnel or Tailscale as the door, the SSO gate on the edge, your own apps)
+and checks it. Design: `docs/starter-estate/DESIGN.md` section 4.7. This section is the
+reference for what ships today; sections for the commands still to come are marked.
+
+```
+tools/sk-estate <command> [--instance DIR] [--json] [flags]
+```
+
+Every command takes `--instance DIR` (default `$SK_ESTATE_INSTANCE`, else `/srv/estate`)
+and `--json`. Every command must run as root (exit 77 otherwise): the instance is root
+only (mode 0700) and so is the vault password file. The tool runs on the system
+`python3` (3.12 or later) with PyYAML; on a bare host, install the prerequisites with
+`apt-get install -y git python3-venv python3-yaml` (a missing one exits 69 and says so).
+
+### init
+
+```
+sk-estate init [--answers FILE] [--update] [--framework-ref TAG]
+```
+
+Creates the instance directory (`estate.yml`, `apps/`, `secrets.vault.yml`, the
+generated single-host inventory and role vaults, `.gitignore`, `CONFIG_SCHEMA`, a git
+repository, and `framework/` as a submodule pinned to a released `skstacks-v*` tag).
+It also builds the controller venv under `.sk-estate/venv` (pinned `ansible-core`,
+needed for `ansible-vault`). Without `--answers` it asks the questions on a terminal;
+with `--answers FILE` it runs unattended. A complete example is
+`templates/config-repo/starter/answers.yml.example`.
+
+- **Secrets are never inline.** Each comes from a `*_file` path or an `SK_ESTATE_*`
+  environment variable (`SK_ESTATE_CLOUDFLARE_API_TOKEN`, `SK_ESTATE_CLOUDFLARE_ACME_TOKEN`,
+  `SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN`, `SK_ESTATE_TAILSCALE_AUTH_KEY`). An inline secret key in the
+  answers file exits 64. Two Cloudflare tokens on purpose: the edge only ever holds the
+  DNS-only ACME token.
+- **Generated secrets** (the SSO database password, secret key, first admin password and
+  token) are made once and never regenerated. Nothing is printed: no secret appears on
+  screen, in `--json`, in a log or on a command line (`ansible-vault` gets the text on
+  stdin and the password as a file path).
+- **The vault password file** is `/etc/sk-estate/<cluster_name>.vault-pass` (root, 0600),
+  outside the instance and out of git. Keep a copy somewhere safe: without it the vault
+  files cannot be read. `init` refuses to invent a new one when vault files already exist.
+- **Running it again is safe.** The same answers give the same tree and keep every
+  secret. Different answers exit 65 unless you pass `--update` (new answers applied,
+  secrets kept; a changed supplied secret also needs `--update`). Your own edits to
+  `estate.yml` outside the answered keys survive.
+- **It will not take over a directory.** `--instance` must be new, empty, or hold only this
+  tool's own files; a non-empty directory without `estate.yml` (a mistyped path), a symlink
+  and a file all exit 65. `vault_password_file` must be outside the instance and not a symlink.
+- `overrides` in `estate.yml` cannot set keys the tool fills from secrets (tokens, passwords,
+  `extra_env`, app `apps`); that exits 65. `cloudflare.account_id` is 32 hex characters or empty.
+- `--framework-ref` defaults to the release tag the checkout you run is at; on a
+  checkout that is not at a tag, pass it.
+
+The answers file takes one key beyond the design's schema: `vault_password_file`
+(absolute path, default as above), so an unattended run can place the file elsewhere.
+
+### preflight
+
+```
+sk-estate preflight [--check ID]...
+```
+
+Read-only. Needs an instance (it reads `estate.yml` and, for the Cloudflare checks,
+`secrets.vault.yml`). It changes nothing: Cloudflare is only ever asked with GET. Each
+check ends `pass`, `warn`, `fail` or `skip`; `warn` never fails the run.
+
+| Id | What it checks |
+|---|---|
+| `os.supported`, `arch.supported`, `python.version`, `host.root` | Ubuntu 24.04 or Debian 13, x86_64 or aarch64, Python 3.12 or later, running as root |
+| `cpu.count`, `ram.total`, `disk.free` | warn below 4 CPUs, 4 GiB, 20 GiB free; fail below 2 CPUs, 3 GiB, 10 GiB |
+| `ports.free` | 80, 443 and 8082 are free (or held by this estate's own edge) |
+| `time.sync` | the clock is synchronised |
+| `net.outbound` | Docker Hub, ghcr.io, the Docker apt repo, GitHub, the Cloudflare API, the ACME directory, and (with Tailscale) its package repo and control server |
+| `net.subnets` | fails when a host address or route overlaps `172.16.0.0/16` (the framework's fixed overlay subnets); overlaps Swarm's default pool `10.0.0.0/8` while `swarm.default_addr_pool` is unset (or overlaps that pool when set); or lies inside `private_client_cidrs` on a non-tailnet interface (a peer there would pass the private rule); only warns for Docker's bridge ranges (172.17.0.0/16, 172.18.0.0/16), since Docker picks those around host routes |
+| `net.tun` | `/dev/net/tun` exists (when Tailscale is on) |
+| `docker.existing` | no Docker, or 25.0 or later and not part of a multi-node swarm |
+| `firewall.ufw` | warns when ufw is active |
+| `cf.api_token` | the API token is active and can read zones (the zone's account id is used to verify account-owned tokens) |
+| `cf.acme_token` | the ACME token is active, can list DNS records in the zone, and differs from the API token |
+| `cf.zone` | exactly one active zone for `domain` (and it matches `cloudflare.account_id` when set) |
+| `cf.tunnel_access` | the API token can list tunnels (tunnel profile with `tunnel_source: api`) |
+| `cf.dns_access` | the API token can list the zone's DNS records |
+| `dns.conflicts` | no planned name already has a record the kit does not own (only `managed by skdoor <tunnel name>` is ours; `overrides.skdoor.ADOPT_DNS: true` downgrades this to a warning) |
+| `tailscale.control` | the Tailscale control server, or your `login_server`, is reachable |
+
+Read-only API calls cannot prove write permission, so `cf.tunnel_access` and
+`cf.dns_access` show read access; `up` exercises writes and names any refusal.
+
+### up
+
+Not implemented yet (SE-06b). `sk-estate up` currently exits 70 with
+"not implemented in this release".
+
+### doctor, status, app, down
+
+Not implemented yet (SE-06c): `doctor`, `status`, `app add|list|secret set`, `down` and
+`reveal` are registered with their documented flags and exit 70 with
+"not implemented in this release".
+
+### exit codes and JSON
+
+| Code | Meaning |
+|---|---|
+| 0 | success; `preflight`: no check failed (warnings allowed) |
+| 1 | a step or check failed; the output names the next action |
+| 64 | usage error (bad flag, inline secret, unknown check id, no answers and no terminal) |
+| 65 | invalid data (`estate.yml`, answers that are wrong or contradict the instance, a missing required secret) |
+| 69 | host unsupported or a prerequisite missing (Python, git, venv, PyYAML, or no skapp validator in the framework) |
+| 70 | internal error, or the subcommand is not implemented in this release |
+| 75 | try again later (reserved for `up`) |
+| 77 | not root |
+| 78 | no instance at `--instance` (run `init`) |
+
+`--json` prints exactly one object on stdout and nothing else there:
+
+```json
+{"tool": "sk-estate", "version": "skstacks-v2.26.39", "command": "preflight",
+ "instance": "/srv/estate", "ok": false, "exit_code": 1,
+ "summary": {"pass": 18, "warn": 1, "fail": 1, "skip": 2},
+ "checks": [{"id": "cf.acme_token", "status": "fail", "title": "...", "detail": "...",
+             "next_action": "...", "evidence": {}}],
+ "steps": [], "needs_human": null, "next_action": "..."}
+```
+
+`checks` is filled by `preflight` (and later `doctor`), `steps` by `init` (each step
+`{id, status, changed, verified, detail, next_action}`) and later `up` and `down`.
+`next_action` is the first failing check's fix, or null. No secret ever appears in the
+output.
+
+### Testing sk-estate
+
+`tools/test_sk_estate_*.py` run with the rest of the tools suite
+(`python -m pytest -q tools`; CI `tools-tests`, which has only pytest and PyYAML). They
+use a fake `ansible-vault` on `PATH`, a fake git, a fake host and a fixture Cloudflare
+transport (`tools/sk_estate_testkit.py`); nothing touches the network, a real Cloudflare
+account or this machine's interfaces. Two tests use the real `ansible-vault` and `git`
+when installed and skip otherwise.
