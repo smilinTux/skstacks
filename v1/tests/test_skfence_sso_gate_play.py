@@ -204,12 +204,28 @@ def _filter():
     (["198.51.100.0/24"], ["172.16.196.0/24"], False),
     (["198.51.100.7"], ["198.51.100.0/24"], True),       # bare address
     (["2001:db8:100::/48"], ["172.16.196.0/24"], False),  # other family
-    (["not-a-cidr"], ["172.16.196.0/24"], False),        # format checks report it
+    (["not-a-cidr"], ["172.16.196.0/24"], True),         # unparseable: reported
+    (["999.1.1.1"], ["172.16.196.0/24"], True),
+    (["198.51.100.0/24"], ["999.1.1.1"], True),          # a bad proxy hides overlaps
     ([], ["172.16.196.0/24"], False),
+    ([], ["999.1.1.1"], False),                          # no client range: legacy, nothing checked
     (["198.51.100.0/24"], [], False),
 ])
 def test_overlap_filter(clients, proxies, hit):
     assert bool(_filter()(clients, proxies)) is hit
+
+
+@pytest.mark.parametrize("values,bad", [
+    (["198.51.100.0/24", "2001:db8::/32", "192.0.2.1", "::1/128"], []),
+    (["999.1.1.1", "10.0.0.0/40", "198.51.100.0/24", "x"], ["999.1.1.1", "10.0.0.0/40", "x"]),
+    ([], []),
+    (None, []),
+])
+def test_invalid_filter(values, bad):
+    spec = importlib.util.spec_from_file_location("skfence_net", SKFENCE / "filter_plugins/skfence_net.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.skfence_cidr_invalid(values) == [f"{v} is not an IP address or CIDR" for v in bad]
 
 
 @pytest.mark.parametrize("skfence,needle", [
@@ -223,6 +239,14 @@ def test_overlap_filter(clients, proxies, hit):
     ({"DASHBOARD_CLIENT_CIDRS": ["172.16.0.0/12"], "EXTRA_NETWORKS": [DOOR]}, "overlaps 172.16.196.0/24"),
     ({"PRIVATE_CLIENT_CIDRS": ["198.51.100.0/24"], "TRUSTED_PROXIES": ["198.51.100.0/24"]}, "overlaps 198.51.100.0/24"),
     ({"PRIVATE_CLIENT_CIDRS": ["172.16.196.0/28"], "EXTRA_NETWORKS": [DOOR]}, "overlaps 172.16.196.0/24"),
+    # unparseable entries: the regex alone accepted 999.1.1.1
+    ({"DASHBOARD_CLIENT_CIDRS": ["999.1.1.1"]}, "DASHBOARD_CLIENT_CIDRS must be"),
+    ({"PRIVATE_CLIENT_CIDRS": ["198.51.100.0/33"]}, "PRIVATE_CLIENT_CIDRS must be"),
+    ({"DASHBOARD_FALLBACK_ALLOW_CIDRS": ["999.0.0.0/8"]}, "DASHBOARD_FALLBACK_ALLOW_CIDRS must be"),
+    ({"EXTRA_NETWORKS": [{"name": "cloud-door-prod", "subnet": "999.16.196.0/24"}]}, "EXTRA_NETWORKS must be"),
+    # a client range is set, so TRUSTED_PROXIES must parse for the overlap check
+    ({"PRIVATE_CLIENT_CIDRS": TAILNET, "TRUSTED_PROXIES": ["999.1.1.1"]}, "999.1.1.1 is not an IP address"),
+    ({"DASHBOARD_AUTH_MODE": "lan", "TRUSTED_PROXIES": ["999.1.1.1"]}, "999.1.1.1 is not an IP address"),
     # one truthiness rule: "y" renders no middleware, so sso mode is refused
     ({"DASHBOARD_AUTH_MODE": "sso", "SSO_MIDDLEWARE_ENABLED": "y"}, "SSO_MIDDLEWARE_ENABLED is not"),
 ])
@@ -237,6 +261,8 @@ def test_proxy_and_tunnel_refusals(tmp_path, skfence, needle):
     # with and without a dashboard hash).
     {"TRUSTED_PROXIES": ["172.16.196.0/24"]},
     {"TRUSTED_PROXIES": ["172.16.0.0/12"], "DASHBOARD_AUTH_HASH": "admin:fake-hash-not-real"},
+    # a legacy instance's TRUSTED_PROXIES is not format-checked: no new knob set
+    {"TRUSTED_PROXIES": ["999.1.1.1", "not-an-address"]},
     # the safe shapes of the same settings
     {"DASHBOARD_AUTH_MODE": "basic", "DASHBOARD_AUTH_HASH": "admin:fake-hash-not-real", "EXTRA_NETWORKS": [DOOR]},
     {"DASHBOARD_AUTH_MODE": "lan", "EXTRA_NETWORKS": [DOOR], "DASHBOARD_CLIENT_CIDRS": TAILNET},

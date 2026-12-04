@@ -108,6 +108,7 @@
         that:
           - item.value is sequence and item.value is not string and item.value is not mapping
           - item.value | map('string') | reject('match', '^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$') | list | length == 0
+          - item.value | skfence_cidr_invalid | length == 0
         fail_msg: >-
           ERROR: skfence.{{ item.key }} must be a YAML list of IP addresses or
           CIDRs, e.g. [198.51.100.0/24, "2001:db8:100::/48"].
@@ -140,6 +141,7 @@
           - _extra_networks | reject('mapping') | list | length == 0
           - _extra_networks | map(attribute='name', default='') | map('string') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]*$') | list | length == 0
           - _extra_networks | map(attribute='subnet', default='') | map('string') | reject('match', '^[0-9A-Fa-f:.]+/[0-9]{1,3}$') | list | length == 0
+          - _extra_networks | map(attribute='subnet', default='') | skfence_cidr_invalid | length == 0
           - _extra_networks | map(attribute='name') | intersect(['cloud-edge-' ~ env, 'cloud-public-' ~ env, 'cloud-socket-proxy-' ~ env]) | length == 0
           - _extra_networks | map(attribute='name') | unique | list | length == _extra_networks | length
         fail_msg: >-
@@ -163,7 +165,9 @@
           ERROR: {{ _client_ranges | skfence_cidr_overlaps(_proxy_ranges) | join('; ') }}. skfence.DASHBOARD_CLIENT_CIDRS
           and skfence.PRIVATE_CLIENT_CIDRS must not equal, contain or sit inside
           an EXTRA_NETWORKS subnet or a TRUSTED_PROXIES entry: every request
-          through that proxy or tunnel would match them.
+          through that proxy or tunnel would match them. With a client range
+          set, every entry of these lists and of TRUSTED_PROXIES must be a
+          valid IP address or CIDR, so the overlap can be checked.
         quiet: true
 
     - name: Refuse a dashboard LAN allow list that admits the proxy or tunnel network

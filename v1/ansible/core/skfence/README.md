@@ -115,7 +115,12 @@ overlay subnets, so the play refuses:
   inside an `EXTRA_NETWORKS` subnet or a `TRUSTED_PROXIES` entry.
 
 These checks only apply once one of the new knobs is set: an instance that sets
-`TRUSTED_PROXIES` and nothing else deploys as before.
+`TRUSTED_PROXIES` and nothing else deploys as before. With a client range or a `lan`
+style dashboard set, every entry of `TRUSTED_PROXIES` must be a valid address or CIDR.
+
+`lan` and hashless `basic` also admit anything relayed from loopback or the LAN (a
+host-installed cloudflared or nginx, a LAN reverse proxy not in `TRUSTED_PROXIES`), which
+the play cannot see: behind such a relay use `sso` or `basic` with a hash.
 
 A single-node estate behind a tunnel, gated by sksso (`<door subnet>` is the tunnel
 connector's own overlay; the tailnet ranges are the address ranges your tailnet hands

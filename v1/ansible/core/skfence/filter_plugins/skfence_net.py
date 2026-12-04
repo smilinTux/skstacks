@@ -34,13 +34,25 @@ def _net(value):
         return None
 
 
+def skfence_cidr_invalid(values):
+    """Return "<value> is not an IP address or CIDR" for every entry that
+    ipaddress cannot parse (for example 999.1.1.1 or 10.0.0.0/40)."""
+    return [f"{v} is not an IP address or CIDR" for v in (values or []) if _net(v) is None]
+
+
 def skfence_cidr_overlaps(clients, proxies):
     """Return "<client> overlaps <proxy>" for every pair of an entry in
     clients and an entry in proxies whose address ranges overlap (equal,
-    one containing the other). Entries that are not addresses or CIDRs are
-    skipped: the play's format checks report those."""
-    found = []
-    for c in clients or []:
+    one containing the other).
+
+    With an empty clients list it returns [] and looks at nothing else, so a
+    legacy instance (no client range set) never fails on its proxies. With
+    clients set, an entry of either list that is not an address or CIDR is
+    reported too: an unparseable proxy entry would otherwise hide an overlap."""
+    if not clients:
+        return []
+    found = skfence_cidr_invalid(clients) + skfence_cidr_invalid(proxies)
+    for c in clients:
         cn = _net(c)
         if cn is None:
             continue
@@ -55,4 +67,5 @@ def skfence_cidr_overlaps(clients, proxies):
 
 class FilterModule:
     def filters(self):
-        return {"skfence_cidr_overlaps": skfence_cidr_overlaps}
+        return {"skfence_cidr_overlaps": skfence_cidr_overlaps,
+                "skfence_cidr_invalid": skfence_cidr_invalid}
