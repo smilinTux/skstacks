@@ -53,13 +53,24 @@ def playbook(env="prod"):
     return yaml.safe_load((ROLE / f"deploy_sktailnet-{env}.yml").read_text())
 
 
+def _flat(items):
+    for t in items:
+        if "block" in t:
+            yield t
+            for part in ("block", "rescue", "always"):
+                yield from _flat(t.get(part) or [])
+        else:
+            yield t
+
+
 def tasks(env="prod"):
+    """pre_tasks then tasks, blocks flattened in block, rescue, always order"""
     play = [p for p in playbook(env) if "tasks" in p][0]
-    return (play.get("pre_tasks") or []) + play["tasks"]
+    return list(_flat((play.get("pre_tasks") or []) + play["tasks"]))
 
 
 def task_named(prefix: str, env="prod") -> dict:
-    return next(t for t in tasks(env) if t["name"].startswith(prefix))
+    return next(t for t in tasks(env) if t.get("name", "").startswith(prefix))
 
 
 # -- rendered through real Ansible ------------------------------------------
@@ -145,7 +156,10 @@ def test_authkey_mode_without_any_key_is_refused(tmp_path):
 @needs_ansible
 def test_absent_state_renders_without_a_key(tmp_path):
     res, out, log = render(tmp_path, {"STATE": "absent"})
-    assert (out / "etc/sktailnet/config.json").exists(), log[-2000:]
+    assert "FAILED" not in log and "fatal" not in log, log[-2000:]
+    # absent writes nothing: no config, no apt source, no script
+    assert not (out / "etc/sktailnet/config.json").exists()
+    assert not (out / "etc/apt/sources.list.d/tailscale.list").exists()
 
 
 # -- static checks of the playbook --------------------------------------------
@@ -186,7 +200,7 @@ def test_default_version_is_a_concrete_release():
 
 def test_auth_key_is_only_ever_written_to_a_root_file_under_no_log():
     play_text = (ROLE / "deploy_sktailnet-prod.yml").read_text()
-    carriers = [t for t in tasks() if "AUTH_KEY" in json.dumps(t)]
+    carriers = [t for t in tasks() if "block" not in t and "AUTH_KEY" in json.dumps(t)]
     assert carriers, "something must handle the key"
     for t in carriers:
         assert t.get("no_log") is True, t["name"]
@@ -202,7 +216,7 @@ def test_auth_key_is_only_ever_written_to_a_root_file_under_no_log():
         assert "environment" not in t
     assert "AUTH_KEY" not in (ROLE / "src" / "config" / "sktailnet" / "config.json.j2").read_text()
     # a leftover key file is removed after the converge
-    names = [t["name"] for t in tasks()]
+    names = [t.get("name") for t in tasks()]
     assert names.index("Make sure no auth key file is left behind") > names.index("Converge the login and the settings")
     assert "skt_keyfile" in play_text
 
@@ -220,11 +234,15 @@ def test_url_mode_failure_line_is_exact():
 
 
 def test_converge_runs_only_after_the_state_probe_and_the_package():
-    names = [t["name"] for t in tasks()]
+    names = [t.get("name") for t in tasks()]
     assert names.index("Install the pinned Tailscale") < names.index("Enable and start the Tailscale daemon")
     assert names.index("Read the login state (changes nothing)") < names.index(
         "Write the auth key for the login (root only, removed by the converge script)")
-    assert names.index("Refuse an unsupported OS (Ubuntu 24.04, Debian 13)") < names.index("Install the pinned Tailscale")
+    check = next(n for n in names if n and n.startswith("Refuse an unsupported OS"))
+    for later in ("Create the config and state directories", "Render the config (no secret in it)",
+                  "Fetch the Tailscale package signing key (every run, so a rotation is seen)",
+                  "Install the pinned Tailscale"):
+        assert names.index(check) < names.index(later)
 
 
 def test_play_never_touches_shared_storage_or_the_swarm():
@@ -255,3 +273,98 @@ def test_no_existing_role_references_sktailnet():
             except UnicodeDecodeError:
                 pass
     assert hits == []
+
+
+def test_key_file_cleanup_runs_in_an_always_section():
+    play = [p for p in playbook() if "tasks" in p][0]
+    blk = next(t for t in play["tasks"] if t.get("name", "").startswith("Log in and converge"))
+    assert [t["name"] for t in blk["block"]][:2] == [
+        "Write the auth key for the login (root only, removed by the converge script)",
+        "Converge the login and the settings"]
+    assert blk["always"][0]["file"] == {"path": "{{ skt_keyfile }}", "state": "absent"}
+
+
+HOST_RE = None
+
+
+def _hostname_regex():
+    cond = task_named("Validate the hostname")["assert"]["that"][0]
+    return cond[cond.index("match('") + len("match('"):cond.rindex("')")]
+
+
+@pytest.mark.parametrize("name,ok", [
+    ("web-01", True), ("web01", True), ("a", True), ("localhost", False), ("203", False),
+    ("web_01", False), ("web.example.com", False), ("-web", False), ("web-", False), ("", False),
+    ("a" * 64, False)])
+def test_hostname_must_be_one_real_label(name, ok):
+    import re
+    assert bool(re.match(_hostname_regex(), name)) is ok
+
+
+def test_hostname_falls_back_to_the_host_fact_not_the_inventory_name():
+    fact = task_named("Resolve the Tailscale hostname")["set_fact"]["skt_hostname"]
+    assert "ansible_facts['hostname']" in fact and "inventory_hostname" not in fact
+    play = json.dumps(playbook())
+    assert "inventory_hostname" not in play
+
+
+@needs_ansible
+@pytest.mark.parametrize("name", ["web_01", "203", "localhost"])
+def test_unusable_hostnames_are_refused(tmp_path, name):
+    res, out, log = render(tmp_path, {"AUTH_KEY": FAKE_KEY, "HOSTNAME": name})
+    assert not (out / "etc/sktailnet/config.json").exists()
+    assert "invalid sktailnet setting" in log or "is not usable" in log
+
+
+@needs_ansible
+def test_wrong_key_fingerprint_is_refused(tmp_path):
+    res, out, log = render(tmp_path, {"AUTH_KEY": FAKE_KEY, "APT_KEY_FINGERPRINT": "A" * 40})
+    assert "does not have the pinned" in log
+
+
+@needs_ansible
+@pytest.mark.parametrize("fpr", ["", "abc", "2596a99eaab33821893c0a79458ca832957f5868", "Z" * 40])
+def test_malformed_fingerprint_knob_is_refused(tmp_path, fpr):
+    res, out, log = render(tmp_path, {"AUTH_KEY": FAKE_KEY, "APT_KEY_FINGERPRINT": fpr})
+    assert "invalid sktailnet setting" in log
+
+
+def test_key_is_verified_before_it_is_trusted():
+    names = [t.get("name") for t in tasks()]
+    fetch = names.index("Fetch the Tailscale package signing key (every run, so a rotation is seen)")
+    read = names.index("Read the fingerprints of the fetched key")
+    check = names.index("Refuse a key that is not the pinned one")
+    install = names.index("Install the verified key (replaced only if it differs)")
+    source = names.index("Add the Tailscale apt source (signed-by that key only)")
+    assert fetch < read < check < install < source
+    fetch_t = task_named("Fetch the Tailscale package signing key")
+    assert fetch_t["get_url"]["force"] is True
+    assert fetch_t["get_url"]["dest"].endswith(".gpg.new")
+    assert "APT_KEY_FINGERPRINT" in json.dumps(task_named("Refuse a key that is not the pinned one"))
+    assert "--show-keys --with-colons" in task_named("Read the fingerprints")["command"]
+
+
+def test_default_fingerprint_is_the_vendor_primary_key():
+    defaults = yaml.safe_load((ROLE / "vars" / "defaults.yml").read_text())["sktailnet_defaults"]
+    assert defaults["APT_KEY_FINGERPRINT"] == "2596A99EAAB33821893C0A79458CA832957F5868"
+
+
+def test_absent_state_is_idempotent_by_construction():
+    present_only = ("Create the config and state directories", "Render the config (no secret in it)",
+                    "Install the converge script (the OS check below needs it)")
+    for name in present_only:
+        assert task_named(name)["when"] == "skt.STATE == 'present'", name
+    gone = task_named("Remove the apt source, key, script, config and state")
+    assert "{{ skt_bin }}" in gone["loop"] and "{{ skt_confdir }}" in gone["loop"]
+    # a missing script is skipped rather than failing, and an empty reply parses
+    remove = task_named("Log out and remove the facts (STATE absent)")
+    assert "skt_script.stat.exists" in remove["when"]
+    env = jinja2.Environment()
+    env.filters["from_json"] = json.loads
+    for task_name, reg in (("Log out and remove the facts (STATE absent)", "skt_remove"),
+                           ("Converge the login and the settings", "skt_apply")):
+        expr = task_named(task_name)["changed_when"]
+        for stdout in ("", '{"changed": true}'):
+            ctx = {reg: {"stdout": stdout, "rc": 0}}
+            val = env.from_string("{{ " + expr + " }}").render(**ctx)
+            assert val in ("False", "True")
