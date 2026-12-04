@@ -61,10 +61,11 @@ def _gate(tmp, env, skfence):
     return _run(tmp, _gate_pre_tasks(env), {"env": env, "skfence": skfence})
 
 
+TAILNET = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
 STARTER = {
     "SSO_MIDDLEWARE_ENABLED": True, "DASHBOARD_AUTH_MODE": "sso", "SHARED_CHAINS_ENABLED": True,
-    "DASHBOARD_CLIENT_CIDRS": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
-    "PRIVATE_CLIENT_CIDRS": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+    "DASHBOARD_CLIENT_CIDRS": TAILNET,
+    "PRIVATE_CLIENT_CIDRS": TAILNET,
     "DROP_FORWARDED_HEADERS": ["X-Forwarded-Host", "X-Forwarded-Uri", "X-Forwarded-Method",
                                "X-Forwarded-Prefix", "X-Forwarded-Port", "X-Forwarded-Server", "X-Real-Ip"],
     "SECURITY_HEADERS": {"contentTypeNosniff": True},
@@ -106,7 +107,7 @@ def test_sso_mode_with_a_custom_middleware_is_allowed(tmp_path):
     ({"DASHBOARD_AUTH_MODE": "open"}, "DASHBOARD_AUTH_MODE must be"),
     ({"DROP_FORWARDED_HEADERS": "X-Forwarded-Host"}, "DROP_FORWARDED_HEADERS must be"),
     ({"DROP_FORWARDED_HEADERS": ["X-Forwarded-Host: x"]}, "DROP_FORWARDED_HEADERS must be"),
-    ({"PRIVATE_CLIENT_CIDRS": "100.64.0.0/10"}, "PRIVATE_CLIENT_CIDRS must be"),
+    ({"PRIVATE_CLIENT_CIDRS": TAILNET[0]}, "PRIVATE_CLIENT_CIDRS must be"),
     ({"DASHBOARD_CLIENT_CIDRS": ["not a cidr"]}, "DASHBOARD_CLIENT_CIDRS must be"),
     ({"DASHBOARD_FALLBACK_ALLOW_CIDRS": [{"a": 1}]}, "DASHBOARD_FALLBACK_ALLOW_CIDRS must be"),
     ({"SECURITY_HEADERS": ["x"]}, "SECURITY_HEADERS must be"),
