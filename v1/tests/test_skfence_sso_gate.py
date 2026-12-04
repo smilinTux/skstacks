@@ -93,8 +93,15 @@ def test_sso_middleware_off_renders_no_authentik(env, value):
     assert "authentik" not in mws(env, **knobs)
 
 
-def test_sso_middleware_accepts_string_true():
-    assert "authentik" in mws(SSO_MIDDLEWARE_ENABLED="true")
+@pytest.mark.parametrize("value", [True, "true", "yes", "1", "on", "True"])
+def test_sso_middleware_true_values(value):
+    assert "authentik" in mws(SSO_MIDDLEWARE_ENABLED=value)
+
+
+@pytest.mark.parametrize("value", ["y", "t", "enabled"])
+def test_sso_middleware_values_outside_the_rule_render_nothing(value):
+    """The play refuses sso mode with these (test_skfence_sso_gate_play.py)."""
+    assert "authentik" not in mws(SSO_MIDDLEWARE_ENABLED=value)
 
 
 # --- DASHBOARD_AUTH_MODE ----------------------------------------------------
@@ -269,6 +276,11 @@ def test_security_headers_unset_keeps_the_csp():
     h = mws()["default-security-headers"]["headers"]
     assert h["contentSecurityPolicy"].startswith("default-src 'self'")
     assert h["customFrameOptionsValue"] == "DENY"
+
+
+@pytest.mark.parametrize("value", [None, {}])
+def test_security_headers_null_or_empty_keeps_the_defaults(value):
+    assert mws(SECURITY_HEADERS=value)["default-security-headers"] == mws()["default-security-headers"]
 
 
 def test_security_headers_not_a_mapping_keeps_the_defaults():

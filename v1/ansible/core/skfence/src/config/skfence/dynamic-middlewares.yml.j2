@@ -105,9 +105,10 @@ http:
 
     default-security-headers:
       headers:
-{% if skfence.SECURITY_HEADERS is defined and skfence.SECURITY_HEADERS is mapping %}
-{# skfence.SECURITY_HEADERS (map of Traefik headers options) replaces the
-   options below entirely; no per-key merge (as skfenceha). #}
+{% if skfence.SECURITY_HEADERS is defined and skfence.SECURITY_HEADERS is mapping and skfence.SECURITY_HEADERS | length > 0 %}
+{# skfence.SECURITY_HEADERS (non-empty map of Traefik headers options)
+   replaces the options below entirely; no per-key merge (as skfenceha).
+   Unset, null or {} keeps the defaults (the play refuses {}). #}
 {% for _opt_name, _opt_value in skfence.SECURITY_HEADERS.items() %}
         {{ _opt_name }}: {{ _opt_value | tojson }}
 {% endfor %}

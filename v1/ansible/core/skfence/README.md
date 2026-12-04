@@ -96,7 +96,26 @@ with a frozen copy of the old ones).
 
 The play checks the new knobs before it writes anything: an unknown mode, a drop list or
 address list that is not a list of header names or CIDRs, a `SECURITY_HEADERS` that is not
-a map, or an `EXTRA_NETWORKS` entry without a valid name and subnet fails the run.
+a non-empty map (unset or null keeps the defaults), or an `EXTRA_NETWORKS` entry without a
+valid name and subnet fails the run. Boolean knobs count as on only for `true`, `yes`, `1`
+or `on` (any case), in the play and the templates alike.
+
+**Warning: proxies and tunnels arrive from one address.** Every request through a tunnel
+connector or a proxy reaches Traefik from that connector's address, which sits in an
+`EXTRA_NETWORKS` subnet or a `TRUSTED_PROXIES` range. An allow list or `ClientIP` range that
+covers that address therefore admits every visitor on the internet. The default
+`DASHBOARD_FALLBACK_ALLOW_CIDRS` includes `172.16.0.0/12`, which contains the framework's
+overlay subnets, so the play refuses:
+
+- `DASHBOARD_AUTH_MODE: lan`, or `basic` without `DASHBOARD_AUTH_HASH`, when
+  `DASHBOARD_FALLBACK_ALLOW_CIDRS` overlaps an `EXTRA_NETWORKS` subnet or a `TRUSTED_PROXIES`
+  entry and `DASHBOARD_CLIENT_CIDRS` is empty. Use `sso`, `basic` with a hash, set
+  `DASHBOARD_CLIENT_CIDRS`, or narrow the fallback list.
+- Any `DASHBOARD_CLIENT_CIDRS` or `PRIVATE_CLIENT_CIDRS` entry that equals, contains or sits
+  inside an `EXTRA_NETWORKS` subnet or a `TRUSTED_PROXIES` entry.
+
+These checks only apply once one of the new knobs is set: an instance that sets
+`TRUSTED_PROXIES` and nothing else deploys as before.
 
 A single-node estate behind a tunnel, gated by sksso (`<door subnet>` is the tunnel
 connector's own overlay; the tailnet ranges are the address ranges your tailnet hands
