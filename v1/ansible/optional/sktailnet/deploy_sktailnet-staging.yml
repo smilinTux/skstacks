@@ -89,6 +89,7 @@
           - skt.ACCEPT_DNS is boolean
           - skt.ACCEPT_ROUTES is boolean
           - skt.SSH is boolean
+          - skt.SNAT_SUBNET_ROUTES is boolean
           - skt.ADVERTISE_TAGS is sequence
           - skt.ADVERTISE_TAGS is not string
           - skt.ADVERTISE_TAGS | reject('match', '^tag:[A-Za-z][A-Za-z0-9-]*$') | list | length == 0
@@ -96,7 +97,7 @@
           ERROR: invalid sktailnet setting. STATE present|absent, LOGIN_MODE
           authkey|url, APT_KEY_FINGERPRINT 40 upper-case hex, VERSION like 1.104.7 (never empty, never "latest"),
           APT_REPO an https URL, LOGIN_SERVER an http(s) URL, HOSTNAME one DNS
-          label, ACCEPT_DNS / ACCEPT_ROUTES / SSH true or false,
+          label, ACCEPT_DNS / ACCEPT_ROUTES / SSH / SNAT_SUBNET_ROUTES true or false,
           ADVERTISE_TAGS a list of tag:<name>.
       tags: [config]
 
@@ -144,6 +145,7 @@
           accept_routes: "{{ skt.ACCEPT_ROUTES | bool }}"
           advertise_tags: "{{ skt.ADVERTISE_TAGS }}"
           ssh: "{{ skt.SSH | bool }}"
+          snat_subnet_routes: "{{ skt.SNAT_SUBNET_ROUTES | bool }}"
           relogin: "{{ sktailnet_relogin | default(false) | bool }}"
           auth_key_file: "{{ skt_keyfile }}"
           facts_path: "{{ skt_statedir }}/facts.json"

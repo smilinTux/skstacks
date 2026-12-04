@@ -243,6 +243,9 @@ def render_role_vaults(s: dict, sec: dict, app_hosts: list[dict] | None = None) 
         "LOGIN_SERVER": s["tailscale"]["login_server"],
         "HOSTNAME": s["tailscale"]["hostname"],
         "ACCEPT_DNS": s["tailscale"]["accept_dns"],
+        # Tailscale's default masquerades tailnet traffic, so Traefik would see the Docker gateway and
+        # skfence's tailnet ClientIP rules would never match. Stated here, not left to the role default.
+        "SNAT_SUBNET_ROUTES": False,
     }
     hostfw = {
         "PUBLIC_TCP_PORTS": [80, 443] if profile == "direct" else [],

@@ -117,6 +117,10 @@ class Tool:
             ("accept-dns", _bool(self.cfg.get("accept_dns", False))),
             ("accept-routes", _bool(self.cfg.get("accept_routes", False))),
             ("ssh", _bool(self.cfg.get("ssh", False))),
+            # Tailscale's own default masquerades traffic arriving from the tailnet, which hides the
+            # peer's address from anything behind a published port (a client-IP rule never matches).
+            # Every `up` (--reset puts unnamed prefs back to their default) and `set` names it.
+            ("snat-subnet-routes", _bool(self.cfg.get("snat_subnet_routes", False))),
         ]
         if self.cfg.get("hostname"):
             flags.append(("hostname", self.cfg["hostname"]))
@@ -133,6 +137,8 @@ class Tool:
             bool(prefs.get("CorpDNS", False)) != bool(self.cfg.get("accept_dns", False))
             or bool(prefs.get("RouteAll", False)) != bool(self.cfg.get("accept_routes", False))
             or bool(prefs.get("RunSSH", False)) != bool(self.cfg.get("ssh", False))
+            # the pref is stored inverted: NoSNAT true means no masquerade
+            or (not prefs.get("NoSNAT", False)) != bool(self.cfg.get("snat_subnet_routes", False))
         )
         if self.cfg.get("hostname") and prefs.get("Hostname", "") != self.cfg["hostname"]:
             drift = True

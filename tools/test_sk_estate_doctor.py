@@ -359,6 +359,41 @@ def test_reachable_on_the_tailnet(env):
     assert r.status == FAIL and "vault.example.com answered 404" in r.detail
 
 
+def test_tailnet_check_fails_with_a_hint_when_tailscale_still_masquerades(env):
+    env.heal()
+    env.world.tailscale_nosnat = False
+    r = env.run("private.reachable_tailnet")
+    assert r.status == FAIL
+    assert "masquerade" in r.title.lower()
+    assert "NoSNAT" in r.detail
+    assert "sudo tailscale set --snat-subnet-routes=false" in r.next_action and "--from tailnet" in r.next_action
+
+
+def test_tailnet_check_passes_when_tailscale_does_not_masquerade(env):
+    env.heal()
+    env.world.tailscale_nosnat = True
+    assert env.run("private.reachable_tailnet").status == PASS
+
+
+def test_tailnet_check_does_not_guess_when_the_prefs_cannot_be_read(env):
+    env.heal()
+    env.world.tailscale_prefs_ok = False
+    r = env.run("private.reachable_tailnet")
+    assert r.status == PASS  # the request probe is the signal then
+    assert "NoSNAT pref unreadable, not checked" in r.detail
+
+
+def test_tailnet_check_reports_both_a_masquerade_and_a_failing_name(env):
+    env.app("vault", visibility="private")
+    env.heal()
+    env.world.tailscale_nosnat = False
+    env.world.tailnet_codes["vault.example.com"] = (404, "")
+    r = env.run("private.reachable_tailnet")
+    assert r.status == FAIL and "NoSNAT" in r.detail and "vault.example.com answered 404" in r.detail
+    for advice in ("tailscale status", "PRIVATE_CLIENT_CIDRS", "TAILNET_TCP_PORTS", "sudo tailscale set --snat-subnet-routes=false"):
+        assert advice in r.next_action
+
+
 def tailnet_probes(env, host):
     return [a[-1] for a in env.world.names() if "--resolve" in a and a[a.index("--resolve") + 1].startswith(f"{host}:443:")
             and not a[a.index("--resolve") + 1].endswith(":127.0.0.1")]

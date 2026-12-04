@@ -114,9 +114,18 @@ def test_role_vaults_follow_the_design(env):
     assert door["HOSTS"] == [{"name": "sso.example.com", "visibility": "public"},
                              {"name": "traefik.example.com", "visibility": "private-sso"}]
     assert tail["AUTH_KEY"] == "tskey-auth-not-real" and tail["LOGIN_MODE"] == "authkey"
+    assert tail["SNAT_SUBNET_ROUTES"] is False  # set explicitly: a starter does not lean on the role default
     assert fw == {"PUBLIC_TCP_PORTS": [], "SSH_ALLOW_FROM": "any", "TAILNET_ENABLED": True}
     assert app["CLOUDFLARED"] is True and app["TAILNET_ONLY"] is False and app["apps"] == {"hello": {"secrets": {}}}
     assert app["PRIVATE_CLIENT_CIDRS"] == fence["PRIVATE_CLIENT_CIDRS"] != []
+
+
+def test_only_the_sktailnet_vault_carries_the_snat_setting(env):
+    inst, _ = run_init(env)
+    for role in ("skfence", "sksec", "sksso", "skdoor", "skhostfw", "skapp"):
+        tier = "core" if role in ("skfence", "sksec") else "optional"
+        vault = kit.decrypt(inst / f"v1/ansible/{tier}/group_vars/prod/{role}-prod_vault.yml")[role]
+        assert "SNAT_SUBNET_ROUTES" not in vault, role
 
 
 def test_tailnet_profile(env):

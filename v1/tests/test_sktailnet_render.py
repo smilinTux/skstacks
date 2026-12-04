@@ -83,6 +83,7 @@ def test_authkey_render_has_no_secret_and_no_login_server(tmp_path):
     assert cfg["login_server"] == ""
     assert cfg["accept_dns"] is False and cfg["accept_routes"] is False and cfg["ssh"] is False
     assert cfg["advertise_tags"] == [] and cfg["relogin"] is False
+    assert cfg["snat_subnet_routes"] is False  # no masquerade by default, so a tailnet peer keeps its address
     assert cfg["auth_key_file"] == "/etc/sktailnet/authkey"
     assert cfg["hostname"]
     assert FAKE_KEY not in all_text(out)
@@ -93,13 +94,15 @@ def test_authkey_render_has_no_secret_and_no_login_server(tmp_path):
 def test_set_render_carries_every_knob(tmp_path):
     res, out, log = render(tmp_path, {
         "LOGIN_MODE": "url", "LOGIN_SERVER": "https://headscale.example.test", "HOSTNAME": "web-01",
-        "ACCEPT_DNS": True, "ACCEPT_ROUTES": True, "ADVERTISE_TAGS": ["tag:estate"], "SSH": True})
+        "ACCEPT_DNS": True, "ACCEPT_ROUTES": True, "ADVERTISE_TAGS": ["tag:estate"], "SSH": True,
+        "SNAT_SUBNET_ROUTES": True})
     cfg = json.loads((out / "etc/sktailnet/config.json").read_text())
     assert cfg["login_mode"] == "url"
     assert cfg["login_server"] == "https://headscale.example.test"
     assert cfg["hostname"] == "web-01"
     assert cfg["accept_dns"] is True and cfg["ssh"] is True and cfg["relogin"] is False
     assert cfg["advertise_tags"] == ["tag:estate"]
+    assert cfg["snat_subnet_routes"] is True
 
 
 @needs_ansible
@@ -130,6 +133,7 @@ def test_apt_source_is_signed_by_the_vendor_key_only(tmp_path):
     ({"AUTH_KEY": FAKE_KEY, "ADVERTISE_TAGS": ["estate"]}, "tag without the tag: prefix"),
     ({"AUTH_KEY": FAKE_KEY, "ADVERTISE_TAGS": "tag:estate"}, "tags as a string"),
     ({"AUTH_KEY": FAKE_KEY, "SSH": "yes please"}, "ssh not a bool"),
+    ({"AUTH_KEY": FAKE_KEY, "SNAT_SUBNET_ROUTES": "no thanks"}, "snat not a bool"),
 ])
 def test_invalid_settings_are_refused(tmp_path, vault, why):
     res, out, log = render(tmp_path, vault)
@@ -196,6 +200,28 @@ def test_default_version_is_a_concrete_release():
     assert defaults["APT_REPO"] == "https://pkgs.tailscale.com/stable"
     assert defaults["LOGIN_MODE"] == "authkey" and defaults["ACCEPT_DNS"] is False
     assert defaults["LOGIN_SERVER"] == "" and defaults["SSH"] is False and defaults["STATE"] == "present"
+    assert defaults["SNAT_SUBNET_ROUTES"] is False
+
+
+def test_the_snat_knob_is_documented_in_the_readme():
+    assert "`SNAT_SUBNET_ROUTES` | `false`" in (ROLE / "README.md").read_text()
+
+
+def test_nothing_outside_sktailnet_knows_the_snat_setting():
+    """Existing estates keep Tailscale's default: no other role, template or playbook names the flag."""
+    needles = ("snat-subnet-routes", "SNAT_SUBNET_ROUTES", "NoSNAT")
+    repo = ANSIBLE.parent.parent
+    hits = []
+    for base in (ANSIBLE, repo / "templates"):
+        for p in base.rglob("*"):
+            if p.is_file() and ROLE not in p.parents and p.suffix in (".yml", ".yaml", ".j2", ".py", ".md", ".json", ""):
+                try:
+                    text = p.read_text()
+                except (UnicodeDecodeError, OSError):
+                    continue
+                if any(n in text for n in needles):
+                    hits.append(str(p.relative_to(repo)))
+    assert hits == []
 
 
 def test_auth_key_is_only_ever_written_to_a_root_file_under_no_log():
