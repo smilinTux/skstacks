@@ -27,6 +27,37 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. To turn it on, set `sksec.APPSEC_ENABLED: true` and redeploy sksec
   (crowdsec restarts and downloads the AppSec collections from the hub).
 
+### sktailnet, sk-estate: starter estates run Tailscale without subnet SNAT
+
+- **Bug.** On a starter estate Traefik publishes 443 in host mode, so Docker DNATs a tailnet peer's packet
+  to the Traefik container. Tailscale's own netfilter rules then mark packets that arrive on `tailscale0`
+  and masquerade them in `ts-postrouting` (the default, `--snat-subnet-routes=true`). Traefik saw the Docker
+  bridge gateway as the client, skfence's `ClientIP(<tailnet ranges>)` rules (the dashboard, private apps)
+  never matched, and every tailnet peer got a 404.
+- **Fix.** New sktailnet knob `SNAT_SUBNET_ROUTES` (`snat_subnet_routes` in the runtime config). The role
+  default is `false`: no SNAT, `--snat-subnet-routes=false`. `sktailnet-apply` passes it on every
+  `tailscale up` (including the `up --reset` it runs when a node is not Running, and a relogin) and on
+  `tailscale set`, because `--reset` puts every pref it does not name back to its default and would turn
+  SNAT back on. A node whose `NoSNAT` pref differs from the setting is corrected with `tailscale set` and
+  reported as changed; a node that already matches reports no change.
+- **Why the role default, not only sk-estate.** The role first appeared in this unreleased section and is in
+  no release tag, so no existing estate runs it and the safe default can live in the role. Nothing else
+  changes: no other role, template or playbook names the setting, and an estate that does not deploy
+  sktailnet keeps Tailscale's default. Changing a shared default for other estates is a follow-up
+  candidate, not done here.
+- **sk-estate.** The sktailnet vault it renders sets `SNAT_SUBNET_ROUTES: false` explicitly. `doctor`'s
+  `private.reachable_tailnet` reads `tailscale debug prefs` and, when `NoSNAT` is false, fails with
+  "Tailscale masquerades tailnet traffic" and the next action: rerun the tailnet step
+  (`sk-estate up --execute --from tailnet`) or `tailscale set --snat-subnet-routes=false`. The check's own
+  request runs on this machine and never crosses `tailscale0`, so only the pref reveals the problem. An
+  unreadable `tailscale` command is not a finding.
+- Tests: `v1/tests/test_sktailnet_apply.py` (flag on every `up` path incl. `--reset`, `set` repair,
+  idempotence, one `up` construction site), `v1/tests/test_sktailnet_render.py` (config values, validation,
+  nothing outside the role names the setting), `tools/test_sk_estate_init.py`, `tools/test_sk_estate_doctor.py`.
+- **Instance action**: none for an estate that does not use sktailnet. An estate that deploys sktailnet
+  (a starter built by `sk-estate`) gets no SNAT on its next sktailnet run (`sk-estate up --execute --from
+  tailnet`); set `SNAT_SUBNET_ROUTES: true` in the sktailnet vault to keep Tailscale's default.
+
 ### sk-estate: doctor scoped IPv6 listeners and bouncer liveness after a Traefik restart
 
 - **Scoped IPv6 listeners.** `ss -H -ltn` prints a socket bound to one interface as

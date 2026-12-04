@@ -484,6 +484,24 @@ def check_ingress_clean(ctx: Context, o: Opts) -> CheckResult:
     return _r("private.ingress_clean", PASS, "The live ingress lists no private name and ends with the 404 rule")
 
 
+def tailscale_masquerades(ctx: Context) -> bool:
+    """True when this node's Tailscale still masquerades tailnet traffic (`tailscale debug prefs`, field NoSNAT).
+
+    Tailscale's default rewrites the source of every packet that arrives on tailscale0 once Docker has
+    forwarded it to Traefik, so a client-IP rule sees the bridge gateway and a tailnet peer gets a 404.
+    The probe below runs on this machine and never crosses tailscale0, so only the pref shows it.
+    A command that fails or prints something unreadable proves nothing, so it is not a finding.
+    """
+    p = ctx.runner.run(["tailscale", "debug", "prefs"], timeout=20)
+    if not p.ok:
+        return False
+    try:
+        prefs = json.loads(p.out)
+    except ValueError:
+        return False
+    return isinstance(prefs, dict) and "NoSNAT" in prefs and prefs["NoSNAT"] is not True
+
+
 def check_private_tailnet(ctx: Context, o: Opts) -> CheckResult:
     if not ts_on(ctx):
         return _r("private.reachable_tailnet", SKIP, "Tailscale is off")
@@ -498,7 +516,13 @@ def check_private_tailnet(ctx: Context, o: Opts) -> CheckResult:
         ok = (code in (301, 302, 303, 307, 308) and urlsplit(redirect).hostname == sso_host(ctx)) if eff == "private-sso" else (200 <= code < 400 or code == 401)
         if not ok:
             bad.append(f"{host} answered {code or 'nothing'} on the tailnet address")
+    masq = tailscale_masquerades(ctx)
+    if masq:
+        bad.insert(0, "tailscale debug prefs: NoSNAT is false, so tailnet traffic is masqueraded and the edge sees the Docker gateway, not the peer")
     if bad:
+        if masq:
+            return _r("private.reachable_tailnet", FAIL, "Tailscale masquerades tailnet traffic, so private names refuse tailnet peers", "; ".join(bad),
+                      "run `sk-estate up --execute --from tailnet` (the sktailnet step sets it), or `tailscale set --snat-subnet-routes=false`")
         return _r("private.reachable_tailnet", FAIL, "A private name does not answer on the tailnet", "; ".join(bad),
                   "check `tailscale status`, skfence PRIVATE_CLIENT_CIDRS and skhostfw TAILNET_TCP_PORTS")
     return _r("private.reachable_tailnet", PASS, f"{len(targets)} private name(s) answer on the tailnet address")

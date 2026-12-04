@@ -66,6 +66,8 @@ class DoctorWorld(upkit.FakeWorld):
     probes: list = field(default_factory=list)          # (host, xff)
     removed: list = field(default_factory=list)         # docker stack rm, in order
     rm_fails: bool = False
+    tailscale_nosnat: bool = True                       # `tailscale debug prefs` NoSNAT: no masquerade of tailnet traffic
+    tailscale_prefs_ok: bool = True                     # False: the command fails (no tailscale, daemon down)
     networks: dict = field(default_factory=dict)        # standalone overlay name -> attached containers
     net_events: list = field(default_factory=list)      # (action, name, its owning stack was still deployed)
     net_owner: dict = field(default_factory=lambda: {"sksso-prod": "sksso-prod", "sksec-prod": "sksec-prod",
@@ -134,6 +136,10 @@ class DoctorWorld(upkit.FakeWorld):
             return Proc(0, "Removing\n")
         if exe == "docker" and a[1:3] == ["stack", "ls"]:
             return Proc(0, "".join(s + "\n" for s in sorted(self.stacks)))
+        if exe == "tailscale" and a[1:] == ["debug", "prefs"]:
+            if not self.tailscale_prefs_ok:
+                return Proc(1, "", "failed to connect to local tailscaled")
+            return Proc(0, json.dumps({"ControlURL": "https://controlplane.example.test", "NoSNAT": self.tailscale_nosnat}))
         if exe == "curl" and "--resolve" in a:
             return self._curl_resolved(a)
         if exe == "curl" and "--resolve" not in a and "-w" in a and not a[-1].endswith(":8082/ping") and "-k" not in a and "127.0.0.1" not in a[-1]:

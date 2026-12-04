@@ -24,7 +24,7 @@ here = os.path.dirname(os.path.abspath(sys.argv[0]))
 with open(os.path.join(here, "calls.jsonl"), "a") as fh:
     fh.write(json.dumps(sys.argv[1:]) + "\n")
 UP_FLAGS = {{"reset", "timeout", "login-server", "accept-dns", "accept-routes", "ssh", "hostname",
-            "advertise-tags", "auth-key"}}
+            "advertise-tags", "auth-key", "snat-subnet-routes"}}
 # the real `tailscale set` flags this role could meaningfully use: no advertise-tags (an `up` flag)
 SET_FLAGS = {{"accept-dns", "accept-routes", "ssh", "hostname", "advertise-routes", "advertise-exit-node",
              "exit-node", "operator", "shields-up", "auto-update", "update-check", "webclient",
@@ -71,6 +71,10 @@ elif cmd == "debug":
     print(json.dumps(st["prefs"]))
 elif cmd == "up":
     p = st["prefs"]
+    if "--reset" in args:
+        p["NoSNAT"] = False  # like the real --reset: every pref not named goes back to its default
+    if flag("snat-subnet-routes") is not None:
+        p["NoSNAT"] = flag("snat-subnet-routes") == "false"
     if flag("login-server"):
         p["ControlURL"] = flag("login-server")
     for k, name in (("CorpDNS", "accept-dns"), ("RouteAll", "accept-routes"), ("RunSSH", "ssh")):
@@ -93,6 +97,8 @@ elif cmd == "up":
     save()
 elif cmd == "set":
     p = st["prefs"]
+    if flag("snat-subnet-routes") is not None:
+        p["NoSNAT"] = flag("snat-subnet-routes") == "false"
     for k, name in (("CorpDNS", "accept-dns"), ("RouteAll", "accept-routes"), ("RunSSH", "ssh")):
         if flag(name) is not None:
             p[k] = flag(name) == "true"
@@ -127,7 +133,7 @@ class Host:
         self.cfg = {
             "login_mode": "authkey", "login_server": "", "hostname": "web-01",
             "accept_dns": False, "accept_routes": False, "advertise_tags": [], "ssh": False,
-            "relogin": False, "auth_key_file": str(self.key_file), "facts_path": str(self.facts),
+            "snat_subnet_routes": False, "relogin": False, "auth_key_file": str(self.key_file), "facts_path": str(self.facts),
             "tailscale_bin": str(self.stub), "settle_seconds": 0,
         }
         self.cfg.update(cfg)
@@ -301,7 +307,7 @@ def test_url_mode_without_a_url_is_a_failure_not_a_login_line(tmp_path):
 def test_url_mode_after_the_human_signed_in_applies_settings(tmp_path):
     h = Host(tmp_path, login_mode="url")
     h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"], "DNSName": "web-01.t.example.test."},
-                prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
+                prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01", "NoSNAT": True})
     res = h.run("apply")
     assert res.returncode == 0
     assert h.verbs() == []
@@ -452,7 +458,7 @@ def test_remove_twice_is_idempotent(host):
 
 def test_the_two_vendor_control_names_are_the_same_server(host):
     host.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
-                   prefs={"ControlURL": "https://login.tailscale.com", "Hostname": "web-01"})
+                   prefs={"ControlURL": "https://login.tailscale.com", "Hostname": "web-01", "NoSNAT": True})
     res = host.run("apply")
     assert res.returncode == 0, res.stderr
     assert host.verbs() == []
@@ -481,3 +487,98 @@ def test_relogin_is_refused_in_url_mode(tmp_path):
     res = h.run("apply")
     assert res.returncode == 1 and "url mode" in res.stderr
     assert h.verbs() == []
+
+
+# -- subnet SNAT (tailscale's default masquerades tailnet traffic, hiding the peer's address) --
+
+SNAT_FLAG = "--snat-subnet-routes=false"
+
+
+def ups(h):
+    return [c for c in h.calls() if c[0] == "up"]
+
+
+def test_up_passes_no_snat_by_default_and_the_pref_sticks(host):
+    host.put_key()
+    assert host.run("apply").returncode == 0
+    assert SNAT_FLAG in ups(host)[0]
+    assert json.loads(host.state.read_text())["prefs"]["NoSNAT"] is True
+
+
+def test_snat_on_is_passed_explicitly_when_asked_for(tmp_path):
+    h = Host(tmp_path, snat_subnet_routes=True)
+    h.put_key()
+    assert h.run("apply").returncode == 0
+    assert "--snat-subnet-routes=true" in ups(h)[0]
+    assert json.loads(h.state.read_text())["prefs"]["NoSNAT"] is False
+    (h.root / "bin" / "calls.jsonl").unlink()
+    assert h.run("apply").returncode == 0 and h.verbs() == []  # settled, SNAT on is not drift
+
+
+def test_a_missing_config_key_means_no_snat(tmp_path):
+    h = Host(tmp_path)
+    del h.cfg["snat_subnet_routes"]
+    h.write_cfg()
+    h.put_key()
+    assert h.run("apply").returncode == 0
+    assert SNAT_FLAG in ups(h)[0]
+
+
+def test_running_node_with_snat_on_is_fixed_with_set_and_reports_changed(host):
+    host.put_key()
+    host.run("apply")
+    host.set_state(prefs={**json.loads(host.state.read_text())["prefs"], "NoSNAT": False})
+    (host.root / "bin" / "calls.jsonl").unlink()
+    res = host.run("apply")
+    assert res.returncode == 0
+    assert host.verbs() == ["set"]
+    assert SNAT_FLAG in [c for c in host.calls() if c[0] == "set"][0]
+    assert json.loads(res.stdout) == {"changed": True, "actions": ["set"]}
+    assert json.loads(host.state.read_text())["prefs"]["NoSNAT"] is True
+    (host.root / "bin" / "calls.jsonl").unlink()
+    res = host.run("apply")
+    assert host.verbs() == [] and json.loads(res.stdout)["changed"] is False
+
+
+def test_a_node_with_no_noSNAT_pref_at_all_counts_as_snat_on(tmp_path):
+    h = Host(tmp_path)
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
+                prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
+    assert h.run("apply").returncode == 0
+    assert h.verbs() == ["set"]
+
+
+def test_the_reset_path_cannot_drop_the_setting(tmp_path):
+    """A node that is not Running gets `up --reset`, which defaults every pref it does not name."""
+    h = Host(tmp_path)
+    h.set_state(backend="NeedsLogin", prefs={"ControlURL": DEFAULT_CONTROL, "NoSNAT": True})
+    h.put_key()
+    assert h.run("apply").returncode == 0
+    (up,) = ups(h)
+    assert "--reset" in up and SNAT_FLAG in up
+    assert json.loads(h.state.read_text())["prefs"]["NoSNAT"] is True
+
+
+def test_url_mode_up_carries_the_flag_too(tmp_path):
+    h = Host(tmp_path, login_mode="url")
+    h.set_state(login_url_after_up="https://login.example.test/a/abc123")
+    assert h.run("apply").returncode == 75
+    assert all(SNAT_FLAG in c for c in ups(h)) and ups(h)
+
+
+def test_relogin_up_carries_the_flag_too(tmp_path):
+    h = Host(tmp_path, login_server="https://headscale.example.test", relogin=True)
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
+                prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01", "NoSNAT": True})
+    h.put_key()
+    assert h.run("apply").returncode == 0
+    assert ups(h) and all("--reset" in c and SNAT_FLAG in c for c in ups(h))
+    assert json.loads(h.state.read_text())["prefs"]["NoSNAT"] is True
+
+
+def test_tailscale_up_is_built_in_exactly_one_place_from_the_shared_flags():
+    """Guards the stub tests above: a second `up` invocation would be a path the tests did not walk."""
+    src = SCRIPT.read_text()
+    assert src.count('["up"') == 1
+    assert 'self.setting_flags()' in src.split('def up(')[1].split("def set_flags")[0]
+    assert '"snat-subnet-routes"' in src.split("def setting_flags")[1].split("def tags_drift")[0]

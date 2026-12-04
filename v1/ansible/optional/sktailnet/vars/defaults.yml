@@ -23,4 +23,8 @@ sktailnet_defaults:
   ACCEPT_ROUTES: false
   ADVERTISE_TAGS: []
   SSH: false
+  # false: `--snat-subnet-routes=false`. Tailscale's own default masquerades everything that arrives from
+  # the tailnet, so a published port (Traefik in host mode) sees the Docker bridge gateway instead of
+  # the peer and every client-IP rule (skfence PRIVATE_CLIENT_CIDRS) misses. true restores the default.
+  SNAT_SUBNET_ROUTES: false
   STATE: present

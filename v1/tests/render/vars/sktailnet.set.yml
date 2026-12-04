@@ -9,3 +9,4 @@ sktailnet:
   ACCEPT_ROUTES: true
   ADVERTISE_TAGS: ["tag:estate"]
   SSH: true
+  SNAT_SUBNET_ROUTES: true

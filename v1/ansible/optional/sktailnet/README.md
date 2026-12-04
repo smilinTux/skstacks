@@ -73,6 +73,7 @@ mode.
 | `ADVERTISE_TAGS` | `[]` | `--advertise-tags`, each `tag:<name>`. Tags can only be set at login: changing them on a logged-in node is refused unless a one-run `-e sktailnet_relogin=true`. |
 | `SSH` | `false` | `--ssh` (Tailscale SSH). Separate from OpenSSH over the tailnet, which is `skhostfw`'s `SSH_ALLOW_FROM`. |
 | (extra var) `sktailnet_relogin` | `false` | NOT a vault key. `-e sktailnet_relogin=true` for ONE run allows a logout and fresh login (changed login server or tags). `authkey` mode only, and it needs a fresh `AUTH_KEY`. A `RELOGIN` key in the vault is refused. See the lockout note below. |
+| `SNAT_SUBNET_ROUTES` | `false` | `--snat-subnet-routes`. Tailscale's own default (`true`) masquerades every packet that arrives on `tailscale0`, so a service behind a published port (Traefik in host mode, reached through Docker's DNAT) sees the Docker bridge gateway as the client and a client-IP rule such as skfence's `PRIVATE_CLIENT_CIDRS` never matches: a tailnet peer gets a 404. `false` keeps the peer's real address. It is a node pref that survives a reboot; `tailscale up --reset` would put it back to `true`, so every `up` this role runs names the flag again. `tailscale debug prefs` shows it as `NoSNAT: true`. Set `true` only for a node that relies on masquerade to forward subnet routes. |
 | `STATE` | `present` | `absent` logs out, stops the daemon, releases the hold, removes the package, the apt source and key, the config and the facts. |
 
 ## Facts file
