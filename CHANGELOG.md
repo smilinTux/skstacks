@@ -28,6 +28,7 @@ Each entry says what an instance must do, if anything.
 - Tests: `listeners` over each `ss` form, `ports.listening` with scoped tailnet and non-tailnet
   listeners (`tools/test_sk_estate_doctor.py`); `edge.final` and `shield.bouncer_live` with a renamed, both-stale and
   unrelated-fresh bouncer set (`tools/test_sk_estate_up.py`, `tools/test_sk_estate_doctor.py`).
+- **Instance action**: none
 
 ### sk-estate: `down` removes the starter role networks and waits for the host ports
 
