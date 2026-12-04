@@ -2,7 +2,7 @@
 skapp:
   CLOUDFLARED: true
   TAILNET_ONLY: true
-  PRIVATE_CLIENT_CIDRS: ["100.64.0.0/10"]
+  PRIVATE_CLIENT_CIDRS: ["198.51.100.0/24"]
   DEFAULT_MIDDLEWARE: default@file
   SSO_MIDDLEWARE: authentik@file
   PRIVATE_MIDDLEWARE: private-allowlist@file

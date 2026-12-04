@@ -25,6 +25,11 @@ SCHEMA_PATH = ROLE / "app_schema.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "skapp"
 
 
+def default_cidrs() -> list:
+    """The role's default private client networks (the one place they are written)."""
+    return yaml.safe_load((ROLE / "vars" / "defaults.yml").read_text())["skapp_default_private_cidrs"]
+
+
 def load_schema():
     """The validator, loaded by file path exactly as sk-estate loads it."""
     spec = importlib.util.spec_from_file_location("skstacks_app_schema", SCHEMA_PATH)
@@ -140,7 +145,7 @@ class Deployment:
         self.ctx["skapp_def"] = yaml.safe_load(app_file.read_text())
         self.ctx["skapp_check"] = run_check(
             app_file, bool(self.vault.get("TAILNET_ONLY", False)),
-            self.vault.get("PRIVATE_CLIENT_CIDRS", list(load_schema().DEFAULT_PRIVATE_CIDRS)))
+            self.vault.get("PRIVATE_CLIENT_CIDRS", default_cidrs()))
         self.ctx["skapp_gateway_out"] = {"stdout": gateway}
         self.ctx["skapp_state"] = "present"
         self.check_ok = json.loads(self.ctx["skapp_check"]["stdout"])["ok"]

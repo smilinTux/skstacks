@@ -72,7 +72,6 @@ RESERVED_NAMES = ("sso", "traefik", "www", "capauth")
 
 # Defaults (kept next to the rules so the play and the docs have one place to look).
 DEFAULT_RESOURCES = {"cpus": "0.50", "memory": "512M"}
-DEFAULT_PRIVATE_CIDRS = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
 # A Swarm secret name is `skapp-<name>-<env>-<var>-<hash>` and Docker caps it at 64 chars.
 # The longest env is `staging`; the hash is 10 hex chars.
@@ -367,8 +366,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("app_file")
     parser.add_argument("--tailnet-only", default="false")
-    parser.add_argument("--private-cidrs", default=json.dumps(list(DEFAULT_PRIVATE_CIDRS)),
-                        help="JSON list of CIDRs")
+    parser.add_argument("--private-cidrs", default="[]", help="JSON list of private client CIDRs")
     args = parser.parse_args(argv)
     try:
         cidrs = json.loads(args.private_cidrs)

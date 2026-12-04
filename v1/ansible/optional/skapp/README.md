@@ -101,7 +101,7 @@ Switching an app between kinds is safe: the play removes the old stack or route.
 | `private-sso` | private network clients who also log in | `private-allowlist@file`, `default@file`, `authentik@file` |
 
 A private app has a router rule of the form
-``Host(`x`) && (ClientIP(`100.64.0.0/10`) || ClientIP(`fd7a:115c:a1e0::/48`))``, so a request
+``Host(`x`) && (ClientIP(`<private range 1>`) || ClientIP(`<private range 2>`))``, so a request
 from anywhere else does not match it at all, and the allow list middleware is a second lock.
 The rule reads the connection's own source address, never `X-Forwarded-For`.
 
@@ -174,7 +174,7 @@ skapp:
   CLOUDFLARED: false            # true: <label>.<DOMAIN>, flat names
   CLUSTERNAME: ""               # default: the inventory cluster_name
   DOMAIN: ""                    # default: the inventory domain
-  PRIVATE_CLIENT_CIDRS: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+  PRIVATE_CLIENT_CIDRS: []      # default: the tailnet ranges in vars/defaults.yml; [] refuses private apps
   DEFAULT_MIDDLEWARE: default@file
   SSO_MIDDLEWARE: authentik@file
   PRIVATE_MIDDLEWARE: private-allowlist@file

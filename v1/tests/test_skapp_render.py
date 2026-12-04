@@ -8,11 +8,11 @@ import yaml
 from test_compose_templates_schema import VALIDATOR, check_swarm
 from skapp_support import ROLE, Deployment, container, host, load_schema, play, tasks_named
 
-CIDRS = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+CIDRS = ["198.51.100.0/24", "2001:db8:100::/48"]
 CHECK = "Refuse an invalid app file"
 CMD = "Refuse a command that carries a secret value"
 MISSING = "Refuse a missing or empty secret (names only are shown)"
-PRIVATE_RULE = "Host(`notes.example.com`) && (ClientIP(`100.64.0.0/10`) || ClientIP(`fd7a:115c:a1e0::/48`))"
+PRIVATE_RULE = "Host(`notes.example.com`) && (ClientIP(`198.51.100.0/24`) || ClientIP(`2001:db8:100::/48`))"
 PUBLIC_RULE = "Host(`notes.example.com`)"
 VAULT = {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": CIDRS}
 
@@ -48,7 +48,7 @@ def test_private_never_yields_a_public_rule(tmp_path, vis):
         dep = Deployment(tmp_path, kind_app, VAULT).run()
         rule = dep.ctx["skapp_rule"]
         # a Host() alone, or any ClientIP-less rule, would be reachable from the internet
-        assert "ClientIP(`100.64.0.0/10`)" in rule and "ClientIP(`fd7a:115c:a1e0::/48`)" in rule
+        assert "ClientIP(`198.51.100.0/24`)" in rule and "ClientIP(`2001:db8:100::/48`)" in rule
         assert rule.startswith("Host(`notes.example.com`) && (") and rule.endswith("`))")
         assert dep.ctx["skapp_middlewares"][0] == "private-allowlist@file"
 
@@ -61,8 +61,8 @@ def test_private_with_no_cidrs_is_refused_before_anything_renders(tmp_path):
 
 
 def test_the_private_rule_uses_the_estates_own_cidrs(tmp_path):
-    dep = Deployment(tmp_path, container(visibility="private"), {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": ["198.51.100.0/24"]}).run()
-    assert dep.ctx["skapp_rule"] == "Host(`notes.example.com`) && (ClientIP(`198.51.100.0/24`))"
+    dep = Deployment(tmp_path, container(visibility="private"), {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": ["203.0.113.0/24"]}).run()
+    assert dep.ctx["skapp_rule"] == "Host(`notes.example.com`) && (ClientIP(`203.0.113.0/24`))"
 
 
 @pytest.mark.parametrize("vis,effective", [("sso", "private-sso"), ("private", "private"), ("private-sso", "private-sso")])
@@ -220,7 +220,7 @@ def test_the_route_file_is_named_after_the_app_in_skfences_dynamic_dir():
 
 
 # ------------------------------------------------------------ secrets
-APP_VAULT = {"CLOUDFLARED": True, "apps": {"notes": {"secrets": {"DB_PASSWORD": "test-token-not-real-1", "API_KEY": "test-token-not-real-2"}}}}
+APP_VAULT = {"CLOUDFLARED": True, "PRIVATE_CLIENT_CIDRS": CIDRS, "apps": {"notes": {"secrets": {"DB_PASSWORD": "test-token-not-real-1", "API_KEY": "test-token-not-real-2"}}}}
 
 
 def test_secrets_become_versioned_swarm_secrets_read_through_a_file(tmp_path):
@@ -376,3 +376,11 @@ def test_no_other_role_is_touched_or_references_skapp():
 def test_only_skapp_uses_the_render_gates_extra_args_files():
     vars_dir = ROLE.parents[2] / "tests" / "render" / "vars"
     assert {p.name.split(".")[0] for p in vars_dir.glob("*.args.yml")} == {"skapp"}
+
+
+def test_the_default_private_networks_live_only_in_the_roles_defaults_file():
+    from skapp_support import default_cidrs
+    assert default_cidrs() and all("/" in c for c in default_cidrs())
+    text = (ROLE / "deploy_skapp-prod.yml").read_text()
+    assert "default(skapp_default_private_cidrs)" in text and "vars/defaults.yml" in text
+    assert not hasattr(load_schema(), "DEFAULT_PRIVATE_CIDRS")

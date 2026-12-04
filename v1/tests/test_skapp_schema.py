@@ -208,7 +208,7 @@ def test_host_keys_that_do_nothing_are_warnings():
 
 
 # ---------------------------------------------------------------- effective_visibility
-CIDRS = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+CIDRS = ["198.51.100.0/24", "2001:db8:100::/48"]
 
 
 @pytest.mark.parametrize("vis,tailnet,cidrs,want", [
@@ -234,7 +234,7 @@ def test_effective_visibility_table(vis, tailnet, cidrs, want):
     ("private", False, None, "PRIVATE_CLIENT_CIDRS, which is empty"),
     ("sso", True, [], "PRIVATE_CLIENT_CIDRS, which is empty"),
     ("private", False, ["not-a-network"], "is not a network"),
-    ("private", False, ["100.64.0.0/10`) || Host(`x"], "is not a network"),
+    ("private", False, ["198.51.100.0/24`) || Host(`x"], "is not a network"),
     ("open", False, CIDRS, "visibility: must be one of"),
 ])
 def test_effective_visibility_refusals(vis, tailnet, cidrs, fragment):
@@ -262,7 +262,7 @@ def test_cli_accepts_the_sample_and_reports_the_effective_visibility():
 
 
 def test_cli_applies_the_tailnet_rule(tmp_path):
-    proc = run([str(FIXTURES / "whoami.yml"), "--tailnet-only", "true"])
+    proc = run([str(FIXTURES / "whoami.yml"), "--tailnet-only", "true", "--private-cidrs", json.dumps(CIDRS)])
     assert json.loads(proc.stdout)["effective"] == "private-sso"
     pub = tmp_path / "whoami.yml"
     pub.write_text((FIXTURES / "whoami.yml").read_text().replace("sso", "public"))
