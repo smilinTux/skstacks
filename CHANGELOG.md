@@ -14,6 +14,24 @@ Each entry says what an instance must do, if anything.
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
 
+### sktailnet: new optional role, Tailscale on the host (starter estate)
+
+- New optional every-node role `v1/ansible/optional/sktailnet` (`deploy_sktailnet-{dev,staging,prod}.yml`):
+  Tailscale installed on the host from the vendor's apt repository, `tailscale=<VERSION>` pinned
+  (default `1.104.7`) and held, on Ubuntu 24.04 and Debian 13 (x86_64, aarch64). `LOGIN_MODE`
+  `authkey` joins with `AUTH_KEY` from the vault, written to a root-only file, passed to
+  `tailscale up` as `--auth-key=file:<path>` and removed after the login (never on a command line,
+  hidden by `no_log`); `url` fails the play with the single line `SKTAILNET_NEEDS_LOGIN url=<url>` for a
+  human to open. `LOGIN_SERVER` (`--login-server`, for headscale) is passed only when set;
+  `HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES`, `ADVERTISE_TAGS`, `SSH`, `RELOGIN`, `STATE`.
+  A logged-in node is changed with `tailscale set`, never a fresh `up`. Writes
+  `/var/lib/sktailnet/facts.json` (`backend_state`, `ipv4`, `ipv6`, `dns_name`, `login_server`) for
+  the other starter roles. Edits no existing role, so nothing an existing estate renders changes.
+  Tests: `v1/tests/test_sktailnet_apply.py` (stub `tailscale`), `v1/tests/test_sktailnet_render.py`
+  and the render gate.
+- **Instance action**: none; opt in by adding a `sktailnet:` vault block and running
+  `deploy_sktailnet-<env>.yml`.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
@@ -104,24 +122,6 @@ Each entry says what an instance must do, if anything.
   within `HEALTH_WAIT_SECONDS` (default 300), the deploy fails instead of leaving it unapplied. A
   first deploy or an unchanged config rolls nothing.
 - **Instance action**: none. The next sknet deploy that changes the Akvorado config does the roll.
-
-### sktailnet: new optional role, Tailscale on the host (starter estate)
-
-- New optional every-node role `v1/ansible/optional/sktailnet` (`deploy_sktailnet-{dev,staging,prod}.yml`):
-  Tailscale installed on the host from the vendor's apt repository, `tailscale=<VERSION>` pinned
-  (default `1.104.7`) and held, on Ubuntu 24.04 and Debian 13 (x86_64, aarch64). `LOGIN_MODE`
-  `authkey` joins with `AUTH_KEY` from the vault, written to a root-only file, passed to
-  `tailscale up` as `--auth-key=file:<path>` and removed after the login (never on a command line,
-  hidden by `no_log`); `url` fails the play with the single line `SKTAILNET_NEEDS_LOGIN url=<url>` for a
-  human to open. `LOGIN_SERVER` (`--login-server`, for headscale) is passed only when set;
-  `HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES`, `ADVERTISE_TAGS`, `SSH`, `RELOGIN`, `STATE`.
-  A logged-in node is changed with `tailscale set`, never a fresh `up`. Writes
-  `/var/lib/sktailnet/facts.json` (`backend_state`, `ipv4`, `ipv6`, `dns_name`, `login_server`) for
-  the other starter roles. Edits no existing role, so nothing an existing estate renders changes.
-  Tests: `v1/tests/test_sktailnet_apply.py` (stub `tailscale`), `v1/tests/test_sktailnet_render.py`
-  and the render gate.
-- **Instance action**: none; opt in by adding a `sktailnet:` vault block and running
-  `deploy_sktailnet-<env>.yml`.
 
 ## skstacks-v2.26.38 - 2026-11-29
 
