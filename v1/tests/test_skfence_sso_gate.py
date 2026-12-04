@@ -115,8 +115,9 @@ LEGACY_SPELLINGS = [{}, {"DASHBOARD_AUTH_MODE": "legacy"}, {"DASHBOARD_AUTH_MODE
                     {"DASHBOARD_AUTH_MODE": None}]
 # A null hash is not "no hash": the template has always compared with '' only
 # (default('') does not replace None), so a null DASHBOARD_AUTH_HASH renders
-# basic auth with the single user 'None', which has no colon. Traefik rejects
-# that middleware and disables the dashboard router: disabled, not open. This
+# basic auth with a single user that has no colon ('None' in plain Jinja, ''
+# under Ansible). Traefik rejects that middleware and disables the dashboard
+# router: disabled, not open. This
 # change keeps it as it was; test_null_hash_renders_a_user_traefik_rejects pins
 # it, so a future default('', true) is a deliberate change.
 NO_HASH = [{}, {"DASHBOARD_AUTH_HASH": ""}]
