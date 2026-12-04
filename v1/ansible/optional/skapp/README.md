@@ -87,7 +87,7 @@ gateway is the `docker_gwbridge` address on the host (read at deploy time, or
 - On `127.0.0.1` only: the edge cannot reach it.
 - On the gateway address: only containers (the edge) can reach it. This is the setting to use.
 - On `0.0.0.0`: it works, but anything that can reach the machine can reach the app directly
-  and skip the gate. Only acceptable with the host firewall (skhostfw) switched on.
+  and skip the gate. Only acceptable with the optional host firewall switched on.
 
 Switching an app between kinds is safe: the play removes the old stack or route.
 
