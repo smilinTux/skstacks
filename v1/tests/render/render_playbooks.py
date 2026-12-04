@@ -144,6 +144,8 @@ FAKE_STDOUT = {
     "sksso_fa_worker_node": "render-node-1",
     "sksso_fa_attach": "attach: ok (attached to outpost 'authentik Embedded Outpost', which now has 1 provider(s))",
     # skstream: the converge prints booleans only
+    # sktailnet: the vendor signing key's primary fingerprint, as `gpg --show-keys --with-colons` prints it
+    "sktailnet_key_info": "pub:-:4096:1:458CA832957F5868:1582602680:::-:::scESC::::::23::0:\nfpr:::::::::2596A99EAAB33821893C0A79458CA832957F5868:",
     "skstream_converge": '{"dumb_changed": false, "cli_changed": false}',
 }
 

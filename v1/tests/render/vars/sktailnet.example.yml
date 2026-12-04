@@ -1,0 +1,5 @@
+# Public, obviously fake example vault for the real-Ansible render gate
+# (v1/tests/render/render_playbooks.py): the authkey mode with only the
+# required key. example.test only.
+sktailnet:
+  AUTH_KEY: "test-token-not-real"

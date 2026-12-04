@@ -1,0 +1,11 @@
+# The "set" pass: every optional knob on, fake values only (url mode, a
+# self-hosted control server, tags, Tailscale SSH).
+sktailnet:
+  LOGIN_MODE: url
+  AUTH_KEY: "test-token-not-real"
+  LOGIN_SERVER: "https://headscale.example.test"
+  HOSTNAME: web-01
+  ACCEPT_DNS: true
+  ACCEPT_ROUTES: true
+  ADVERTISE_TAGS: ["tag:estate"]
+  SSH: true

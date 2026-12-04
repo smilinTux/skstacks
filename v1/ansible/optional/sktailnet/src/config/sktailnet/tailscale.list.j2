@@ -1,0 +1,1 @@
+deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] {{ skt.APT_REPO | regex_replace('/+$', '') }}/{{ ansible_facts['distribution'] | default('') | lower }} {{ ansible_facts['distribution_release'] | default('') }} main

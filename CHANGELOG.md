@@ -35,6 +35,25 @@ Each entry says what an instance must do, if anything.
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
 
+### sktailnet: new optional role, Tailscale on the host (starter estate)
+
+- New optional every-node role `v1/ansible/optional/sktailnet` (`deploy_sktailnet-{dev,staging,prod}.yml`):
+  Tailscale installed on the host from the vendor's apt repository, `tailscale=<VERSION>` pinned
+  (default `1.104.7`, confirmed in the vendor's stable index) and held, the vendor signing key checked against
+  `APT_KEY_FINGERPRINT` on every run, on Ubuntu 24.04 and Debian 13 (x86_64, aarch64). `LOGIN_MODE`
+  `authkey` joins with `AUTH_KEY` from the vault, written to a root-only file, passed to
+  `tailscale up` as `--auth-key=file:<path>` and removed after the login (never on a command line,
+  hidden by `no_log`); `url` fails the play with the single line `SKTAILNET_NEEDS_LOGIN url=<url>` for a
+  human to open. `LOGIN_SERVER` (`--login-server`, for headscale) is passed only when set;
+  `HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES`, `ADVERTISE_TAGS`, `SSH`, `STATE`; a relogin is the one-run extra var `sktailnet_relogin`.
+  A logged-in node is changed with `tailscale set`, never a fresh `up`. Writes
+  `/var/lib/sktailnet/facts.json` (`backend_state`, `ipv4`, `ipv6`, `dns_name`, `login_server`) for
+  the other starter roles. Edits no existing role, so nothing an existing estate renders changes.
+  Tests: `v1/tests/test_sktailnet_apply.py` (stub `tailscale`), `v1/tests/test_sktailnet_render.py`
+  and the render gate.
+- **Instance action**: none; opt in by adding a `sktailnet:` vault block and running
+  `deploy_sktailnet-<env>.yml`.
+
 ### config template: starter profile for a single machine
 
 - `templates/config-repo/starter/` adds reference files for the starter estate: `estate.yml.example` (settings, schema 1, `tunnel` | `tailnet` | `direct`), `answers.yml.example`, a one-host inventory, `apps/hello.yml.example` (`traefik/whoami` pinned by tag and digest), a secrets example with separate Cloudflare API and ACME tokens, and plaintext examples of the role vaults (named `*.vault-example.yml`, so no encrypted siblings are needed). `CONFIG_SCHEMA` stays `1` and the multi-node layout is unchanged. Test: `scripts/tests/test_starter_template.py`. The published template repo must be regenerated and pushed by its owner, until then `config-template-drift` is red.

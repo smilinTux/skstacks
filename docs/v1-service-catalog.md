@@ -1535,6 +1535,52 @@ backup pattern doc: tiers, B2 setup, app selection, restores, white-labelling).
 
 ---
 
+### sktailnet
+
+Tailscale on the host (`v1/ansible/optional/sktailnet`): the vendor's apt
+package, version pinned and held, joined to a tailnet by auth key or by a login
+URL a human opens. A host-level every-node role: no container, no swarm stack,
+no Traefik router. It gives the machine a tailnet address and writes
+`/var/lib/sktailnet/facts.json` for the other starter roles (private apps, the
+host firewall, `sk-estate`). Supported: Ubuntu 24.04 and Debian 13, x86_64 and
+aarch64. New and opt-in: nothing an existing estate renders changes.
+
+**Prerequisites**: an auth key from Tailscale or from a self-hosted headscale
+(`url` mode needs none). The play needs `become` on the node and outbound HTTPS
+to the vendor repository.
+
+**Minimal vault snippet** (`sktailnet-<env>_vault.yml`):
+
+```yaml
+sktailnet:
+  AUTH_KEY: "<auth key>"
+  # LOGIN_SERVER: "https://headscale.example.com"   # self-hosted control server
+```
+
+Other keys (all optional): `VERSION` (`1.104.7`, installed as
+`tailscale=<VERSION>` and held), `APT_REPO`, `APT_KEY_FINGERPRINT` (the vendor key is checked against it on every run), `LOGIN_MODE` (`authkey` or `url`),
+`HOSTNAME`, `ACCEPT_DNS` (false), `ACCEPT_ROUTES` (false), `ADVERTISE_TAGS`,
+`SSH` (false), `STATE` (`present` or `absent`). Full table in
+the [README](../v1/ansible/optional/sktailnet/README.md).
+
+**Deploy**: `deploy_sktailnet-<env>.yml` (runs on `swarm_managers:swarm_workers`;
+narrow with `-e sktailnet_hosts=<group or host>`).
+
+**Health check**: `tailscale status`, and `cat /var/lib/sktailnet/facts.json`
+(`backend_state` is `Running` and `ipv4` is set).
+
+**Gotchas**: the auth key goes to the node as a root-only file handed to
+`tailscale up` as `--auth-key=file:<path>` and removed after the login, never on
+a command line. In `url` mode the play fails on purpose with the single line
+`SKTAILNET_NEEDS_LOGIN url=<url>`: open the URL, then run the play again. A
+logged-in node is changed with `tailscale set`, never a fresh `up`; moving to
+another login server, or changing `ADVERTISE_TAGS`, needs a one-run `-e sktailnet_relogin=true` (never a vault key: it logs the node out first). `private` trusts the whole tailnet
+(including shared-in devices), so restrict who may reach the host's 80 and 443
+with tailnet access rules. This role does not edit the edge or the host
+firewall: private enforcement lives in `skfence`, `skapp` and `skhostfw`.
+
+---
+
 ## Vault variable naming convention
 
 **Going forward**: a new service namespaces every vault var as the dotted

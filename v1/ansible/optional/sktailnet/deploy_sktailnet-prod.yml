@@ -1,0 +1,380 @@
+# Copyright (C) 2025 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# sktailnet: Tailscale on the host (a package from the vendor's apt
+# repository, version pinned and held), joined to a tailnet by auth key or by
+# a login URL a human opens. NOT a swarm stack and no container: this play
+# installs the package, one small converge script, its config and a facts
+# file, on every node that runs it. See README.md for the knobs and the vault
+# contract.
+# skstacks: every-node - a node-local host package and config (files under /etc, /usr, /var/lib only), installed on every node that joins the tailnet
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+- hosts: "{{ sktailnet_hosts | default('swarm_managers:swarm_workers') }}"
+  become: true
+  gather_facts: false
+  vars:
+    app: sktailnet
+    env: prod
+    service_name: sktailnet
+    service_type: optional
+    skt_bin: /usr/local/sbin/sktailnet-apply
+    skt_confdir: /etc/sktailnet
+    skt_conf: /etc/sktailnet/config.json
+    skt_keyfile: /etc/sktailnet/authkey
+    skt_statedir: /var/lib/sktailnet
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Load the sktailnet defaults
+      include_vars: "{{ playbook_dir }}/vars/defaults.yml"
+      tags: [config]
+
+    - name: Merge the instance vault over the defaults
+      set_fact:
+        skt: "{{ sktailnet_defaults | combine(sktailnet | default({}), recursive=True) }}"
+      no_log: true
+      tags: [config]
+
+    - name: Refuse RELOGIN as a vault key (it is a one-shot extra var)
+      assert:
+        that:
+          - "'RELOGIN' not in (sktailnet | default({}))"
+        fail_msg: >-
+          ERROR: sktailnet.RELOGIN is no longer a vault key: left set it would log the node out on a
+          later change and can lock you out of a tailnet-only host. Remove it from the vault and pass
+          -e sktailnet_relogin=true for ONE run.
+        quiet: true
+      tags: [config]
+
+    - name: Refuse a relogin in url mode
+      assert:
+        that:
+          - not (sktailnet_relogin | default(false) | bool and skt.LOGIN_MODE == 'url')
+        fail_msg: >-
+          ERROR: sktailnet_relogin with LOGIN_MODE url would log the node out and leave it off the
+          tailnet until a human signs in. Use LOGIN_MODE authkey with a fresh auth key for a relogin.
+        quiet: true
+      when: skt.STATE == 'present'
+      tags: [config]
+
+    - name: Validate the settings
+      assert:
+        that:
+          - skt.STATE in ['present', 'absent']
+          - skt.LOGIN_MODE in ['authkey', 'url']
+          - skt.VERSION | string is match('^[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.+~]+)?$')
+          - skt.APT_KEY_FINGERPRINT | string is match('^[0-9A-F]{40}$')
+          - skt.APT_REPO | string is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$')
+          - skt.LOGIN_SERVER | string | length == 0 or skt.LOGIN_SERVER | string is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$')
+          - skt.HOSTNAME | string | length == 0 or skt.HOSTNAME | string is match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$')
+          - skt.ACCEPT_DNS is boolean
+          - skt.ACCEPT_ROUTES is boolean
+          - skt.SSH is boolean
+          - skt.ADVERTISE_TAGS is sequence
+          - skt.ADVERTISE_TAGS is not string
+          - skt.ADVERTISE_TAGS | reject('match', '^tag:[A-Za-z][A-Za-z0-9-]*$') | list | length == 0
+        fail_msg: >-
+          ERROR: invalid sktailnet setting. STATE present|absent, LOGIN_MODE
+          authkey|url, APT_KEY_FINGERPRINT 40 upper-case hex, VERSION like 1.104.7 (never empty, never "latest"),
+          APT_REPO an https URL, LOGIN_SERVER an http(s) URL, HOSTNAME one DNS
+          label, ACCEPT_DNS / ACCEPT_ROUTES / SSH true or false,
+          ADVERTISE_TAGS a list of tag:<name>.
+      tags: [config]
+
+    - name: Require the auth key in authkey mode
+      assert:
+        that:
+          - skt.AUTH_KEY | string | length > 0
+          - skt.AUTH_KEY | string is match('^[^\s]+$')
+        fail_msg: >-
+          ERROR: sktailnet.LOGIN_MODE is authkey but sktailnet.AUTH_KEY is
+          empty or contains whitespace (README, "Joining the tailnet").
+        quiet: true
+      no_log: true
+      when: skt.STATE == 'present' and skt.LOGIN_MODE == 'authkey'
+      tags: [config, secrets]
+
+    - name: Gather the OS and host facts
+      setup:
+        gather_subset: [min]
+      tags: [config, packages]
+
+    - name: Resolve the Tailscale hostname (HOSTNAME, else the host's own short name)
+      set_fact:
+        skt_hostname: "{{ skt.HOSTNAME | string if skt.HOSTNAME | string | length > 0 else ansible_facts['hostname'] | default('') }}"
+      tags: [config]
+
+    - name: Validate the hostname
+      assert:
+        that:
+          - skt_hostname is match('^(?![0-9]+$)(?!localhost$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$')
+        fail_msg: >-
+          ERROR: the Tailscale hostname "{{ skt_hostname }}" is not usable: it must be one DNS
+          label (letters, digits, hyphens), not all digits and not "localhost". Set
+          sktailnet.HOSTNAME.
+      when: skt.STATE == 'present'
+      tags: [config]
+
+    - name: Build the runtime config
+      set_fact:
+        skt_runtime:
+          login_mode: "{{ skt.LOGIN_MODE }}"
+          login_server: "{{ skt.LOGIN_SERVER | string }}"
+          hostname: "{{ skt_hostname }}"
+          accept_dns: "{{ skt.ACCEPT_DNS | bool }}"
+          accept_routes: "{{ skt.ACCEPT_ROUTES | bool }}"
+          advertise_tags: "{{ skt.ADVERTISE_TAGS }}"
+          ssh: "{{ skt.SSH | bool }}"
+          relogin: "{{ sktailnet_relogin | default(false) | bool }}"
+          auth_key_file: "{{ skt_keyfile }}"
+          facts_path: "{{ skt_statedir }}/facts.json"
+      tags: [config]
+
+  tasks:
+    # ---- STATE present ----------------------------------------------------
+    - name: Install the converge script (the OS check below needs it)
+      copy:
+        src: "{{ playbook_dir }}/src/sktailnet/sktailnet-apply"
+        dest: "{{ skt_bin }}"
+        owner: root
+        group: root
+        mode: "0755"
+      when: skt.STATE == 'present'
+
+    - name: Refuse an unsupported OS (Ubuntu 24.04, Debian 13) before anything else is written
+      command: "{{ skt_bin }} check-os"
+      changed_when: false
+      when: skt.STATE == 'present'
+      tags: [packages]
+
+    - name: Create the config and state directories
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ skt_confdir }}", mode: "0700" }
+        - { path: "{{ skt_statedir }}", mode: "0755" }
+      when: skt.STATE == 'present'
+
+    - name: Render the config (no secret in it)
+      template:
+        src: "{{ playbook_dir }}/src/config/sktailnet/config.json.j2"
+        dest: "{{ skt_conf }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when: skt.STATE == 'present'
+      tags: [config]
+
+    - name: Install the apt prerequisites
+      apt:
+        name: [ca-certificates, curl, gnupg]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when: skt.STATE == 'present'
+      tags: [packages]
+
+    - name: Fetch, verify and install the signing key (the fetched copy never outlives this block)
+      when: skt.STATE == 'present'
+      block:
+        - name: Fetch the Tailscale package signing key (every run, so a rotation is seen)
+          get_url:
+            url: "{{ skt.APT_REPO | regex_replace('/+$', '') }}/{{ ansible_facts['distribution'] | lower }}/{{ ansible_facts['distribution_release'] }}.noarmor.gpg"
+            dest: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+            force: true
+            owner: root
+            group: root
+            mode: "0644"
+          changed_when: false
+          tags: [packages]
+
+        - name: Read the fingerprints of the fetched key
+          command: gpg --show-keys --with-colons /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+          register: sktailnet_key_info
+          changed_when: false
+          tags: [packages]
+
+        - name: Refuse a key file that is not exactly the pinned key
+          assert:
+            that:
+              - sktailnet_key_info.stdout_lines | select('match', '^pub:') | list | length == 1
+              - sktailnet_key_info.stdout_lines | first | default('') is match('^pub:')
+              - sktailnet_key_info.stdout_lines[1] | default('') == 'fpr:::::::::' ~ skt.APT_KEY_FINGERPRINT ~ ':'
+            fail_msg: >-
+              ERROR: the Tailscale signing key file fetched from {{ skt.APT_REPO }} must hold exactly one
+              key, with the pinned fingerprint {{ skt.APT_KEY_FINGERPRINT }}; refusing to trust it (apt
+              would trust every key in the file). If the vendor rotated its key, verify the new
+              fingerprint out of band and set sktailnet.APT_KEY_FINGERPRINT.
+            quiet: true
+          tags: [packages]
+
+        - name: Install the verified key (replaced only if it differs)
+          copy:
+            src: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+            dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0644"
+          tags: [packages]
+      always:
+        - name: Remove the fetched key file
+          file:
+            path: /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+            state: absent
+          changed_when: false
+          tags: [packages]
+
+    - name: Add the Tailscale apt source (signed-by that key only)
+      template:
+        src: "{{ playbook_dir }}/src/config/sktailnet/tailscale.list.j2"
+        dest: /etc/apt/sources.list.d/tailscale.list
+        owner: root
+        group: root
+        mode: "0644"
+      register: skt_apt_source
+      when: skt.STATE == 'present'
+      tags: [packages]
+
+    - name: Install the pinned Tailscale
+      apt:
+        name: "tailscale={{ skt.VERSION }}"
+        state: present
+        update_cache: "{{ skt_apt_source is changed }}"
+        allow_downgrade: true
+        # the package is held (below): a version bump must move it anyway
+        allow_change_held_packages: true
+      when: skt.STATE == 'present'
+      tags: [packages]
+
+    - name: Hold the package at that version
+      dpkg_selections:
+        name: tailscale
+        selection: hold
+      when: skt.STATE == 'present'
+      tags: [packages]
+
+    - name: Enable and start the Tailscale daemon
+      systemd:
+        name: tailscaled
+        enabled: true
+        state: started
+      when: skt.STATE == 'present'
+      tags: [units]
+
+    - name: Read the login state (changes nothing)
+      command: "{{ skt_bin }} state"
+      register: skt_login_state
+      changed_when: false
+      when: skt.STATE == 'present'
+      tags: [post-deploy]
+
+    - name: Log in and converge (the auth key file never outlives this block)
+      when: skt.STATE == 'present'
+      block:
+        - name: Write the auth key for the login (root only, removed by the converge script)
+          copy:
+            content: "{{ skt.AUTH_KEY | string | trim }}\n"
+            dest: "{{ skt_keyfile }}"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          when:
+            - skt.LOGIN_MODE == 'authkey'
+            - skt_login_state.stdout | default('') | trim == 'login-needed'
+          tags: [config, secrets]
+
+        - name: Converge the login and the settings
+          command: "{{ skt_bin }} apply"
+          register: skt_apply
+          changed_when: ((skt_apply.stdout | default('', true) or '{}') | from_json).changed | default(false) if skt_apply.rc == 0 else false
+          failed_when: skt_apply.rc not in [0, 75]
+          tags: [post-deploy]
+
+        - name: Stop here until a human signs in (url mode)
+          fail:
+            msg: "{{ skt_apply.stdout_lines | select('match', '^SKTAILNET_NEEDS_LOGIN url=') | first }}"
+          when: skt_apply.rc | default(0) == 75
+          tags: [post-deploy]
+      always:
+        - name: Make sure no auth key file is left behind
+          file:
+            path: "{{ skt_keyfile }}"
+            state: absent
+          tags: [secrets]
+
+    # ---- STATE absent -----------------------------------------------------
+    - name: Look for the converge script (STATE absent)
+      stat:
+        path: "{{ skt_bin }}"
+      register: skt_script
+      when: skt.STATE == 'absent'
+
+    - name: Log out and remove the facts (STATE absent)
+      command: "{{ skt_bin }} remove"
+      register: skt_remove
+      changed_when: ((skt_remove.stdout | default('', true) or '{}') | from_json).changed | default(false)
+      failed_when: false
+      when: skt.STATE == 'absent' and skt_script.stat.exists | default(false)
+
+    - name: Stop and disable the Tailscale daemon (STATE absent)
+      systemd:
+        name: tailscaled
+        enabled: false
+        state: stopped
+      failed_when: false
+      when: skt.STATE == 'absent'
+      tags: [units]
+
+    - name: Release the hold (STATE absent)
+      dpkg_selections:
+        name: tailscale
+        selection: install
+      failed_when: false
+      when: skt.STATE == 'absent'
+      tags: [packages]
+
+    - name: Remove the package (STATE absent)
+      apt:
+        name: tailscale
+        state: absent
+      when: skt.STATE == 'absent'
+      tags: [packages]
+
+    - name: Remove the apt source, key, script, config and state (STATE absent)
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/apt/sources.list.d/tailscale.list
+        - /usr/share/keyrings/tailscale-archive-keyring.gpg
+        - /usr/share/keyrings/tailscale-archive-keyring.gpg.new
+        - "{{ skt_bin }}"
+        - "{{ skt_confdir }}"
+        - "{{ skt_statedir }}"
+      when: skt.STATE == 'absent'
+      tags: [packages]

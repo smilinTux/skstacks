@@ -1,0 +1,26 @@
+---
+# sktailnet defaults. The instance vault's `sktailnet:` block is merged over
+# this (recursively), so a vault sets only what it changes. README.md
+# documents every key.
+sktailnet_defaults:
+  # Installed as `tailscale=<VERSION>` and held. Must exist in the vendor's
+  # stable apt repository for the host's distribution and architecture.
+  VERSION: "1.104.7"
+  APT_REPO: "https://pkgs.tailscale.com/stable"
+  # authkey: AUTH_KEY from the vault joins the node. url: the play fails with
+  # SKTAILNET_NEEDS_LOGIN url=<url> and a human signs in.
+  # Fingerprint of the vendor's package signing key (primary key). The key is fetched on every
+  # run and the play refuses a key with any other fingerprint. A rotation needs a new value
+  # here, checked out of band.
+  APT_KEY_FINGERPRINT: "2596A99EAAB33821893C0A79458CA832957F5868"
+  LOGIN_MODE: authkey
+  AUTH_KEY: ""
+  # A self-hosted control server (headscale). Empty: Tailscale's own.
+  LOGIN_SERVER: ""
+  # Empty: the first label of the inventory hostname.
+  HOSTNAME: ""
+  ACCEPT_DNS: false
+  ACCEPT_ROUTES: false
+  ADVERTISE_TAGS: []
+  SSH: false
+  STATE: present
