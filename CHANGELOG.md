@@ -48,7 +48,7 @@ Each entry says what an instance must do, if anything.
 - **sk-estate.** The sktailnet vault it renders sets `SNAT_SUBNET_ROUTES: false` explicitly. `doctor`'s
   `private.reachable_tailnet` reads `tailscale debug prefs` and, when `NoSNAT` is false, fails with
   "Tailscale masquerades tailnet traffic" and the next action: rerun the tailnet step
-  (`sk-estate up --execute --from tailnet`) or `tailscale set --snat-subnet-routes=false`. The check's own
+  (`sk-estate up --execute --from tailnet`) or `sudo tailscale set --snat-subnet-routes=false`. The check's own
   request runs on this machine and never crosses `tailscale0`, so only the pref reveals the problem. An
   unreadable `tailscale` command is not a finding.
 - Tests: `v1/tests/test_sktailnet_apply.py` (flag on every `up` path incl. `--reset`, `set` repair,
