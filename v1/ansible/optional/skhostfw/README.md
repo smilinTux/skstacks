@@ -167,7 +167,7 @@ both only makes the picture harder to read. The play also warns when `nftables.s
 enabled and `/etc/nftables.conf` contains `flush ruleset`, which would delete this table
 at boot if it ran after `skhostfw.service`.
 
-**Several nodes.** The play refuses when it targets more than one host (or `-e skhostfw_nodes=N` says the cluster has N, which you need when you `--limit` to one node) unless `EXTRA_ALLOW` opens all four Swarm ports (`tcp/2377`, `tcp/7946`, `udp/7946`, `udp/4789`) or `-e skhostfw_multi_node_ok=true` is passed. A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
+**Several nodes.** The play refuses when it targets more than one host (or `-e skhostfw_nodes=N` says the cluster has N, which you need when you `--limit` to one node) unless `EXTRA_ALLOW` opens all four Swarm ports (`tcp/2377`, `tcp/7946`, `udp/7946`, `udp/4789`, each `from` the nodes' CIDR, never `any`) or `-e skhostfw_multi_node_ok=true` is passed. A multi-node Swarm needs 2377/tcp, 7946/tcp and udp, and 4789/udp
 between nodes, which this role closes. Add them to `EXTRA_ALLOW` with the other nodes'
 CIDR as `from`, or do not run the role on a multi-node cluster until you have. The
 single-node starter needs none of them.
@@ -188,7 +188,7 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
 - SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
   unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
   one has to come over the tailnet: run the play from a tailnet peer or the console.
-- Commit-confirm: over a remote connection the play arms `systemd-run --on-active=120 --unit
+- Commit-confirm (the rollback also runs `systemctl disable --now skhostfw.service`, so a fired rollback leaves nothing to re-lock at reboot, and the next run re-enables it; a rollback that fires on a healthy host in a large run is repaired right after the cancel step): over a remote connection the play arms `systemd-run --on-active=120 --unit
   skhostfw-rollback nft delete table inet skhostfw` before it loads the rules, reconnects
   (`meta: reset_connection`), runs a trivial task and then stops the timer. If the new rules cut
   the connection, the play fails and, two minutes later, the table is deleted and the host is

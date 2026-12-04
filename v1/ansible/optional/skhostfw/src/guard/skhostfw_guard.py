@@ -52,18 +52,27 @@ def _json(text):
         return []
 
 
-def skhostfw_cgnat_conflicts(addr_json, route_json, resolv_text, cidrs, tailnet_interface):
+def skhostfw_cgnat_conflicts(addr_json, route_json, resolv_text, cidrs, tailnet_interface, route_get=None):
     """What on this host already lives inside the tailnet ranges: the default
     gateway, a nameserver, or an address on an interface that is not the
-    tailnet interface (or lo). Anti-spoof would drop that traffic."""
+    tailnet interface (or lo). Anti-spoof would drop that traffic.
+
+    A nameserver that is reached THROUGH the tailnet interface (MagicDNS) is
+    fine: ROUTE_GET(address) returns `ip -j route get` JSON and its dev is
+    compared with TAILNET_INTERFACE, so no address is hard coded here."""
     nets = _nets(cidrs)
     found = []
     for r in _json(route_json):
         if r.get("gateway") and _inside(r["gateway"], nets):
             found.append("default gateway %s" % r["gateway"])
     for m in re.finditer(r"^\s*nameserver\s+(\S+)", str(resolv_text), re.M):
-        if _inside(m.group(1), nets):
-            found.append("nameserver %s" % m.group(1))
+        ns = m.group(1)
+        if not _inside(ns, nets):
+            continue
+        via = route_get(ns) if route_get else ""
+        if any(r.get("dev") == tailnet_interface for r in _json(via)):
+            continue
+        found.append("nameserver %s" % ns)
     for ifc in _json(addr_json):
         if ifc.get("ifname") in (tailnet_interface, "lo"):
             continue
@@ -102,7 +111,8 @@ def main(argv):
     if cmd == "cgnat":
         for line in skhostfw_cgnat_conflicts(
                 _run("ip", "-j", "addr", "show"), _run("ip", "-j", "route", "show", "default"),
-                _read("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"), rest[1:], rest[0]):
+                _read("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"), rest[1:], rest[0],
+                route_get=lambda ns: _run("ip", "-j", "route", "get", ns)):
             print(line)
         return 0
     if cmd == "hostcheck":

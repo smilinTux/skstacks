@@ -64,6 +64,8 @@ def _nft_check_cmds(path: Path):
 def assert_nft_accepts(path: Path):
     r, why = _nft_check_cmds(path)
     if r is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must run the nft -c check, but it cannot here: " + why)
         pytest.skip(why)
     assert r.returncode == 0, r.stderr
 
@@ -324,7 +326,7 @@ def test_no_other_role_or_template_references_skhostfw():
     hits = []
     for p in sorted(rp.ANSIBLE.rglob("*")):
         # the tailnet role's own docs may point at this one; no other role may reference it
-        if not p.is_file() or ROLE in p.parents or (rp.ANSIBLE / "optional/sktailnet") in p.parents:
+        if not p.is_file() or ROLE in p.parents or ((rp.ANSIBLE / "optional/sktailnet") in p.parents and p.suffix == ".md"):
             continue
         try:
             if "skhostfw" in p.read_text():
@@ -346,19 +348,35 @@ def test_readme_documents_every_key_and_the_docker_interaction():
 # ---- lockout guards ---------------------------------------------------------
 
 def test_play_refuses_when_the_connection_port_is_not_ssh_port(tmp_path):
+    with inventory({"ansible_port": 2200, "skhostfw_assume_remote": True}):
+        assert "connects on port 2200" in fails(tmp_path / "a", "skhostfw", {})
+    with inventory({"ansible_port": 2200, "skhostfw_assume_remote": True}):
+        ok(tmp_path / "b", "skhostfw", {"SSH_PORT": 2200})
+    # a local run has no SSH connection to protect
     with inventory({"ansible_port": 2200}):
-        assert "connects on port 2200" in fails(tmp_path, "skhostfw", {})
-    with inventory({"ansible_port": 2200}):
-        ok(tmp_path / "ok", "skhostfw", {"SSH_PORT": 2200})
+        ok(tmp_path / "c", "skhostfw", {})
+
+
+def test_remote_tailnet_ssh_needs_a_tailnet_address(tmp_path, monkeypatch):
+    vault = {"TAILNET_ENABLED": True, "SSH_ALLOW_FROM": "tailnet"}
+    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_hostcheck", "outside")
+    with inventory({"skhostfw_assume_remote": True}):
+        assert "which is not inside" in fails(tmp_path / "a", "skhostfw", vault)
+    monkeypatch.setitem(rp.FAKE_STDOUT, "skhostfw_hostcheck", "inside")
+    with inventory({"skhostfw_assume_remote": True}):
+        ok(tmp_path / "b", "skhostfw", vault)
 
 
 def test_multi_node_play_is_refused_unless_swarm_ports_are_covered(tmp_path):
     with inventory({"skhostfw_nodes": 2}):
         assert "targets 2 hosts" in fails(tmp_path / "a", "skhostfw", {})
     with inventory({"skhostfw_nodes": 2}):
-        assert "targets 2 hosts" in fails(tmp_path / "b", "skhostfw", {"EXTRA_ALLOW": SWARM[:3]})
+        log = fails(tmp_path / "b", "skhostfw", {"EXTRA_ALLOW": SWARM[:3]})
+        assert "never any" in log
+    # a node CIDR (or any other source) satisfies it: the guard checks the ports, not the source
+    cidr = [dict(e, **{"from": "192.0.2.0/24"}) for e in SWARM]
     with inventory({"skhostfw_nodes": 2}):
-        ok(tmp_path / "c", "skhostfw", {"EXTRA_ALLOW": SWARM})
+        ok(tmp_path / "c", "skhostfw", {"EXTRA_ALLOW": cidr})
     with inventory({"skhostfw_multi_node_ok": True, "skhostfw_nodes": 2}):
         ok(tmp_path / "d", "skhostfw", {})
 
@@ -391,6 +409,12 @@ def test_cgnat_filter_finds_gateway_nameserver_and_interface_address():
     got = f(addr, '[{"gateway": "198.51.100.1"}]', "nameserver 198.51.100.53\nnameserver 192.0.2.53\n", cidrs, "tailscale0")
     assert got == ["default gateway 198.51.100.1", "nameserver 198.51.100.53",
                    "address 198.51.100.5 on eth0", "address 2001:db8:100::5 on eth0"]
+    # a resolver reached through the tailnet interface (MagicDNS) is not a conflict
+    via = {"198.51.100.53": '[{"dst": "198.51.100.53", "dev": "tailscale0"}]',
+           "198.51.100.54": '[{"dst": "198.51.100.54", "dev": "eth0"}]'}
+    resolv = "nameserver 198.51.100.53\nnameserver 198.51.100.54\nnameserver 192.0.2.53\n"
+    assert f("", "", resolv, cidrs, "tailscale0", route_get=lambda ns: via.get(ns, "")) == ["nameserver 198.51.100.54"]
+    assert f("", "", resolv, cidrs, "tailscale0") == ["nameserver 198.51.100.53", "nameserver 198.51.100.54"]
     assert f("", "", "", cidrs, "tailscale0") == []
     assert f("not json", "{", "", cidrs, "tailscale0") == []
 
@@ -415,20 +439,29 @@ def test_guard_script_cli(capsys):
 
 def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
-    names = [t["name"] for t in play["tasks"]]
-    arm = next(i for i, n in enumerate(names) if n.startswith("Arm the rollback"))
-    load = next(i for i, n in enumerate(names) if n.startswith("Load or reload"))
-    reset = next(i for i, n in enumerate(names) if n.startswith("Reconnect"))
-    ping = next(i for i, n in enumerate(names) if n.startswith("Confirm the connection"))
-    cancel = next(i for i, n in enumerate(names) if n.startswith("Cancel the rollback"))
-    assert arm < load < reset < ping < cancel
     t = play["tasks"]
-    assert "systemd-run --on-active=120 --unit skhostfw-rollback" in " ".join(t[arm]["command"].split())
-    assert t[arm]["command"].strip().endswith("delete table inet skhostfw")
-    assert t[reset]["meta"] == "reset_connection"
-    for i in (arm, reset, ping, cancel):
+    names = [x["name"] for x in t]
+
+    def idx(prefix):
+        return next(i for i, n in enumerate(names) if n.startswith(prefix))
+
+    reset_failed, arm, load = idx("Clear a failed rollback"), idx("Arm the rollback"), idx("Load or reload")
+    reconnect, ping, cancel = idx("Reconnect"), idx("Confirm the connection"), idx("Cancel the rollback")
+    probe, repair, check = idx("Look for the table"), idx("Re-enable and load"), idx("Check the table is loaded")
+    assert reset_failed < arm < load < reconnect < ping < cancel < probe < repair < check
+    cmd = " ".join(t[arm]["command"].split())
+    assert "systemd-run --on-active=120 --unit skhostfw-rollback" in cmd
+    # a fired rollback must also stop and disable the unit, or a reboot re-locks the host
+    assert "systemctl disable --now skhostfw.service" in cmd and cmd.endswith('delete table inet skhostfw"')
+    assert t[reset_failed]["command"] == "systemctl reset-failed skhostfw-rollback.service"
+    assert t[reconnect]["meta"] == "reset_connection"
+    for i in (reset_failed, arm, reconnect, ping, cancel):
         assert "skhostfw_remote | bool" in t[i]["when"]
-    assert "skhostfw_remote" not in t[load]["when"]
+    # the reload does not depend on the unit being active or the rules having changed
+    assert t[load]["when"] == "fw.STATE == 'present'"
+    assert "reload-or-restart" in t[load]["command"]
+    assert t[repair]["command"] == "systemctl enable --now skhostfw.service"
+    assert "skhostfw_table_probe.rc" in t[repair]["when"]
     absent = next(x for x in t if x["name"].startswith("Remove the unit"))
     assert "{{ skhostfw_confdir }}" in absent["loop"]
     pre = {x["name"]: x for x in play["pre_tasks"]}
@@ -436,4 +469,6 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     assert "inside" in guard["assert"]["that"][0]
     check = pre["Check where the tailnet-only SSH connection comes in (remote runs)"]
     assert check["delegate_to"] == "localhost" and "skhostfw_remote | bool" in check["when"]
+    port = pre["Refuse when the SSH port the play connects on is not SSH_PORT"]
+    assert "skhostfw_remote | bool" in port["when"]
     assert "ansible_connection" in pre["Note whether this play runs over a remote connection"]["set_fact"]["skhostfw_remote"]

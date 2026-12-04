@@ -128,7 +128,7 @@
 
     - name: Note whether this play runs over a remote connection
       set_fact:
-        skhostfw_remote: "{{ (ansible_connection | default('ssh')) != 'local' }}"
+        skhostfw_remote: "{{ skhostfw_assume_remote | default((ansible_connection | default('ssh')) != 'local') | bool }}"
       tags: [config]
 
     - name: Refuse when the SSH port the play connects on is not SSH_PORT
@@ -140,7 +140,7 @@
           skhostfw.SSH_PORT is {{ fw.SSH_PORT }}. The firewall would open only
           SSH_PORT and the next connection would be refused. Make them agree
           (set SSH_PORT, or ansible_port in the inventory).
-      when: fw.STATE == 'present'
+      when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [config]
 
     - name: Check where the tailnet-only SSH connection comes in (remote runs)
@@ -170,14 +170,14 @@
       assert:
         that:
           - skhostfw_multi_node_ok | default(false) | bool
-            or (fw.EXTRA_ALLOW | selectattr('from', 'equalto', 'any') | selectattr('proto', 'equalto', item.proto) | selectattr('port', 'equalto', item.port) | list | length) > 0
+            or (fw.EXTRA_ALLOW | selectattr('proto', 'equalto', item.proto) | selectattr('port', 'equalto', item.port) | list | length) > 0
         fail_msg: >-
           ERROR: this play targets {{ skhostfw_nodes | default(ansible_play_hosts_all | length) }} hosts
-          and EXTRA_ALLOW does not open {{ item.port }}/{{ item.proto }} to everyone. skhostfw
+          and EXTRA_ALLOW does not open {{ item.port }}/{{ item.proto }}. skhostfw
           closes the Swarm ports between nodes (2377/tcp, 7946/tcp, 7946/udp,
           4789/udp), which would split the cluster. List all four in EXTRA_ALLOW
-          (from: any, and close them at the network edge), or pass
-          -e skhostfw_multi_node_ok=true when something else carries them.
+          with from set to the nodes' CIDR (never any: that opens them to the
+          internet), or pass -e skhostfw_multi_node_ok=true when something else carries them.
       loop:
         - {proto: tcp, port: 2377}
         - {proto: tcp, port: 7946}
@@ -279,14 +279,6 @@
       when: fw.STATE == 'present'
       tags: [units]
 
-    - name: Read whether the unit is active
-      command: systemctl is-active skhostfw.service
-      register: skhostfw_active
-      changed_when: false
-      failed_when: false
-      when: fw.STATE == 'present'
-      tags: [units]
-
     - name: Clear a rollback timer left by an earlier interrupted run
       command: systemctl stop skhostfw-rollback.timer skhostfw-rollback.service
       changed_when: false
@@ -294,19 +286,23 @@
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
-    - name: Arm the rollback (commit-confirm, deletes only this table in 120 s)
+    - name: Clear a failed rollback unit (it would block the next systemd-run)
+      command: systemctl reset-failed skhostfw-rollback.service
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Arm the rollback (commit-confirm, disables the unit and deletes only this table in 120 s)
       command: >-
         systemd-run --on-active=120 --unit skhostfw-rollback
-        {{ skhostfw_nft_bin }} delete table inet skhostfw
+        /bin/sh -c "systemctl disable --now skhostfw.service; {{ skhostfw_nft_bin }} delete table inet skhostfw"
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
     - name: Load or reload the ruleset (atomic, no gap)
       command: systemctl reload-or-restart skhostfw.service
-      when: >-
-        fw.STATE == 'present'
-        and (skhostfw_ruleset.changed | default(false) or skhostfw_unit_file.changed | default(false)
-        or skhostfw_active.stdout | default('') | trim != 'active')
+      when: fw.STATE == 'present'
       tags: [units]
 
     - name: Reconnect (fails, and the rollback fires, if the new rules cut this connection)
@@ -323,6 +319,19 @@
       command: systemctl stop skhostfw-rollback.timer
       changed_when: false
       when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Look for the table (a rollback that fired on a healthy host removes it)
+      command: "{{ skhostfw_nft_bin }} list table inet skhostfw"
+      register: skhostfw_table_probe
+      changed_when: false
+      failed_when: false
+      when: fw.STATE == 'present'
+      tags: [units]
+
+    - name: Re-enable and load the firewall when the rollback fired
+      command: systemctl enable --now skhostfw.service
+      when: fw.STATE == 'present' and skhostfw_table_probe.rc | default(0) | int != 0
       tags: [units]
 
     - name: Check the table is loaded
