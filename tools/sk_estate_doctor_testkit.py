@@ -124,6 +124,9 @@ class DoctorWorld(upkit.FakeWorld):
         if ip == "127.0.0.1":
             return super()._dispatch(a, {}, None)
         code, red = self.tailnet_codes.get(host, (200, ""))
+        path = "/" + a[-1].split("/", 3)[3]
+        if host.startswith("traefik.") and path not in ("/api", "/dashboard", "/dashboard/"):
+            code, red = 404, ""  # skfence's dashboard routers match only /api, /dashboard and /dashboard/
         return Proc(0, f"{code} {red}")
 
     def _log_client(self, addr, path="/"):
@@ -136,7 +139,10 @@ class DoctorWorld(upkit.FakeWorld):
         host = next(x.split(": ", 1)[1] for x in a if x.startswith("Host: "))
         xff = next((x.split(": ", 1)[1] for x in a if x.startswith("X-Forwarded-For: ")), None)
         self.probes.append((host, xff))
-        if host in self.probe_override:
+        path = a[-1][len("https://skfence-prod_traefik:443"):]
+        if host.startswith("traefik.") and path not in ("/api", "/dashboard", "/dashboard/"):
+            code = 404  # skfence's dashboard routers match only these paths, exposed or not
+        elif host in self.probe_override:
             code = self.probe_override[host]
         elif host in self.private_hosts:
             code = 404

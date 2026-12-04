@@ -85,6 +85,10 @@ class FakeWorld(Runner):
     bouncer_state: str = "fresh"                        # fresh | stale | wrong_name | none
     unshare_mode: str = "ok"                            # ok | missing | denied | nft_error
     ak_traceback: bool = False
+    outpost_host: str = ""                              # the embedded outpost's authentik_host in the fake Authentik
+    outpost_present: bool = True                        # False: the outpost is not in Authentik yet
+    outpost_reply: str = ""                             # a fixed `outpost:` line, when set
+    outpost_traceback: bool = False                     # the outpost script fails inside `ak shell`
     swarm_pool: list = field(default_factory=lambda: ["10.0.0.0/8"])
     deploy_log: list = field(default_factory=list)      # every playbook run that succeeded: (role, app, vault vars)
     cf_status: dict | None = None
@@ -181,7 +185,7 @@ class FakeWorld(Runner):
     def _cf_status(self) -> Proc:
         body = self.cf_status or {"errors": [], "status": {"tunnel": {"status": "healthy", "connections": 4},
                                                           "ingress_matches": True, "dns": [{"name": "x", "ok": True}]}}
-        return Proc(0, "noise\n" + json.dumps(body) + "\n")
+        return Proc(0, json.dumps(body, indent=2, sort_keys=True) + "\n")  # as cf_api.py prints it
 
     def _curl(self, a: list[str]) -> Proc:
         url = a[-1]
@@ -242,6 +246,8 @@ class FakeWorld(Runner):
         return Proc(127, "", "unhandled docker " + " ".join(a[1:3]))
 
     def _exec_in(self, a: list[str], input: str | None) -> Proc:
+        if "ak" in a and "shell" in a and any(x.startswith("SKESTATE_OUTPOST=") for x in a):
+            return self._outpost_shell(a)
         if "ak" in a and "shell" in a:
             if self.ak_traceback:
                 return Proc(1, "Traceback (most recent call last):\nValueError: boom\n")
@@ -264,6 +270,23 @@ class FakeWorld(Runner):
         if "cloudflared" in a:
             return Proc(0, "ready\n")
         return Proc(1)
+
+    def _outpost_shell(self, a: list[str]) -> Proc:
+        if self.outpost_traceback:
+            return Proc(1, "Traceback (most recent call last):\nOperationalError: boom\n")
+        cfg = json.loads(next(x for x in a if x.startswith("SKESTATE_OUTPOST=")).split("=", 1)[1])
+        if self.outpost_reply:
+            line = self.outpost_reply
+        elif not self.outpost_present:
+            line = f"waiting (outpost {cfg['outpost']!r} is not in Authentik yet)"
+        elif cfg["mode"] == "query":
+            line = "set" if self.outpost_host else "empty"
+        elif self.outpost_host:
+            line = f"ok (already set: {self.outpost_host})"
+        else:
+            self.outpost_host = cfg["host"]
+            line = "ok (set)"
+        return Proc(0, "banner noise\noutpost: " + line + "\n")
 
     # ------------------------------------------------------------- ansible ----
     def _ansible(self, a: list[str]) -> Proc:

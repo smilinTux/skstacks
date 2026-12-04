@@ -357,6 +357,27 @@ def test_reachable_on_the_tailnet(env):
     assert r.status == FAIL and "vault.example.com answered 404" in r.detail
 
 
+def tailnet_probes(env, host):
+    return [a[-1] for a in env.world.names() if "--resolve" in a and a[a.index("--resolve") + 1].startswith(f"{host}:443:")
+            and not a[a.index("--resolve") + 1].endswith(":127.0.0.1")]
+
+
+def test_tailnet_check_probes_the_dashboard_on_a_path_its_routers_match(env):
+    env.heal()
+    assert env.run("private.reachable_tailnet").status == PASS
+    urls = tailnet_probes(env, "traefik.example.com")
+    assert urls and all(u == "https://traefik.example.com/dashboard/" for u in urls)
+
+
+def test_tailnet_dashboard_redirect_to_sso_passes_and_a_404_fails(env):
+    env.heal()
+    assert env.world.tailnet_codes["traefik.example.com"][0] == 302
+    assert env.run("private.reachable_tailnet").status == PASS
+    env.world.tailnet_codes["traefik.example.com"] = (404, "")
+    r = env.run("private.reachable_tailnet")
+    assert r.status == FAIL and "traefik.example.com answered 404" in r.detail
+
+
 def test_reachable_on_the_tailnet_fails_without_an_address(env):
     env.world._path("/var/lib/sktailnet/facts.json").unlink()
     st = dk.State.load(env.inst)
@@ -894,3 +915,21 @@ def test_fast_is_a_subset_of_the_checks_and_has_no_probe_container(env):
     doctor.run_checks(ctx, doctor.FAST, env.opts(no_outside=True))
     assert not [c for c in env.world.calls if c[0][:2] == ["docker", "run"]]
     assert not env.world.decisions
+
+
+def test_refused_check_probes_the_dashboard_at_a_path_its_routers_match_and_fails_when_exposed(env):
+    env.heal()
+    assert env.run("private.refused_from_tunnel").status == PASS
+    dash = "traefik.example.com"
+    assert (dash, None) in env.world.probes
+    # exposed through the tunnel side: the dashboard answers a redirect to SSO on /dashboard/ (and 404 on /)
+    env.world.probe_override[dash] = 302
+    r = env.run("private.refused_from_tunnel")
+    assert r.status == FAIL and f"{dash} answered 302 to a forged Host" in r.detail
+
+
+def test_refused_check_fails_when_the_dashboard_is_exposed_to_a_local_client(env):
+    env.heal()
+    env.world.curl_override[("traefik.example.com", "/dashboard/")] = (302, "https://sso.example.com/outpost.goauthentik.io/start")
+    r = env.run("private.refused_from_tunnel")
+    assert r.status == FAIL and "traefik.example.com answered 302 to a client off the tailnet" in r.detail

@@ -413,12 +413,14 @@ def check_private_refused(ctx: Context, o: Opts) -> CheckResult:
     if not names:
         return _r("private.refused_from_tunnel", SKIP, "No private name to test")
     bad = []
+    dash = dashboard_app(ctx).host
     for h in names:
-        code, _ = curl_status(ctx, h, "/")
+        path = "/dashboard/" if h == dash else "/"  # skfence's dashboard routers match only /api, /dashboard, /dashboard/
+        code, _ = curl_status(ctx, h, path)
         if code != 404:
             bad.append(f"{h} answered {code} to a client off the tailnet, want 404")
         if is_tunnel(ctx):
-            seen = probe_from_door(ctx, h)
+            seen = probe_from_door(ctx, h, path)
             if seen != 404:
                 bad.append(f"{h} answered {seen or 'nothing'} to a forged Host through the connector's network, want 404")
     if bad:
@@ -471,7 +473,7 @@ def check_private_tailnet(ctx: Context, o: Opts) -> CheckResult:
     if not ip:
         return _r("private.reachable_tailnet", FAIL, "This machine has no tailnet address", "", "run `sk-estate up --execute --from tailnet`")
     apps = [a for a in ctx.apps() if a.effective in ("private", "private-sso")]
-    targets = [(a.host, a.health or "/", a.effective) for a in apps] + [(dashboard_app(ctx).host, "/", "private-sso")]
+    targets = [(a.host, a.health or "/", a.effective) for a in apps] + [(dashboard_app(ctx).host, "/dashboard/", "private-sso")]  # skfence's dashboard routers match only /api, /dashboard, /dashboard/
     bad = []
     for host, path, eff in targets:
         code, redirect = http_status(ctx, host, path, ip=ip)

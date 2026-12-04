@@ -6,6 +6,44 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### sk-estate: `up --execute` on a starter install (four fixes)
+
+- **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus
+  `BOUNCER_TRUSTED_PROXIES` on the tunnel profile), so `deploy_sksec-prod.yml` failed with
+  "object of type 'dict' has no attribute 'APP_ENV'". The vault now also carries the 19 keys
+  the sksec templates read without a default (`APP_ENV`, `GID`, `COLLECTIONS`, `LOG_LEVEL`,
+  `LOG_FORMAT`, the CrowdSec and bouncer CPU and memory limits and reservations, the
+  `HEALTH_CHECK_*` settings, `LOG_MAX_SIZE`, `LOG_MAX_FILES`), with the values the sksec README
+  lists under "Required instance vars". None is a secret. `overrides.sksec` in `estate.yml`
+  still wins over every one of them.
+- **Cloudflare status.** `cf_status` read the last line of `cf_api.py status` output, which is
+  the closing `}` of an indented JSON document, so the `door` step and the doctor door check
+  failed on every tunnel estate. It now parses the whole output; empty or non-JSON output
+  still gives the "printed no JSON" verdict, and the token is still redacted. `cf_api.py` is
+  unchanged.
+- **Outpost host.** On a fresh estate the embedded Authentik outpost had an empty
+  `authentik_host`, so Authentik fell back to `http://localhost` and every login-protected app
+  redirected there. The `gate.admin` step now also sets it to `https://sso.<domain>/` through
+  the same `ak shell` channel it already uses, only when it is empty. A value already there is
+  never overwritten, the step reports a change only when it writes, and `verify` and the
+  rerun check it. The outpost name follows `overrides.sksso.FORWARD_AUTH_OUTPOST`.
+  It is only ever written on the embedded outpost; any other outpost is left alone (a host
+  already set there counts as set), and `gate.admin` says so if its host is empty. No token is
+  involved and the sksso role is unchanged.
+- **Doctor tailnet probe.** `private.reachable_tailnet` probed `/` on the Traefik dashboard
+  host, but skfence's dashboard routers match only `/api`, `/dashboard` and `/dashboard/`, so it
+  answered 404 on a healthy path. It now probes `/dashboard/` and, as before, passes on a
+  redirect to the SSO host. `private.refused_from_tunnel` likewise probes the dashboard
+  host at `/dashboard/`, since `/` answers 404 whether or not the dashboard is exposed.
+- Only `tools/sk_estate` and its tests change: no role, template or playbook. An existing
+  estate that does not run `sk-estate` is unaffected, and one that does: `init` regenerates
+  the sksec vault with the new keys, and `overrides.sksec` in `estate.yml` still wins.
+- Tests: `tools/test_sk_estate_sksec_vault.py` (every sksec template rendered strictly against
+  the vault each profile produces), `tools/test_sk_estate_cf_status.py` (real `cf_api.py` output),
+  `tools/test_sk_estate_outpost_script.py` (the outpost script against a fake Authentik model: empty, already set, missing)
+  and new `gate.admin` cases in `tools/test_sk_estate_up.py` (set, kept, rerun, error, wait, outpost name).
+- **Instance action**: none
+
 ### skfence: the dashboard without a password hash is LAN only (default change)
 
 - **Behaviour change on purpose, the only one in this entry.** On single-node skfence with
