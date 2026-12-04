@@ -6,6 +6,27 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### sksec: optional CrowdSec AppSec (WAF) behind the Traefik plugin
+
+- New `sksec.APPSEC_ENABLED` (default `false`, plugin mode only; refused with
+  `BOUNCER_MODE: forwardauth`). On, crowdsec gets an AppSec acquisition (`source: appsec`,
+  `listen_addr: 0.0.0.0:7422` inside the container, `appsec_configs` from
+  `sksec.APPSEC_CONFIGS`, default `crowdsecurity/appsec-default`), `COLLECTIONS` gains
+  `crowdsecurity/appsec-virtual-patching` (plus `crowdsecurity/appsec-generic-rules` with
+  `sksec.APPSEC_GENERIC_RULES: true`), and the plugin middleware calls AppSec at
+  `<crowdsec service>:7422` with the existing bouncer key. Traefik reaches it over the overlay
+  it already uses for the LAPI; no port is published and crowdsec stays one stop-first task.
+- Fail-open: the plugin defaults `crowdsecAppsecFailureBlock`, `crowdsecAppsecUnreachableBlock`
+  and `crowdsecAppsecUnreadableBodyBlock` to true; sksec renders all three false, so a crowdsec
+  restart or an AppSec error never 403s traffic.
+- `sksec.APPSEC_BODY_LIMIT` (bytes, `0` = send no body) is written only when set; unset, the
+  plugin default applies (the first 10 MiB of a body is sent to AppSec, the rest streams
+  through, large uploads are never buffered whole). README "AppSec (WAF)" explains the choice,
+  the verification curl to `/.env` and the rollback.
+- Knob off, every rendered file is byte-identical to before (new `v1/tests/test_sksec_appsec.py`).
+- **Instance action**: none. To turn it on, set `sksec.APPSEC_ENABLED: true` and redeploy sksec
+  (crowdsec restarts and downloads the AppSec collections from the hub).
+
 ### sk-estate: `up --execute` on a starter install (four fixes)
 
 - **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus
