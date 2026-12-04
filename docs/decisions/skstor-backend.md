@@ -1,6 +1,6 @@
 # Decision: skstor's S3 backend, post-MinIO
 
-**Status: recommended, needs Chef decision to merge.** No `docs/decisions/`
+**Status: decided; Garage shipped as the skstor backend.** No `docs/decisions/`
 convention existed in this repo before this file; starting one here.
 
 ## Problem
@@ -55,7 +55,7 @@ Reasons, in order:
    scale-up path to the v2 skobject pattern (RF=3, multi-node) if/when this
    estate grows workers.
 
-## Consumer impact (prod, `~/work/smilinTux/SKStacks`)
+## Consumer impact (an existing instance)
 
 - **skhub** (`v1/ansible/optional/skhub/src/skhub/mnt/setup-s3fs-data.sh.j2`):
   s3fs mount using `s3_access_key`/`s3_secret_key` from vault. Same s3fs
@@ -80,7 +80,7 @@ Reasons, in order:
   `v1/ansible/optional/skstor/README.md` (this PR) for the exact commands.
 - No bucket needs Object-Lock/WORM today; revisit SeaweedFS if that changes.
 
-## What a skstack06 test stage needs
+## What a test stage needs
 
 - A fresh skstor-{env} deploy on an idle manager, confirming `garage status`
   reports the single node healthy after the one-time `garage layout assign
@@ -92,5 +92,5 @@ Reasons, in order:
   the bucket over the `skstor{-env}.<cluster>.<domain>` Traefik hostname, the
   same way `test_env_playbook_parity.py`-style stages already smoke other
   optional services.
-- No change to skstack06's network/subnet allocation beyond the
+- No change to the test cluster's network/subnet allocation beyond the
   `skstor-<env>` / `172.16.80.0/24` overlay this module registers.
