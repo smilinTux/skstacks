@@ -287,13 +287,13 @@ the play uses.
 ### doctor
 
 ```
-sk-estate doctor [--check ID]... [--no-outside]
+sk-estate doctor [--check ID]... [--no-outside] [--ban-public-address]
 ```
 
 Proves the estate is closed and healthy, from inside the machine and from outside it. It changes
 nothing on the host except one probe it reverses itself (`shield.ban_enforced`, below), and it takes
-the instance lock exclusively: while `up` or `down` runs it exits 75, and a second `doctor` waits its
-turn the same way. `--no-outside` asks nobody on the internet (no Cloudflare API call, no request to
+the instance lock: exclusively when `shield.ban_enforced` can run (a full run, or that `--check`), shared
+otherwise, so it exits 75 while `up` or `down` runs. `--no-outside` asks nobody on the internet (no Cloudflare API call, no request to
 your public names). Exit 0 when no check failed (warnings allowed), 1 when one did, 64 for an unknown
 `--check` id, 65 for an invalid app file. A check that crashes counts as a failure and names only the
 exception type.
@@ -302,7 +302,7 @@ exception type.
 |---|---|
 | `swarm.single_node` | one Swarm node, a manager, ready and active |
 | `services.replicas` | every service is at its replicas and the expected ones exist (edge, shield, gate, connector in `tunnel`, one per container app) |
-| `images.pinned` | no running service image has a floating tag (`latest`, no tag, a major-only tag, `alpine`); a digest or an exact version passes; images the framework builds itself (`...-error-pages:<tag>`) are exempt, the same rule as `v1/tests/test_no_latest_images.py` |
+| `images.pinned` | no running service image has a floating tag (`latest`, no tag, a major-only tag, `alpine`). Swarm stores `name:tag@sha256:...`, so the digest is stripped and the tag judged (`traefik:latest@sha256:...` fails); a digest with no tag, or an exact version, passes; only the framework's own `<stack>-error-pages:<tag>` images (no registry) are exempt. Same rule as `v1/tests/test_no_latest_images.py` apart from that digest case. Warns when no service runs |
 | `pins.framework` | `framework/` is at the commit of `framework_ref` |
 | `tls.certs` | every host (gate, dashboard, apps) serves a valid certificate for its name, not self-signed, with more than 14 days left |
 | `edge.dashboard_private` | the Traefik dashboard answers 404 to a client off the tailnet (Tailscale on) or sends the visitor to the login (Tailscale off) |
@@ -317,8 +317,8 @@ exception type.
 | `dns.records` | Cloudflare's DNS records equal the plan (skipped by `--no-outside`) |
 | `shield.bouncer_live` | CrowdSec is on at the edge and the Traefik bouncer pulled within twice its interval |
 | `shield.ban_enforced` | see below; skipped in `tailnet` |
-| `shield.real_ip` | the access log records the visitor's address as `ClientHost` (skipped in `tailnet`) |
-| `ports.listening` | no unexpected TCP listener off loopback. Expected: 80, 443, 8082, the Swarm ports, SSH, host app ports, the `skhostfw` ports, anything bound to the tailnet address. An unexpected one is a failure, or only a warning when the host firewall table is loaded (it refuses it from outside) |
+| `shield.real_ip` | the access log has a line for this run's own probe (a random token in its path) with the visitor's address as `ClientHost`; older lines do not count (skipped in `tailnet`) |
+| `ports.listening` | no unexpected TCP listener off loopback. Expected: 80, 443, SSH, host app ports, the `skhostfw` ports, anything bound to the tailnet address, and 8082 and the Swarm ports only while the host firewall table is loaded. An unexpected one is a failure, or only a warning when the host firewall table is loaded (it refuses it from outside) |
 | `firewall.active` | the `skhostfw` table is loaded and lists like `/etc/skhostfw/skhostfw.nft` (a warning when `firewall.enabled` is false) |
 | `ssh.exposure` | with `ssh.tailnet_only`, the rule file opens SSH on the tailnet interface only; otherwise a warning in `direct` (SSH is public) |
 | `host_apps.bind` | a `kind: host` app listens on the `docker_gwbridge` gateway. Loopback only fails (the edge cannot reach it); `0.0.0.0` or `::` warns (it bypasses the gate when no host firewall closes it); nothing listening fails |
@@ -327,13 +327,12 @@ exception type.
 | `disk.free` | warn below 20 GiB free on `/var/data`, fail below 10 GiB |
 | `backups.status` | always a warning that says what is NOT backed up (nothing leaves this machine; only SSO's nightly dump exists, on this machine); it fails when that dump has not run for 48 hours |
 
-`shield.ban_enforced` is the one check that changes something, and it undoes it. `tunnel`: it adds a
+`shield.ban_enforced` is the one check that changes something, and it undoes it. It first lists CrowdSec's decisions for the address and skips when one already exists, so it only ever deletes its own. `tunnel`: it adds a
 CrowdSec decision for the documentation address `192.0.2.123` (five minutes, so it expires by itself
 even if doctor is killed), sends a request from a probe container on the connector's network with that
 address in `X-Forwarded-For`, expects 403, deletes the decision in a `finally`, and expects the normal
 answer again. The bouncer pulls every `BOUNCER_UPDATE_INTERVAL_SECONDS` (60), so each wait is up to
-twice that plus 30 seconds. `direct`: the same from this machine's own public address (`public_address.ipv4`
-or the detected one), so that address is banned for a minute or two. Probe containers reuse the
+twice that plus 30 seconds. `direct`: the only address that works is this machine's own public address (private ones are on sksec's allow list), so the check is skipped unless you pass `--ban-public-address`: that address is banned for a few minutes, and the estate's own requests to its names and LAN clients behind hairpin NAT fail meanwhile. `tailnet`: skipped. Probe containers reuse the
 running, pinned Traefik image (it has `wget`) with no network but the connector's, a read-only
 filesystem and no capabilities; no image is pulled.
 
@@ -378,7 +377,7 @@ sk-estate down [--execute] [--teardown-cloudflare]
 ```
 
 A dry run unless `--execute`. Removes the stacks in this order: the apps, the door, the gate, the shield,
-the edge. Kept: `/var/data` and every Swarm secret, Docker and the Swarm, Tailscale, the host firewall, the
+the edge, with their stack-scoped Swarm secrets (`up` makes them again from the vault). Kept: `/var/data`, Docker and the Swarm, Tailscale, the host firewall, the
 instance directory and its vault. The Cloudflare tunnel and DNS records also stay (the site is simply
 down) unless `--teardown-cloudflare`, which first runs skdoor's own `skdoor_state=absent` play (it deletes
 only what the kit created). The state of the removed steps is cleared, so `sk-estate up --execute` brings
