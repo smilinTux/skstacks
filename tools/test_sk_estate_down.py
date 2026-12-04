@@ -25,11 +25,11 @@ def rows(obj):
 # ------------------------------------------------------------------ B9: networks ----
 
 def test_down_removes_the_sksso_network_only_after_its_stack_is_gone(env):
-    env.world.networks = {"sksso-prod": 0, "sksec-prod": 0, "cloud-door-prod": 0}
+    env.world.networks = {"sksso-prod": 0, "sksec-prod": 0}
     code, obj, _ = env.main("down", "--execute")
     assert code == 0, obj
     assert env.world.networks == {}
-    assert {n for _, n, _ in env.world.net_events} == {"sksso-prod", "sksec-prod", "cloud-door-prod"}
+    assert {n for _, n, _ in env.world.net_events} == {"sksso-prod", "sksec-prod"}
     assert all(action == "rm" and owner_still_deployed is False for action, _, owner_still_deployed in env.world.net_events)
     # each removal came after its own `docker stack rm`
     argv = env.world.names()
@@ -39,12 +39,16 @@ def test_down_removes_the_sksso_network_only_after_its_stack_is_gone(env):
     assert rows(obj)["network.sksso-prod"]["status"] == "done"
 
 
-def test_down_removes_the_edge_networks_after_the_edge_stack(env):
-    env.world.networks = {"cloud-edge-prod": 0, "cloud-public-prod": 0, "cloud-socket-proxy-prod": 0}
+def test_shared_cloud_networks_are_never_removed(env):
+    nets = {"cloud-edge-prod": 0, "cloud-public-prod": 0, "cloud-socket-proxy-prod": 0, "cloud-door-prod": 1}
+    env.world.networks = dict(nets)
     code, obj, _ = env.main("down", "--execute")
     assert code == 0, obj
-    assert env.world.networks == {}
-    assert all(not still for _, _, still in env.world.net_events)
+    assert env.world.networks == nets
+    assert not [a for a in env.world.names() if a[:3] == ["docker", "network", "rm"] and a[3].startswith("cloud-")]
+    assert not env.world.net_events
+    assert not [k for k in rows(obj) if k.startswith("network.")]   # no false warn while Traefik holds cloud-door
+    assert obj["summary"]["warn"] == 0
 
 
 def test_a_network_still_in_use_is_reported_not_a_crash(env):
@@ -52,7 +56,7 @@ def test_a_network_still_in_use_is_reported_not_a_crash(env):
     code, obj, out = env.main("down", "--execute", json_out=False)
     assert code == 0
     assert env.world.networks == {"sksso-prod": 2}                    # left alone
-    assert not [a for a in env.world.names() if a[:3] == ["docker", "network", "rm"]]
+    assert not env.world.net_events
     assert "network.sksso-prod" in out.out and "still in use" in out.out
 
 
@@ -90,13 +94,6 @@ def test_dry_run_touches_no_network(env):
     code, _, _ = env.main("down")
     assert code == 0 and env.world.networks == {"sksso-prod": 0}
     assert not [a for a in env.world.names() if a[:2] == ["docker", "network"]]
-
-
-def test_down_does_not_touch_networks_of_stacks_it_did_not_remove(env):
-    env.world.stacks.discard("sksso-prod")
-    env.world.networks = {"sksso-prod": 0}
-    code, obj, _ = env.main("down", "--execute")
-    assert code == 0 and "sksso-prod" in env.world.networks
 
 
 # --------------------------------------------------------------- B10: host ports ----
@@ -139,3 +136,61 @@ def test_no_edge_no_port_wait(env):
     env.world.port_hold = 10 ** 9   # something else holds the ports
     code, obj, _ = env.main("down", "--execute")
     assert code == 0 and env.world.port_polls == []
+
+
+# ------------------------------------------------------------- review fixes ----
+
+def test_a_network_left_by_an_earlier_down_is_cleaned_up_when_its_stack_is_absent(env):
+    assert env.main("down", "--execute")[0] == 0
+    env.world.networks = {"sksso-prod": 0, "sksec-prod": 0}           # poisoned by an older down
+    code, obj, _ = env.main("down", "--execute")
+    assert code == 0 and env.world.networks == {}
+    assert rows(obj)["network.sksso-prod"]["status"] == "done"
+
+
+def test_a_leftover_network_that_is_still_in_use_is_reported_when_its_stack_is_absent(env):
+    assert env.main("down", "--execute")[0] == 0
+    env.world.networks = {"sksso-prod": 1}
+    code, obj, _ = env.main("down", "--execute")
+    assert code == 0 and rows(obj)["network.sksso-prod"]["status"] == "warn" and env.world.networks == {"sksso-prod": 1}
+
+
+def test_the_removal_is_retried_while_the_endpoint_lingers(env, monkeypatch):
+    env.world.networks = {"sksso-prod": 0}
+    real = env.world._dispatch
+    tries = []
+
+    def dispatch(a, e, i):
+        if a[1:3] == ["network", "rm"]:
+            tries.append(a)
+            if a[3] == "sksso-prod" and len(tries) < 3:
+                return dk.Proc(1, "", "Error response from daemon: network sksso-prod has active endpoints")
+        return real(a, e, i)
+
+    monkeypatch.setattr(env.world, "_dispatch", dispatch)
+    code, obj, _ = env.main("down", "--execute")
+    assert code == 0 and len([t for t in tries if t[3] == "sksso-prod"]) == 3 and "-f" not in tries[0] and "--force" not in tries[0]
+    assert rows(obj)["network.sksso-prod"]["status"] == "done" and env.world.networks == {}
+
+
+def test_the_port_wait_timeout_still_resets_the_step_state(env):
+    import json as _json
+    state = env.inst / ".sk-estate" / "state.json"
+    env.world.ports_linger = 10 ** 9
+    code, obj, _ = env.main("down", "--execute")
+    assert code == 1
+    st = _json.loads(state.read_text())
+    assert "edge" not in st["steps"] and "gate" not in st["steps"] and "apps" not in st["steps"]
+
+
+def test_a_failed_docker_ps_is_unknown_not_no_containers(env, monkeypatch):
+    real = env.world._dispatch
+
+    def dispatch(a, e, i):
+        if a[1:2] == ["ps"]:
+            return dk.Proc(1, "", "Cannot connect to the Docker daemon")
+        return real(a, e, i)
+
+    monkeypatch.setattr(env.world, "_dispatch", dispatch)
+    code, obj, _ = env.main("down", "--execute")
+    assert code == 1 and "containers of skapp-hello-prod are still running" in rows(obj)["down"]["detail"]

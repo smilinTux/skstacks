@@ -31,18 +31,21 @@ Each entry says what an instance must do, if anything.
 
 ### sk-estate: `down` removes the starter role networks and waits for the host ports
 
-- **`up` after `down` failed at the edge step.** The sksso, sksec and skdoor roles create
+- **`up` after `down` failed at the edge step.** The sksso and sksec roles create
   overlay networks with `docker network create`, outside their stack files, so
   `docker stack rm` left them behind. On the next `up` the edge runs before the gate, and the
   shared portal-tile task takes a surviving `sksso-prod` network as proof that sksso is
   deployed, calls a service that does not exist and fails the skfence deploy. `down` now
-  removes, after each stack is gone and only for the stacks it removed in that run: `sksso-prod`,
-  `sksec-prod`, `cloud-door-prod`, and with the edge `cloud-edge-prod`, `cloud-public-prod` and
-  `cloud-socket-proxy-prod`. A network a container still uses is left in place and reported as a
-  `warn` row with the command to finish by hand; a network that does not exist is fine.
+  removes the two role-owned networks, `sksso-prod` and `sksec-prod`, after their stack is gone
+  (retried for 30 s while the swarm endpoint lingers, never with `-f`). It also removes one an
+  earlier `down` left behind when its stack is already absent, so a rerun repairs such a host.
+  The shared `cloud-*` networks (edge, public, socket-proxy, door) are never removed: the
+  framework's rule is that a shared network is never deleted, and other stacks join
+  `cloud-public`. A network a container still uses is left in place and reported as a `warn`
+  row with the command to finish by hand; a network that does not exist is fine.
 - **`up` straight after `down` failed preflight `ports.free`.** `down` returned before the
   host-mode Traefik container released ports 80, 443 and 8082. It now waits (two minutes at
-  most) until the removed stacks' containers are gone and those ports are free, using the same
+  most) until the removed stacks' containers are gone (a failed `docker ps` counts as unknown) and those ports are free, using the same
   port list and check as preflight, and fails with the holder-finding next action otherwise.
 - Only `tools/sk_estate` and its tests change: no role, template, playbook or shared task. An
   estate that does not run `sk-estate` is unaffected. Tests: `tools/test_sk_estate_down.py`.

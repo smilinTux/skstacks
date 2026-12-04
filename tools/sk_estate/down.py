@@ -23,14 +23,14 @@ from .steps.base import (Context, Verdict, play_changed, playbook_failure, role_
 
 CORE_STACKS = (("door", "skdoor-prod"), ("gate", "sksso-prod"), ("shield", "sksec-prod"), ("edge", "skfence-prod"))
 RESET_STEPS = ("edge", "shield", "gate", "gate.admin", "edge.final", "door", "apps", "verify")
-# Overlay networks the roles create with `docker network create` OUTSIDE their stack file, so `docker stack rm`
-# leaves them behind. Keyed by the stack whose removal frees them. sksso, sksec and skdoor each own one; the
-# edge also creates the three shared defaults (skfence_prod_networks). skapp, sktailnet and skhostfw create none.
+# Overlay networks a role creates with `docker network create` OUTSIDE its stack file, so `docker stack rm`
+# leaves them behind. Only the role-owned ones (`<role>-<env>`) are listed. The shared `cloud-*` networks
+# (cloud-edge, cloud-public, cloud-socket-proxy, cloud-door) are never removed: the framework's own rule
+# (sksso deploy.j2 network-safety block, shared/tasks/create_networks.yml) is that a shared cloud-* network is
+# never deleted, other stacks join cloud-public, and `up` reuses them as they are.
 STACK_NETWORKS = {
-    "skdoor-prod": ("cloud-door-prod",),
     "sksso-prod": ("sksso-prod",),
     "sksec-prod": ("sksec-prod",),
-    "skfence-prod": ("cloud-edge-prod", "cloud-public-prod", "cloud-socket-proxy-prod"),
 }
 EDGE_STACK = "skfence-prod"
 KEPT = ("kept: /var/data, Docker and the Swarm, Tailscale, the host firewall, the instance and its vault "
@@ -57,36 +57,56 @@ def remove_stack(ctx: Context, stack: str) -> None:
         raise EstateError(f"the services of {stack} are still running after two minutes", EXIT_FAILED,
                           f"read `docker service ps {stack}`, then run `sk-estate down --execute` again")
     # The services are gone before their containers stop; a host-mode container keeps its ports until it does.
-    stopped = wait_until(ctx, lambda: Verdict(not ctx.runner.run(["docker", "ps", "-q", "--filter", f"name={stack}_"], timeout=60).out.strip()), 120, 3)
+    stopped = wait_until(ctx, lambda: _no_containers(ctx, stack), 120, 3)
     if not stopped.ok:
         raise EstateError(f"the containers of {stack} are still running after two minutes", EXIT_FAILED,
                           f"read `docker ps --filter name={stack}_`, then run `sk-estate down --execute` again")
 
 
+def _no_containers(ctx: Context, stack: str) -> Verdict:
+    p = ctx.runner.run(["docker", "ps", "-q", "--filter", f"name={stack}_"], timeout=60)
+    return Verdict(p.ok and not p.out.strip())  # a failed `docker ps` is unknown, not "none"
+
+
+def _missing(p) -> bool:
+    return "no such network" in (p.err + p.out).lower() or "not found" in (p.err + p.out).lower()
+
+
 def remove_networks(ctx: Context, stack: str) -> list[dict]:
-    """Remove the standalone networks of a stack that is already gone. Returns one row per network that
-    needs attention (still in use, or docker refused); a network that does not exist is fine."""
+    """Remove the role-owned networks of a stack that is already gone (never `-f`). The swarm load-balancer
+    endpoint can outlive the last task for a moment, so an "active endpoints" refusal is retried for 30 s.
+    A network that does not exist is fine. Returns one row per network that was removed or needs attention."""
     rows: list[dict] = []
     for net in STACK_NETWORKS.get(stack, ()):
         sid = f"network.{net}"
-        p = ctx.runner.run(["docker", "network", "inspect", net, "--format", "{{len .Containers}}"], timeout=60)
-        if not p.ok:
-            if "no such network" not in (p.err + p.out).lower():
-                rows.append(_row(sid, "warn", f"could not inspect network {net}: {ctx.redact((p.err or p.out).strip()[:160])}",
-                                 next_action=f"run `docker network inspect {net}`; `docker network rm {net}` once nothing uses it"))
-            continue
-        attached = p.out.strip()
-        if attached not in ("", "0"):
-            rows.append(_row(sid, "warn", f"network {net} is still in use by {attached} container(s), so it was left in place",
-                             next_action=f"stop what uses it (`docker network inspect {net}`), then `docker network rm {net}`; "
-                                         "until then `sk-estate up` can fail at the edge step"))
-            continue
-        r = ctx.runner.run(["docker", "network", "rm", net], timeout=60)
-        if r.ok:
+        last: dict = {}
+
+        def attempt() -> Verdict:
+            r = ctx.runner.run(["docker", "network", "rm", net], timeout=60)
+            last["r"] = r
+            if r.ok or _missing(r):
+                return Verdict(True)
+            text = (r.err + r.out).lower()
+            if "active endpoints" in text or "in use" in text:
+                return Verdict(False)  # retry
+            last["fatal"] = True
+            return Verdict(True)  # another error: stop retrying and report it
+
+        v = wait_until(ctx, attempt, 30, 3)
+        r = last["r"]
+        if v.ok and r.ok:
             rows.append(_row(sid, "done", f"removed network {net} (it outlives its stack)", True))
-        elif "no such network" not in (r.err + r.out).lower():
+        elif v.ok and not last.get("fatal"):
+            continue  # no such network: nothing to do
+        elif last.get("fatal"):
             rows.append(_row(sid, "warn", f"could not remove network {net}: {ctx.redact((r.err or r.out).strip()[:160])}",
                              next_action=f"run `docker network rm {net}` once nothing uses it"))
+        else:
+            ins = ctx.runner.run(["docker", "network", "inspect", net, "--format", "{{len .Containers}}"], timeout=60)
+            who = f" by {ins.out.strip()} container(s)" if ins.ok and ins.out.strip() not in ("", "0") else ""
+            rows.append(_row(sid, "warn", f"network {net} is still in use{who}, so it was left in place",
+                             next_action=f"stop what uses it (`docker network inspect {net}`), then `docker network rm {net}`; "
+                                         "until then `sk-estate up` can fail at the edge step"))
     return rows
 
 
@@ -138,14 +158,18 @@ def run_down(args: argparse.Namespace) -> Result:
                     rows.append(_row(sid, "done", f"removed stack {stack}", True))
                     rows += remove_networks(ctx, stack)
                     edge_removed = edge_removed or stack == EDGE_STACK
-            if edge_removed:
-                wait_for_ports(ctx)
+            if execute:
+                for stack in STACK_NETWORKS:  # a network an earlier `down` left behind: its stack is provably gone
+                    if stack not in present:
+                        rows += remove_networks(ctx, stack)
             if not todo:
                 rows.append(_row("stacks", "skipped", "no estate stack is deployed"))
             if execute:
                 for sid in RESET_STEPS:
                     state.data["steps"].pop(sid, None)  # `up --execute` redoes them from the kept data
                 state.save(ctx.now())
+            if edge_removed:
+                wait_for_ports(ctx)  # after the state reset: a timeout must not leave stale step state
         except EstateError as exc:
             code, nxt = exc.code, exc.next_action
             rows.append(_row("down", "failed", ctx.redact(str(exc)), next_action=exc.next_action))
