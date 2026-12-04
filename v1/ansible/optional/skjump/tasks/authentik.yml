@@ -1,0 +1,90 @@
+# skjump AUTH_MODE oidc (AUTHENTIK_PROVISION, default true in that mode).
+# Create or update, idempotently, what Guacamole's OpenID extension needs on
+# the cluster's sksso (Authentik): an OAuth2/OIDC provider plus an
+# application, both named by skjump's client id (OIDC_CLIENT_ID, default
+# skjump[-env]). Guacamole implements the OpenID Connect implicit flow
+# (response_type id_token, verified against the provider's JWKS), so the
+# provider is a PUBLIC client: there is no client secret to keep in step.
+# The group bindings that decide who may sign in are the portal tile task's
+# (same slug), so a provider never exists without a binding for long.
+#
+# Uses the Authentik admin API with sksso's automation token (sksso.api_token
+# in sksso's vault; bootstrap it once per cluster with sksso's
+# src/sksso/ensure-api-token.sh). The provisioner runs in a throwaway
+# container on sksso's overlay network against sksso's server directly. The
+# token goes in on stdin; nothing secret is logged.
+
+- name: Load sksso's vault (holds sksso.api_token)
+  include_vars:
+    file: "{{ skj_sksso_vault_file }}"
+    name: skj_sksso_vault
+  no_log: true
+
+- name: Check that sksso's vault carries the Authentik automation token
+  assert:
+    that:
+      - (skj_sksso_vault.sksso.api_token | default('') | string | length) >= 32
+    fail_msg: >-
+      sksso.api_token (32+ chars) is missing from {{ skj_sksso_vault_file }}.
+      Generate it (openssl rand -hex 32), add it to sksso's vault, and register it in
+      Authentik once with sksso's src/sksso/ensure-api-token.sh (see the sksso README),
+      or set skjump.AUTHENTIK_PROVISION: false and create the provider by hand.
+    quiet: true
+
+- name: Build the Authentik provisioner input
+  set_fact:
+    skj_authentik_input:
+      url: "{{ skjump.AUTHENTIK_INTERNAL_URL | default('http://sksso-' ~ env ~ '_server:9000', true) }}"
+      host: "{{ skj_sso_host }}"
+      token: "{{ skj_sksso_vault.sksso.api_token }}"
+      client_id: "{{ skj_client_id }}"
+      provider_name: "{{ skj_client_id }}"
+      app_name: "{{ skjump.AUTHENTIK_TILE_NAME | default('SKJump (Guacamole)', true) }}"
+      app_slug: "{{ skjump.AUTHENTIK_TILE_SLUG | default(skj_client_id, true) }}"
+      launch_url: "https://{{ skj_host }}/"
+      open_in_new_tab: "{{ skjump.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+      redirect_uris:
+        - "{{ skj_oidc_redirect }}"
+      authorization_flow: "{{ skjump.AUTHENTIK_AUTHORIZATION_FLOW | default('default-provider-authorization-implicit-consent', true) }}"
+      invalidation_flow: "{{ skjump.AUTHENTIK_INVALIDATION_FLOW | default('default-provider-invalidation-flow', true) }}"
+      signing_key: "{{ skjump.AUTHENTIK_SIGNING_KEY | default('authentik Self-signed Certificate', true) }}"
+  no_log: true
+
+- name: Stage the Authentik provisioner
+  copy:
+    src: "{{ playbook_dir }}/src/{{ app }}/authentik_provision.py"
+    dest: "/var/data/config/{{ app }}-{{ env }}/authentik_provision.py"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Create or update the skjump provider and application in Authentik
+  command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - -i
+      - --network
+      - "{{ skjump.AUTHENTIK_NETWORK | default('sksso-' ~ env, true) }}"
+      - -v
+      - "/var/data/config/{{ app }}-{{ env }}/authentik_provision.py:/authentik_provision.py:ro"
+      - "{{ skjump.PROVISIONER_IMAGE | default('python:3.13.15-alpine@sha256:79e7a9b9ff1cbceff819f856fb374477792a5967759d94df266de7b7b4120e6f', true) }}"
+      - python
+      - /authentik_provision.py
+    stdin: "{{ skj_authentik_input | to_json }}"
+  register: skj_authentik_provision
+  changed_when: "'created' in skj_authentik_provision.stdout or 'updated (' in skj_authentik_provision.stdout"
+  failed_when: false
+  no_log: true
+
+# The provisioner prints status lines only (never a secret), so its output
+# is safe to show; the task above is no_log because its stdin is secret.
+- name: Show the Authentik provisioner result
+  debug:
+    msg: "{{ (skj_authentik_provision.stdout_lines | default([])) + (skj_authentik_provision.stderr_lines | default([])) }}"
+
+- name: Fail if Authentik provisioning failed
+  fail:
+    msg: "Authentik provisioning failed (rc={{ skj_authentik_provision.rc | default('?') }}), see the lines above"
+  when: (skj_authentik_provision.rc | default(1)) != 0

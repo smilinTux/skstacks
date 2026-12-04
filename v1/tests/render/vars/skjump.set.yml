@@ -1,0 +1,75 @@
+# The "set" pass: every optional knob set, fake values only, AUTH_MODE oidc.
+skjump:
+  CLOUDFLARED: true
+  HOSTNAME: jump.example.test
+  SSO_HOST: sso.example.test
+  SSO_HOST_IP: "192.0.2.10"
+  AUTH_MODE: oidc
+  GUACAMOLE_IMAGE: "registry.example.test/guacamole:1.6.0@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  GUACD_IMAGE: "registry.example.test/guacd:1.6.0@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  POSTGRES_IMAGE: "registry.example.test/postgres:18.7-alpine@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  POSTGRES_BACKUP_IMAGE: "registry.example.test/postgres:18.7-bookworm@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+  DATA_NODE: render-node-1
+  POSTGRES_PATH: /var/lib/skjump-render/postgres
+  DUMP_PATH: /var/lib/skjump-render/database-dump
+  RECORDING_ENABLED: true
+  RECORDING_PATH: /var/lib/skjump-render/recordings
+  RECORDING_KEEP_DAYS: 14
+  PLACEMENT_CONSTRAINTS: ["node.role == worker", "node.labels.skjump == true"]
+  TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"
+  API_MIDDLEWARES: "default-no-error-pages@file"
+  SSO_MIDDLEWARE: "authentik@file"
+  TLS_OPTIONS: "modern@file"
+  OIDC_CLIENT_ID: "skjump-example"
+  OIDC_ISSUER: "https://sso.example.test/application/o/skjump-example/"
+  OIDC_AUTHORIZATION_ENDPOINT: "https://sso.example.test/application/o/authorize/"
+  OIDC_JWKS_ENDPOINT: "https://sso.example.test/application/o/skjump-example/jwks/"
+  OIDC_USERNAME_CLAIM: "email"
+  OIDC_GROUPS_CLAIM: "groups"
+  OIDC_SCOPE: "openid email profile"
+  OIDC_AUTO_REDIRECT: true
+  AUTO_CREATE_ACCOUNTS: false
+  AUTHENTIK_PROVISION: true
+  AUTHENTIK_NETWORK: "sksso-example"
+  AUTHENTIK_INTERNAL_URL: "http://sksso-example_server:9000"
+  AUTHENTIK_AUTHORIZATION_FLOW: "default-provider-authorization-explicit-consent"
+  AUTHENTIK_INVALIDATION_FLOW: "default-provider-invalidation-flow"
+  AUTHENTIK_SIGNING_KEY: "example signing key"
+  PROVISIONER_IMAGE: "registry.example.test/python:3.13@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+  SSO_ACCESS: app-groups
+  LOCAL_ADMIN_DISABLED: true
+  BAN_MAX_INVALID_ATTEMPTS: 3
+  BAN_ADDRESS_DURATION: 900
+  LOG_LEVEL: "debug"
+  GUACD_LOG_LEVEL: "debug"
+  TZ: "Europe/Zurich"
+  DB_WAIT_RETRIES: 30
+  HEALTH_CHECK_INTERVAL: "15s"
+  HEALTH_CHECK_TIMEOUT: "5s"
+  HEALTH_CHECK_RETRIES: 5
+  HEALTH_CHECK_START_PERIOD: "120s"
+  POSTGRES_HEALTH_START_PERIOD: "600s"
+  GUACD_CPUS: "4.00"
+  GUACD_MEMORY_LIMIT: "2048M"
+  GUACD_MEMORY_RESERVATION: "128M"
+  GUACAMOLE_CPUS: "2.00"
+  GUACAMOLE_MEMORY_LIMIT: "1536M"
+  GUACAMOLE_MEMORY_RESERVATION: "384M"
+  POSTGRES_CPUS: "2.00"
+  POSTGRES_MEMORY_LIMIT: "1024M"
+  POSTGRES_MEMORY_RESERVATION: "128M"
+  LOG_MAX_SIZE: "20m"
+  LOG_MAX_FILES: "5"
+  BACKUP_FREQUENCY: 3600
+  BACKUP_KEEP_DAYS: 14
+  AUTHENTIK_TILE: true
+  AUTHENTIK_TILE_SLUG: "skjump-example"
+  AUTHENTIK_TILE_NAME: "Example Jump"
+  AUTHENTIK_TILE_GROUP: "example-ops"
+  AUTHENTIK_TILE_ICON: "fa://fa-terminal"
+  AUTHENTIK_TILE_ICON_NAME: "skjump"
+  AUTHENTIK_TILE_OPEN_IN_NEW_TAB: false
+  AUTHENTIK_TILE_DESCRIPTION: "Example jump host"
+  AUTHENTIK_TILE_CATEGORY: "Operations"
+  extra_env:
+    TOTP_ENABLED: "false"

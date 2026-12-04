@@ -54,6 +54,7 @@ tag yet.
 | [skgym](#skgym) | optional | openGym gym and body-weight tracker (passkeys, PWA) | openGym `1.4.5` api + web (upstream, digest-pinned) | skfence or skfenceha | `skgym[-env].<cluster>.<domain>` | `skgym-<env>/{data,backup}` | `SESSION_SECRET` | `INVITE_ONLY` (false), `SSO_MIDDLEWARE` (none), `DATA_NODE` (floating), `BACKUP_ENABLED` (true) | pending |
 | [skhome](#skhome) | optional | HomeCenter home/property/vehicle/health manager | HomeCenter `3.3.0` app (upstream, digest-pinned) | skfence or skfenceha; sksso for default `AUTH_MODE: sso` | `skhome[-env].<cluster>.<domain>` | `skhome-<env>/{data,backup}` | `AUTH_SECRET` | `AUTH_MODE` (sso), `DATA_NODE` (floating), `BACKUP_ENABLED` (true), `first_install_wait_seconds` (120) | pending |
 | [skhub](#skhub) | optional | Nextcloud file sync/collaboration | Nextcloud `31.0.14`, MariaDB `10.11.7` | skstor (only if `storage_backend: skstor`) | `skhub[-env].<cluster>.<domain>` | `skhub-<env>/{data,html,config}` | `nextcloud_admin_user/_password`, `mysql_*`, `CLUSTERNAME`, `DOMAIN` | `storage_backend` (local), `enable_collabora`/`enable_talk_hpb` (false) | pending |
+| [skjump](#skjump) | optional | Apache Guacamole agentless browser jump host (SSH, RDP, VNC) | Guacamole `1.6.0` web app + guacd, Postgres `18.7` (upstream, digest-pinned) | skfence or skfenceha; sksso for the default `AUTH_MODE: oidc` | `skjump[-env].<cluster>.<domain>` | `runtime/skjump-<env>/postgres`, `skjump-<env>/{database-dump,recordings}` | `DB_PASSWORD`, `ADMIN_PASSWORD` | `AUTH_MODE` (oidc with sksso, else local), `RECORDING_ENABLED` (false), `SSO_MIDDLEWARE` (none), `DATA_NODE` (floating) | pending |
 | [skmail](#skmail) | optional | Full SMTP/IMAP mail server | docker-mailserver `16.0.1` | skfence/skfenceha (for ACME cert) | host ports 25/587/465/143/993 | `skmail-<env>/docker-data/dms/{maildata,mailstate}` | `CLUSTERNAME`, `DOMAIN` | `DMS_VERSION` (16.0.1), Rspamd/ClamAV/Fail2ban (all on) | v2.19.0 |
 | [skmem-pg](#skmem-pg) | optional | Postgres 17 + pgvector + pg_search + AGE | Postgres 17 custom image `pg17-bm25-age` | none | internal only, no Traefik | `runtime/skmem-pg-<env>/postgres` | `skmem_pg_password` | `skmem_pg_default_agent`/`skmem_pg_graph` | v2.14.0 |
 | [skmesh](#skmesh) | optional | Netbird self-hosted WireGuard mesh VPN | netbird `0.83.2` (mgmt/signal/relay), dashboard `v2.98.0` | sksso (OIDC app) | `skmesh.<cluster>.<domain>` (path-routed) | `skmesh-<env>/database-dump` | `NETBIRD_*` secrets, `POSTGRES_PASSWORD`, `SSO_HOST_IP` | `DEPLOY_COTURN` (false) | v2.19.0 |
@@ -94,6 +95,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skgit.TRAEFIK_MIDDLEWARES` | `skgit[-env]` | `default-no-crowdsec@file` |
 | `skgit.API_MIDDLEWARES` | `skgit[-env]-api` (`/api/`, git smart HTTP, LFS) | the main chain with `default@file` and `default-no-crowdsec@file` swapped for `default-no-error-pages@file` |
 | `skgit.RUNNER_RPC_MIDDLEWARES` | `skgit[-env]-runner-rpc` (only with the bouncer on the main router) | `default-no-error-pages@file` |
+| `skjump.TRAEFIK_MIDDLEWARES` | `skjump[-env]` (UI, websocket and HTTP tunnel) | `default-no-error-pages@file` (then `SSO_MIDDLEWARE`; forward auth here is refused) |
 | `skorch.TRAEFIK_MIDDLEWARES` | `skorch[-env]` | `default-no-crowdsec@file` |
 | `skpdf.TRAEFIK_MIDDLEWARES` | `skpdf[-env]` | `default-no-crowdsec@file,skpdf[-env]-upload` (then `SSO_MIDDLEWARE`) |
 | `skpeek.TRAEFIK_MIDDLEWARES` | `skpeek[-env]` | `default-no-crowdsec@file` (then `SSO_MIDDLEWARE`) |
@@ -104,6 +106,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skvector.TRAEFIK_MIDDLEWARES` | `skvector[-env]` (HTTP) | `skvector[-env]-buffering,default-no-error-pages@file` |
 | `skvector.TRAEFIK_MIDDLEWARES_GRPC` | `skvector[-env]-grpc` | `default-no-error-pages@file` |
 | `skorch.API_MIDDLEWARES` | `skorch[-env]-api` (`/webhook`, `/api/`, `/rest/`, `/mcp`, `/healthz`, `/metrics`) | derived, see below |
+| `skjump.API_MIDDLEWARES` | `skjump[-env]-api` (`/api/`, never `SSO_MIDDLEWARE`) | `TRAEFIK_MIDDLEWARES` |
 | `skport.API_MIDDLEWARES` | `skport[-env]-api` (`/api/`) | derived |
 | `skpdf.API_MIDDLEWARES` | `skpdf[-env]-api` (`/api/`, `/v3/api-docs`) | derived from the resolved chain (keeps `skpdf[-env]-upload` and `SSO_MIDDLEWARE`) |
 | `skseek.API_MIDDLEWARES` | `skseek[-env]-api` (`/api/`) | derived from the resolved chain (keeps `SSO_MIDDLEWARE`) |
@@ -777,6 +780,47 @@ Nextcloud only reads `OBJECTSTORE_S3_*` on first install, so switching it on
 a running instance is **not supported**. See the
 [README](../v1/ansible/optional/skhub/README.md) for the full storage-backend
 matrix.
+
+### skjump
+
+[Apache Guacamole](https://guacamole.apache.org/) (Apache-2.0): an
+agentless browser jump host. People sign in through the browser and open
+SSH, RDP or VNC sessions to hosts the swarm can reach, with nothing
+installed on the targets. `guacd` (protocol proxy, overlay only), the web
+app (the only service on the edge), Postgres 18 and a nightly
+`pg_dumpall` sidecar, all by digest; opt-in session recording with a
+pruner. skrac (MeshCentral) is the agent-based sibling for devices you
+enroll; skjump is for servers you already reach.
+
+**Prerequisites**: skfence or skfenceha (Traefik). sksso (Authentik) for
+the default `AUTH_MODE: oidc`, which is chosen automatically when sksso's
+vault sits beside skjump's; without it the default is `AUTH_MODE: local`.
+
+**Minimal vault snippet**:
+
+```yaml
+skjump:
+  DB_PASSWORD: "<openssl rand -hex 24>"
+  ADMIN_PASSWORD: "<openssl rand -hex 24>"
+  CLUSTERNAME: "<cluster>"
+  DOMAIN: "example.com"
+```
+
+**Deploy**: `deploy_skjump-<env>.yml`, standard invocation. The first
+deploy creates the schema and sets the break-glass `guacadmin` password
+from `ADMIN_PASSWORD` in the same transaction (the upstream default
+password is never committed). In oidc mode the play provisions skjump's own
+Authentik OAuth2 provider (public client, implicit flow, no client secret)
+and maps `skadmin` and `app-skjump-admins` to Guacamole admins.
+
+**Health check**: `curl -s -o /dev/null -w '%{http_code}' https://skjump.<cluster>.<domain>/api/languages` (200).
+
+**Gotchas**: keep error pages off the routers (the app reads JSON error
+bodies and status headers). Never put `/api/` behind forward auth; the
+play refuses forward auth in `TRAEFIK_MIDDLEWARES` (use `SSO_MIDDLEWARE`).
+guacd must be able to route to the targets from its node. Dumps and
+recordings hold stored credentials and session content: keep them
+root-only. See the [README](../v1/ansible/optional/skjump/README.md).
 
 ### skmail
 

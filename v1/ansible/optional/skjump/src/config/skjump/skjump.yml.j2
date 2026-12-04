@@ -1,0 +1,302 @@
+version: '3.8'
+
+# skjump: Apache Guacamole, an agentless browser jump host (README.md).
+#   guacd               the protocol proxy: opens the SSH, RDP and VNC
+#                       connections to the targets (egress only, no router)
+#   guacamole           the web app and its websocket tunnel, the only
+#                       service on the edge (port 8080, served at /)
+#   postgres            users, groups, connections, history (exactly one)
+#   postgres-db-backup  pg_dumpall archives for skbackup, BACKUP_KEEP_DAYS
+#   recordings-prune    with RECORDING_ENABLED only: deletes recordings
+#                       older than RECORDING_KEEP_DAYS
+{% set hc_interval = skjump.HEALTH_CHECK_INTERVAL | default('30s', true) %}
+{% set hc_timeout = skjump.HEALTH_CHECK_TIMEOUT | default('10s', true) %}
+{% set hc_retries = skjump.HEALTH_CHECK_RETRIES | default(3, true) | int %}
+{% set hc_start = skjump.HEALTH_CHECK_START_PERIOD | default('90s', true) %}
+{% set app_constraints = skjump.PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true) %}
+{% set db_constraints = app_constraints + (['node.hostname == ' + skj_data_node] if skj_data_node else []) %}
+{# guacd writes recordings and the web app reads them: on local disk
+   (RECORDING_PATH outside /var/data) both, and the pruner, follow DATA_NODE. #}
+{% set rec_local = (skj_recording_enabled | bool) and not (skj_recording_path | string).startswith('/var/data/') %}
+{% set rec_constraints = app_constraints + (['node.hostname == ' + skj_data_node] if (rec_local and skj_data_node) else []) %}
+{# Postgres 18+ images moved PGDATA to /var/lib/postgresql/<major>/docker and declare VOLUME
+   /var/lib/postgresql, so the data bind mount targets the PARENT for major 18 and up (same
+   rule and the same parse as skflow; test_postgres18_guard.py). #}
+{% set _pg_data_mount = '/var/lib/postgresql' if ((skj_pg_image | string).split('@')[0].split('/')[-1].split(':')[-1].lstrip('pg').split('.')[0].split('-')[0] | int(0)) >= 18 else '/var/lib/postgresql/data' %}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "{{ skjump.LOG_MAX_SIZE | default('10m', true) }}"
+    max-file: "{{ skjump.LOG_MAX_FILES | default('3', true) }}"
+
+networks:
+  cloud-public-{{ env }}:
+    external: true
+  skjump-{{ env }}:
+    external: true
+
+services:
+  guacd:
+    # Default = skj_default_guacd_image in the playbook (a test keeps them equal).
+    image: {{ skjump.GUACD_IMAGE | default('guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f', true) }}
+    environment:
+      LOG_LEVEL: "{{ skjump.GUACD_LOG_LEVEL | default('info', true) }}"
+{% if skj_recording_enabled | bool %}
+    volumes:
+      - {{ skj_recording_path }}:/var/lib/guacamole/recordings
+{% endif %}
+    # The image's own check, on the framework's schedule.
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 4822 || exit 1"]
+      interval: {{ hc_interval }}
+      timeout: {{ hc_timeout }}
+      retries: {{ hc_retries }}
+      start_period: 30s
+    # Only the stack network: guacd reaches the targets through the node's
+    # egress (docker_gwbridge), and nothing outside the stack reaches guacd.
+    networks:
+      - skjump-{{ env }}
+    logging: *logging
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ rec_constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skjump.GUACD_CPUS | default("2.00", true) }}'
+          memory: {{ skjump.GUACD_MEMORY_LIMIT | default("1024M", true) }}
+        reservations:
+          memory: {{ skjump.GUACD_MEMORY_RESERVATION | default("64M", true) }}
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skjump"
+        - "com.skt.env={{ env }}"
+
+  guacamole:
+    # Default = skj_default_guacamole_image in the playbook (a test keeps them equal).
+    image: {{ skjump.GUACAMOLE_IMAGE | default('guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40', true) }}
+    env_file: /var/data/config/skjump-{{ env }}/skjump.env
+{% if skj_recording_enabled | bool %}
+    volumes:
+      - {{ skj_recording_path }}:/var/lib/guacamole/recordings:ro
+{% endif %}
+    # The login page is unauthenticated; curl ships in the upstream image.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: {{ hc_interval }}
+      timeout: {{ hc_timeout }}
+      retries: {{ hc_retries }}
+      start_period: {{ hc_start }}
+    networks:
+      - skjump-{{ env }}
+      - cloud-public-{{ env }}
+{% if skj_sso_host_ip %}
+    # The web app fetches the IdP's JWKS itself: pin the SSO host to the edge
+    # (lab or split-horizon DNS).
+    extra_hosts:
+      - "{{ skj_sso_host }}:{{ skj_sso_host_ip }}"
+{% endif %}
+    logging: *logging
+    deploy:
+      mode: replicated
+      # Exactly one: Guacamole keeps sign-in sessions and tunnels in memory,
+      # so a second replica would drop every session that lands on it.
+      replicas: 1
+      placement:
+        constraints: {{ rec_constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skjump.GUACAMOLE_CPUS | default("1.00", true) }}'
+          memory: {{ skjump.GUACAMOLE_MEMORY_LIMIT | default("1024M", true) }}
+        reservations:
+          memory: {{ skjump.GUACAMOLE_MEMORY_RESERVATION | default("256M", true) }}
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skjump"
+        - "com.skt.env={{ env }}"
+        - "traefik.enable=true"
+        - "traefik.swarm.network=cloud-public-{{ env }}"
+        # The UI, the websocket tunnel (/websocket-tunnel) and the HTTP tunnel
+        # fallback (/tunnel): TRAEFIK_MIDDLEWARES plus the optional
+        # SSO_MIDDLEWARE forward-auth layer on top of Guacamole's own login.
+        # Traefik passes websocket upgrades through as-is.
+        - "traefik.http.routers.{{ skj_router }}.rule=Host(`{{ skj_host }}`)"
+        - "traefik.http.routers.{{ skj_router }}.entrypoints=websecure"
+        - "traefik.http.routers.{{ skj_router }}.tls=true"
+        - "traefik.http.routers.{{ skj_router }}.tls.certresolver=main"
+{% if skj_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skj_router }}.tls.options={{ skj_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skj_router }}.middlewares={{ skj_middlewares }}{{ ',' + skj_sso_middleware if skj_sso_middleware else '' }}"
+        - "traefik.http.routers.{{ skj_router }}.service={{ skj_router }}"
+        # The REST API (/api/: token sign-in, scripts and automation): the
+        # same chain, never the forward-auth layer, so a script holding a
+        # Guacamole token is not sent to an Authentik login page. Guacamole
+        # authenticates every API call itself.
+        - "traefik.http.routers.{{ skj_router }}-api.rule=Host(`{{ skj_host }}`) && PathPrefix(`/api/`)"
+        - "traefik.http.routers.{{ skj_router }}-api.entrypoints=websecure"
+        - "traefik.http.routers.{{ skj_router }}-api.tls=true"
+        - "traefik.http.routers.{{ skj_router }}-api.tls.certresolver=main"
+{% if skj_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skj_router }}-api.tls.options={{ skj_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skj_router }}-api.middlewares={{ skjump.API_MIDDLEWARES | default(skj_middlewares, true) }}"
+        - "traefik.http.routers.{{ skj_router }}-api.service={{ skj_router }}"
+        - "traefik.http.services.{{ skj_router }}.loadbalancer.server.port=8080"
+        - "traefik.http.services.{{ skj_router }}.loadbalancer.healthcheck.path=/"
+        - "traefik.http.services.{{ skj_router }}.loadbalancer.healthcheck.interval=30s"
+        - "traefik.http.services.{{ skj_router }}.loadbalancer.healthcheck.timeout=10s"
+
+  postgres:
+    # Default = skj_default_pg_image in the playbook (a test keeps them equal).
+    image: {{ skjump.POSTGRES_IMAGE | default('postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71', true) }}
+    env_file: /var/data/config/skjump-{{ env }}/postgres.env
+    volumes:
+      - {{ skj_pg_path }}:{{ _pg_data_mount }}
+    networks:
+      - skjump-{{ env }}
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guacamole -d guacamole"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # first-boot initdb on NFS /var/data can take minutes
+      start_period: {{ skjump.POSTGRES_HEALTH_START_PERIOD | default('300s', true) }}
+    deploy:
+      mode: replicated
+      # Exactly one: a single Postgres data directory.
+      replicas: 1
+      placement:
+        constraints: {{ db_constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skjump.POSTGRES_CPUS | default("1.00", true) }}'
+          memory: {{ skjump.POSTGRES_MEMORY_LIMIT | default("512M", true) }}
+        reservations:
+          memory: {{ skjump.POSTGRES_MEMORY_RESERVATION | default("64M", true) }}
+      # stop-first: two Postgres on one data directory corrupt it.
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skjump"
+        - "com.skt.env={{ env }}"
+
+  postgres-db-backup:
+    # Debian variant: the dump loop needs bash, which alpine does not ship.
+    # Default = skj_default_pg_backup_image in the playbook.
+    image: {{ skjump.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35', true) }}
+    env_file: /var/data/config/skjump-{{ env }}/postgres-backup.env
+    environment:
+      - PGTEMP=/dump/tmp
+    volumes:
+      - {{ skj_dump_path }}:/dump
+    networks:
+      - skjump-{{ env }}
+    # One shell runs this script (list form, no heredoc): each run gets its
+    # own name, dumps to a hidden temp file renamed only on success, and
+    # prunes dumps older than BACKUP_KEEP_DAYS only after a good dump (a run
+    # of failures never ages out the last one). Every $ is $$ so docker
+    # stack deploy does not interpolate it.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -o pipefail
+        trap 'exit 0' HUP INT TERM
+        rm -f /dump/.dump_*.tmp
+        sleep 2m & wait $$!
+        while true; do
+          NAME=dump_$$(date +%d-%m-%Y_%H_%M_%S).sql.gz
+          TMP=/dump/.$${NAME}.tmp
+          if pg_dumpall -h postgres -U "$${PGUSER}" | gzip -c > "$${TMP}" && [ -s "$${TMP}" ]; then
+            mv -f "$${TMP}" "/dump/$${NAME}"
+            echo "[backup] OK /dump/$${NAME} ($$(stat -c %s "/dump/$${NAME}") bytes)"
+            DAYS=$${BACKUP_KEEP_DAYS:-7}
+            [ "$${DAYS}" -ge 1 ] 2>/dev/null || DAYS=1
+            find /dump -maxdepth 1 -type f -name 'dump_*.sql.gz' ! -name "$${NAME}" -mmin +$$((DAYS * 1440)) -print -delete
+          else
+            echo "[backup] FAIL: dump failed or empty, previous dumps kept" >&2
+            rm -f "$${TMP}"
+          fi
+          sleep "$${BACKUP_FREQUENCY:-86400}" & wait $$!
+        done
+    healthcheck:
+      disable: true
+    logging: *logging
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ db_constraints | tojson }}
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+        reservations:
+          memory: 16M
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skjump"
+        - "com.skt.env={{ env }}"
+{% if skj_recording_enabled | bool %}
+
+  recordings-prune:
+    # Same image as the dump sidecar (no extra pull). Runs as root: the
+    # recordings belong to guacd (uid 1000) and only it and the web app's
+    # group may read them.
+    image: {{ skjump.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35', true) }}
+    environment:
+      RECORDING_KEEP_DAYS: "{{ skj_recording_keep_days | int }}"
+    volumes:
+      - {{ skj_recording_path }}:/recordings
+    # Once a day: every recording (and each per-session directory left
+    # empty) older than RECORDING_KEEP_DAYS goes. Every $ is $$ so docker
+    # stack deploy does not interpolate it.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        trap 'exit 0' HUP INT TERM
+        sleep 5m & wait $$!
+        while true; do
+          DAYS=$${RECORDING_KEEP_DAYS:-30}
+          [ "$${DAYS}" -ge 1 ] 2>/dev/null || DAYS=30
+          find /recordings -mindepth 1 -type f -mmin +$$((DAYS * 1440)) -print -delete
+          find /recordings -mindepth 1 -type d -empty -mmin +$$((DAYS * 1440)) -delete
+          sleep 86400 & wait $$!
+        done
+    healthcheck:
+      disable: true
+    networks:
+      - skjump-{{ env }}
+    logging: *logging
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ rec_constraints | tojson }}
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+        reservations:
+          memory: 8M
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skjump"
+        - "com.skt.env={{ env }}"
+{% endif %}

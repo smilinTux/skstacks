@@ -1,0 +1,538 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skjump: Apache Guacamole (upstream github.com/apache/guacamole-client and
+# guacamole-server, Apache-2.0), an agentless browser jump host for SSH, RDP
+# and VNC, behind skfenceha. Services, every image pinned by digest: `guacd`
+# (the protocol proxy that opens the SSH/RDP/VNC connections), `guacamole`
+# (the web app and its websocket tunnel, the only service on the edge),
+# `postgres` (users, connections, history) and a `postgres-db-backup` dump
+# sidecar; with RECORDING_ENABLED also `recordings-prune`. Sign-in is the
+# web app's own OpenID login against sksso (AUTH_MODE oidc, the default when
+# sksso's vault sits beside this one) with the local break-glass admin kept,
+# or local accounts only (AUTH_MODE local). The deploy initialises the schema
+# on first install and sets the admin password from the vault, so the
+# upstream default login never exists. Opt-in: nothing renders unless this
+# playbook runs. See README.md and SOP.md.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skjump
+    env: prod
+    service_name: skjump
+    service_type: optional
+    # Apache Guacamole 1.6.0 (upstream release 2025-06-22, still the latest
+    # stable on 2026-12-03), web app and guacd at the same version; Postgres
+    # 18.7 (alpine server, bookworm for the bash dump loop). Multi-arch
+    # amd64/arm64 manifest-list digests (docker buildx imagetools inspect).
+    # The compose template writes the same literals so
+    # v1/scripts/list_images.py sees the pins; test_skjump_render.py keeps the
+    # two equal.
+    skj_default_guacamole_image: "guacamole/guacamole:1.6.0@sha256:f344085e618bb05e22b964b0208dbd06d3468275bac70206f93805245e067b40"
+    skj_default_guacd_image: "guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f"
+    skj_default_pg_image: "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+    skj_default_pg_backup_image: "postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35"
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Fail loudly when the skjump vault block or a required secret is missing
+      # DB_PASSWORD is the Postgres password; ADMIN_PASSWORD is the local
+      # break-glass admin (guacadmin), written into the database on every
+      # deploy so the upstream default password never survives a deploy.
+      # Both are checked by length and shape only; no message prints a value.
+      assert:
+        that:
+          - skjump is defined and skjump is mapping
+          - skjump.DB_PASSWORD | default('', true) | string is match('^\S{16,}$')
+          - skjump.ADMIN_PASSWORD | default('', true) | string is match('^\S{16,}$')
+          - (skjump.ADMIN_PASSWORD | default('', true) | string) != 'guacadmin'
+        fail_msg: >-
+          ERROR: skjump.DB_PASSWORD and skjump.ADMIN_PASSWORD are required in
+          the skjump vault block: at least 16 characters each, no whitespace
+          (e.g. `openssl rand -hex 24`). See README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Locate sksso's vault beside this one (decides the default AUTH_MODE)
+      set_fact:
+        skj_sksso_vault_file: >-
+          {{ skjump.AUTHENTIK_VAULT_FILE | default(((vault_file_path | default('')) | dirname) ~ '/'
+             ~ ((vault_file_path | default('')) | basename | regex_replace('^' ~ app ~ '-', 'sksso-')), true) }}
+      tags: [config]
+
+    - name: Check whether sksso's vault exists
+      stat:
+        path: "{{ skj_sksso_vault_file }}"
+      register: skj_sksso_vault_stat
+      delegate_to: localhost
+      become: false
+      tags: [config]
+
+    - name: Resolve the skjump settings
+      set_fact:
+        skj_base_domain: "{{ skjump.DOMAIN | default(domain) if skjump.CLOUDFLARED | default(false) | bool else (skjump.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skjump.DOMAIN | default(domain)) }}"
+        skj_guacamole_image: "{{ skjump.GUACAMOLE_IMAGE | default(skj_default_guacamole_image, true) }}"
+        skj_guacd_image: "{{ skjump.GUACD_IMAGE | default(skj_default_guacd_image, true) }}"
+        skj_pg_image: "{{ skjump.POSTGRES_IMAGE | default(skj_default_pg_image, true) }}"
+        skj_pg_backup_image: "{{ skjump.POSTGRES_BACKUP_IMAGE | default(skj_default_pg_backup_image, true) }}"
+        skj_pg_path: "{{ skjump.POSTGRES_PATH | default('/var/data/runtime/' + app + '-' + env + '/postgres', true) }}"
+        skj_dump_path: "{{ skjump.DUMP_PATH | default('/var/data/' + app + '-' + env + '/database-dump', true) }}"
+        skj_recording_enabled: "{{ skjump.RECORDING_ENABLED | default(false) | bool }}"
+        skj_recording_path: "{{ skjump.RECORDING_PATH | default('/var/data/' + app + '-' + env + '/recordings', true) }}"
+        # Unset or empty means 30; an explicit 0 stays 0 so the assert below
+        # refuses it (default(30, true) would quietly turn 0 into 30).
+        skj_recording_keep_days: "{{ 30 if (skjump.RECORDING_KEEP_DAYS | default(none)) in [none, ''] else (skjump.RECORDING_KEEP_DAYS | int) }}"
+        skj_data_node: "{{ skjump.DATA_NODE | default('', true) | string }}"
+        # No error pages: Guacamole's REST API and its HTTP tunnel answer
+        # 4xx/5xx with JSON and Guacamole-Status-Code headers the browser app
+        # reads; skfenceha's error-pages middleware would replace them.
+        skj_middlewares: "{{ skjump.TRAEFIK_MIDDLEWARES | default('default-no-error-pages@file', true) }}"
+        # Optional extra forward-auth layer on the UI router, on top of the
+        # app's own login. Off by default. /api/ always stays outside it.
+        skj_sso_middleware: "{{ skjump.SSO_MIDDLEWARE | default('', true) | string }}"
+        skj_sso_host_ip: "{{ skjump.SSO_HOST_IP | default('', true) | string }}"
+        skj_tls_options: "{{ skjump.TLS_OPTIONS | default('none', true) }}"
+        # AUTH_MODE oidc when sksso's vault sits beside this one (sksso is part
+        # of this instance), local otherwise; set it to choose explicitly.
+        skj_auth_mode: "{{ skjump.AUTH_MODE | default('oidc' if (skj_sksso_vault_stat.stat.exists | default(false)) else 'local', true) | string | lower }}"
+        skj_router: "skjump{{ '' if env == 'prod' else '-' + env }}"
+      tags: [config]
+
+    - name: Resolve the public host, the SSO host and the OIDC client
+      set_fact:
+        skj_host: "{{ skjump.HOSTNAME | default('skjump' + ('' if env == 'prod' else '-' + env) + '.' + skj_base_domain, true) }}"
+        skj_sso_host: "{{ skjump.SSO_HOST | default('sso' + ('' if env == 'prod' else '-' + env) + '.' + skj_base_domain, true) }}"
+        # The Authentik application slug, the OIDC client id and the portal
+        # tile slug are the same value, so the tile task updates the one
+        # OAuth2 application instead of creating a second tile.
+        skj_client_id: "{{ skjump.OIDC_CLIENT_ID | default(skj_router, true) | string }}"
+      tags: [config]
+
+    - name: Resolve the OIDC endpoints (Authentik per-provider issuer)
+      set_fact:
+        skj_oidc_issuer: "{{ skjump.OIDC_ISSUER | default('https://' ~ skj_sso_host ~ '/application/o/' ~ skj_client_id ~ '/', true) }}"
+        skj_oidc_authorize: "{{ skjump.OIDC_AUTHORIZATION_ENDPOINT | default('https://' ~ skj_sso_host ~ '/application/o/authorize/', true) }}"
+        skj_oidc_jwks: "{{ skjump.OIDC_JWKS_ENDPOINT | default('https://' ~ skj_sso_host ~ '/application/o/' ~ skj_client_id ~ '/jwks/', true) }}"
+        skj_oidc_redirect: "https://{{ skj_host }}/"
+        skj_authentik_provision: "{{ skj_auth_mode == 'oidc' and (skjump.AUTHENTIK_PROVISION | default(true) | bool) }}"
+      tags: [config]
+
+    - name: Fail loudly on an unknown AUTH_MODE or a malformed setting
+      assert:
+        that:
+          - skj_auth_mode in ['oidc', 'local']
+          - "'@sha256:' in skj_guacamole_image"
+          - "'@sha256:' in skj_guacd_image"
+          - "'@sha256:' in skj_pg_image"
+          - "'@sha256:' in skj_pg_backup_image"
+          - skj_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+          - skj_sso_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+          - skj_client_id is match('^[a-z0-9][a-z0-9-]*$')
+          - (not skj_sso_host_ip) or (skj_sso_host_ip is match('^[0-9A-Fa-f.:]+$'))
+          - skj_auth_mode != 'oidc' or skj_oidc_issuer is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?/')
+          - skj_auth_mode != 'oidc' or skj_oidc_authorize is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?/')
+          - skj_auth_mode != 'oidc' or skj_oidc_jwks is match('^https://[A-Za-z0-9.-]+(:[0-9]+)?/')
+          - (skj_recording_keep_days | int) >= 1
+        fail_msg: >-
+          ERROR: skjump.AUTH_MODE must be 'oidc' or 'local' (it is '{{ skj_auth_mode }}');
+          GUACAMOLE_IMAGE, GUACD_IMAGE, POSTGRES_IMAGE and POSTGRES_BACKUP_IMAGE must be
+          pinned by digest (@sha256:); HOSTNAME and SSO_HOST plain host names; OIDC_CLIENT_ID
+          lower-case letters, digits and dashes; SSO_HOST_IP a plain IP address; the OIDC
+          endpoints https URLs; RECORDING_KEEP_DAYS at least 1. Host is {{ skj_host }}.
+          See README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Collect the oidc-only keys a local-mode vault still sets
+      # AUTH_MODE local is the standalone path (Guacamole accounts only, no
+      # Authentik objects). A vault that says local but also asks for the
+      # OpenID login or its provisioning contradicts itself: refuse it and
+      # name the keys instead of silently ignoring half of it. Only key
+      # NAMES are collected, never values.
+      set_fact:
+        skj_local_conflicts: >-
+          {{ (['OIDC_CLIENT_ID', 'OIDC_ISSUER', 'OIDC_AUTHORIZATION_ENDPOINT', 'OIDC_JWKS_ENDPOINT',
+               'OIDC_USERNAME_CLAIM', 'OIDC_GROUPS_CLAIM', 'OIDC_SCOPE', 'SSO_HOST_IP']
+              | select('in', skjump | dict2items | rejectattr('value', 'in', ['', none]) | map(attribute='key') | list)
+              | list)
+             + (['OIDC_AUTO_REDIRECT'] if (skjump.OIDC_AUTO_REDIRECT | default(false, true) | bool) else [])
+             + (['AUTHENTIK_PROVISION'] if (skjump.AUTHENTIK_PROVISION | default(false, true) | bool) else []) }}
+      when: skj_auth_mode == 'local'
+      tags: [config]
+
+    - name: Refuse a local-mode vault that also configures the OpenID login
+      assert:
+        that:
+          - skj_local_conflicts | default([]) | length == 0
+        fail_msg: >-
+          ERROR: skjump.AUTH_MODE is 'local' (Guacamole accounts only) but the
+          skjump vault block also sets {{ skj_local_conflicts | default([]) | join(', ') }},
+          which only apply to AUTH_MODE 'oidc'. Either set AUTH_MODE: oidc, or
+          remove those keys. See README.md "Sign-in, SSO and the break-glass admin".
+        quiet: true
+      tags: [config]
+
+    - name: Refuse forward auth in TRAEFIK_MIDDLEWARES
+      # It would put /api/ (scripts, tokens) behind Authentik as well; the
+      # forward-auth layer belongs in SSO_MIDDLEWARE, which skips /api/.
+      assert:
+        that:
+          - "'authentik' not in (skj_middlewares | lower)"
+          - (not skj_sso_middleware) or (skj_sso_middleware not in skj_middlewares.split(','))
+        fail_msg: >-
+          ERROR: skjump.TRAEFIK_MIDDLEWARES carries forward auth ({{ skj_middlewares }}).
+          Put the forward-auth middleware in SSO_MIDDLEWARE instead, so /api/
+          stays outside it. See README.md "Traefik and the websocket tunnel".
+        quiet: true
+      tags: [config]
+
+    - name: Fail closed on a local data path without a pinned data node
+      # A path outside /var/data is local disk on one node: without DATA_NODE
+      # swarm may reschedule Postgres elsewhere and initdb an empty cluster
+      # there (every connection, user and the history gone), or guacd may
+      # write recordings on a node the web app never reads. Same rule as
+      # skflow/skrac.
+      assert:
+        that:
+          - >-
+            (skj_data_node | length > 0) or (skj_pg_path.startswith('/var/data/')
+            and skj_dump_path.startswith('/var/data/')
+            and ((not skj_recording_enabled | bool) or skj_recording_path.startswith('/var/data/')))
+        fail_msg: >-
+          skjump.POSTGRES_PATH / DUMP_PATH / RECORDING_PATH point at local disk
+          ({{ skj_pg_path }}, {{ skj_dump_path }}, {{ skj_recording_path }}) but
+          skjump.DATA_NODE is empty. Set DATA_NODE to the node holding the data.
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the SSO access declaration (who may sign in, who is a Guacamole admin)
+      # APPLICATION_ACCESS_SSO_STANDARD: admin-only (skadmin) by default.
+      # In AUTH_MODE oidc the provider is skjump's own OAuth2 provider.
+      # The admin groups become Guacamole user groups with ADMINISTER, the
+      # user groups plain Guacamole groups an admin grants connections to.
+      include_tasks: ../../shared/tasks/sso_access_resolve.yml
+      vars:
+        sso_access_slug: "{{ skjump.AUTHENTIK_TILE_SLUG | default(skj_client_id, true) }}"
+        sso_access_cfg: "{{ skjump | combine({'SSO_PROVIDER': 'own'}) if skj_auth_mode == 'oidc' else skjump }}"
+        sso_access_legacy_groups: "{{ [skjump.AUTHENTIK_TILE_GROUP | default('', true)] }}"
+        sso_access_forward_auth: "{{ 'authentik' in (skj_sso_middleware | lower) }}"
+      tags: [config, authentik]
+
+    - name: Resolve the Guacamole groups the deploy keeps in step with SSO
+      set_fact:
+        skj_admin_groups: "{{ (sso_access.oidc_admin_csv.split(',') | select | list) if skj_auth_mode == 'oidc' else [] }}"
+        skj_user_groups: "{{ (sso_access.oidc_user_csv.split(',') | select | list) if skj_auth_mode == 'oidc' else [] }}"
+      tags: [config, authentik]
+
+    - name: Define network variables from vault (idempotent network creation)
+      # Subnets: skjump-prod 172.16.87.0/24, -staging .88, -dev .89
+      # (reserved for skjump); cloud-public-<env> is shared. Override with
+      # the flat per-env skjump_<env>_networks (catalog naming convention).
+      set_fact:
+        app_networks: "{{ skjump_prod_networks | default([
+          { 'name': 'skjump-prod', 'subnet': '172.16.87.0/24', 'driver': 'overlay', 'attachable': true },
+          { 'name': 'cloud-public-prod', 'subnet': '172.16.200.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: Running SKStacks deploy {{ app }} scripts...
+
+    - name: Report the sign-in mode
+      debug:
+        msg: >-
+          skjump at https://{{ skj_host }}/: sign-in
+          {{ ('OpenID against sksso (client ' ~ skj_client_id ~ ', ' ~ ('immediate redirect' if (skjump.OIDC_AUTO_REDIRECT | default(false) | bool) else 'login form with an SSO link')
+              ~ '), Guacamole admins from ' ~ (skj_admin_groups | join(', ')) ~ ', break-glass guacadmin kept')
+              if skj_auth_mode == 'oidc' else 'local Guacamole accounts only (guacadmin from the vault)' }};
+          session recording {{ 'on (' ~ skj_recording_path ~ ', ' ~ (skj_recording_keep_days | int) ~ ' days)' if skj_recording_enabled | bool else 'off' }}.
+      tags: [config]
+
+    - name: Create the {{ app }} directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /var/data/{{ app }}-{{ env }}
+        - /var/data/config/{{ app }}-{{ env }}
+        - /var/data/runtime/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} Postgres data and dump directories on shared storage (not recursive)
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: '0700'
+      loop:
+        - { path: "{{ skj_pg_path }}", owner: "70" }  # postgres uid in the alpine image
+        - { path: "{{ skj_dump_path }}", owner: "root" }
+      when: item.path.startswith('/var/data/')
+
+    - name: Create the {{ app }} local Postgres data and dump directories on the data node (not recursive)
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: '0700'
+      loop:
+        - { path: "{{ skj_pg_path }}", owner: "70" }  # postgres uid in the alpine image
+        - { path: "{{ skj_dump_path }}", owner: "root" }
+      when: not item.path.startswith('/var/data/')
+      # Ansible templates delegate_to before it evaluates when, so it must
+      # render with DATA_NODE unset too (the guard above requires DATA_NODE
+      # whenever this task actually runs).
+      delegate_to: "{{ skjump.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Create the session recording directory (guacd writes, the web app reads)
+      # Upstream's layout: owned by the guacd user (uid 1000 in the image),
+      # group the web app's user (gid 1001), 2750 so every recording guacd
+      # writes inherits that group and the web app can play it back. Nobody
+      # else reads recordings: they hold every keystroke of a session.
+      file:
+        path: "{{ skj_recording_path }}"
+        state: directory
+        owner: '1000'
+        group: '1001'
+        mode: '2750'
+      when: skj_recording_enabled | bool
+      delegate_to: "{{ skj_data_node if (skj_data_node | length > 0 and not skj_recording_path.startswith('/var/data/')) else inventory_hostname }}"
+
+    - name: Process {{ app }} environment templates (root only, they carry the database password)
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item.src }}"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop:
+        - { src: "skjump.env.j2", dest: "skjump.env" }
+        - { src: "postgres.env.j2", dest: "postgres.env" }
+        - { src: "postgres-backup.env.j2", dest: "postgres-backup.env" }
+      no_log: true
+      tags: [templates]
+
+    - name: Derive the break-glass admin's salt (secret, per instance, stable across deploys)
+      # Guacamole stores SHA-256(password + upper-case hex salt). The salt is
+      # derived from DB_PASSWORD (a secret unique to this instance) so an
+      # unchanged vault gives an unchanged hash and the bootstrap changes
+      # nothing on a redeploy.
+      set_fact:
+        skj_admin_salt: "{{ ((skjump.DB_PASSWORD | string) ~ ':' ~ app ~ '-' ~ env ~ ':guacadmin') | hash('sha256') | upper }}"
+      no_log: true
+      tags: [templates]
+
+    - name: Derive the break-glass admin's password hash
+      set_fact:
+        skj_admin_hash: "{{ ((skjump.ADMIN_PASSWORD | string) ~ skj_admin_salt) | hash('sha256') | upper }}"
+      no_log: true
+      tags: [templates]
+
+    - name: Process the database bootstrap SQL (root only, carries the admin password hash)
+      # Idempotent, run on every deploy after the schema exists: sets the
+      # break-glass admin's password from the vault (salted SHA-256, the
+      # hash Guacamole's own JDBC auth uses) and keeps the SSO admin and
+      # user groups. No plaintext password in it.
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/bootstrap.sql.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/bootstrap.sql"
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      tags: [templates]
+
+    - name: Process {{ app }} Docker Compose template
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [compose]
+
+    - name: Create docker-compose.yml symlink
+      file:
+        src: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        dest: "/var/data/config/{{ app }}-{{ env }}/docker-compose.yml"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [compose]
+
+    - name: Process deploy script template
+      template:
+        src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+        dest: "/var/data/{{ app }}-{{ env }}/deploy"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [deploy-script]
+
+    - name: Create {{ app }} control script symlink
+      file:
+        src: "/var/data/{{ app }}-{{ env }}/deploy"
+        dest: "/var/data/deploy_{{ app }}-{{ env }}"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [deploy-script]
+
+    - name: Ensure overlay networks exist from app_networks variable
+      include_tasks: ../../shared/tasks/create_networks.yml
+      tags: [networks]
+
+    - name: Check that sksso's network exists (the Authentik provisioning and the tile need it)
+      # The provisioner joins this overlay to reach Authentik. sksso may not
+      # be deployed on this cluster yet: skip with a warning instead of
+      # failing (the OpenID login then fails until skjump is redeployed).
+      command:
+        argv: ["docker", "network", "inspect", "{{ skjump.AUTHENTIK_NETWORK | default('sksso-' ~ env, true) }}"]
+      register: skj_sksso_network
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: skj_authentik_provision | bool
+      tags: [config, authentik]
+
+    - name: Say that the Authentik provisioning is skipped without sksso
+      debug:
+        msg: >-
+          WARNING: network {{ skjump.AUTHENTIK_NETWORK | default('sksso-' ~ env, true) }} not found,
+          so sksso is not deployed on this cluster yet. Skipping the skjump OAuth2 provider and
+          application; the OpenID login does not work until skjump is redeployed after sksso.
+          The break-glass admin works meanwhile.
+      when: (skj_authentik_provision | bool) and (skj_sksso_network.rc | default(1)) != 0
+      tags: [config, authentik]
+
+    - name: Provision the Authentik OAuth2 provider and application
+      # Role-owned, idempotent (tasks/authentik.yml): a public client for
+      # Guacamole's implicit flow, the redirect URI, the scopes and the
+      # signing key. AUTHENTIK_PROVISION: false leaves it to the manual setup
+      # in README.md.
+      include_tasks: ../../optional/skjump/tasks/authentik.yml
+      when: (skj_authentik_provision | bool) and (skj_sksso_network.rc | default(1)) == 0
+      tags: [config, authentik]
+
+    - name: Refuse a Postgres data directory from another major (fail closed, before the deploy)
+      # Reads PG_VERSION in either layout (pre-18 flat, 18+ <major>/docker)
+      # and refuses an image that cannot open it in place.
+      include_tasks:
+        file: ../../shared/tasks/postgres_major_guard.yml
+        apply:
+          tags:
+            - deploy
+            - postgres-major
+      vars:
+        pg_guard_app: skjump
+        pg_guard_image: "{{ skj_pg_image }}"
+        pg_guard_data_path: "{{ skj_pg_path }}"
+        pg_guard_pin_var: skjump.POSTGRES_IMAGE
+        pg_guard_node: "{{ skj_data_node if not (skj_pg_path | default('', true)).startswith('/var/data/') else '' }}"
+      tags:
+        - deploy
+        - postgres-major
+
+    - name: Pre-pull the stack images (a registry refusal must not take a running service down)
+      include_tasks:
+        file: ../../shared/tasks/prepull_images.yml
+        apply:
+          tags:
+            - deploy
+            - prepull
+      tags:
+        - deploy
+        - prepull
+
+    - name: Deploy {{ app }} stack
+      # env_file contents are read by `docker stack deploy` into the service
+      # spec, so a changed password or setting rolls the services by itself;
+      # no forced restart is needed.
+      shell: |
+        cd /var/data/{{ app }}-{{ env }}
+        ./deploy
+      register: deploy_output
+      tags: [deploy]
+
+    - name: Show deploy output
+      debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Initialise the schema on first install and apply the bootstrap SQL
+      include_tasks:
+        file: ../../optional/skjump/tasks/database.yml
+        apply:
+          tags:
+            - deploy
+            - database
+      tags:
+        - deploy
+        - database
+
+    - name: Create or update the skjump portal tile in Authentik
+      # On by default when sksso's vault sits beside this one (the tile lives
+      # in sksso's Authentik; without sksso there is nowhere to put it, so
+      # the default is off and AUTHENTIK_TILE: true is an explicit choice
+      # that then needs sksso's vault). In AUTH_MODE oidc the slug is
+      # the SAME one tasks/authentik.yml gives the OAuth2 application, so this
+      # updates that one Application's tile fields and binds the groups the
+      # SSO access declaration derives (admin-only: skadmin), which is also
+      # the sign-in gate. In AUTH_MODE local it is a bookmark tile.
+      include_tasks: ../../shared/tasks/authentik_portal_tile.yml
+      vars:
+        portal_tile:
+          enabled: "{{ skjump.AUTHENTIK_TILE | default(skj_sksso_vault_stat.stat.exists | default(false)) | bool }}"
+          slug: "{{ skjump.AUTHENTIK_TILE_SLUG | default(skj_client_id, true) }}"
+          name: "{{ skjump.AUTHENTIK_TILE_NAME | default('SKJump (Guacamole)', true) }}"
+          launch_url: "https://{{ skj_host }}/"
+          access: "{{ sso_access }}"
+          group: "{{ skjump.AUTHENTIK_TILE_GROUP | default('', true) }}"
+          icon: "{{ skjump.AUTHENTIK_TILE_ICON | default('fa://fa-terminal', true) }}"
+          icon_name: "{{ skjump.AUTHENTIK_TILE_ICON_NAME | default('skjump', true) }}"
+          open_in_new_tab: "{{ skjump.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+          description: "{{ skjump.AUTHENTIK_TILE_DESCRIPTION | default('SSH, RDP and VNC in the browser', true) }}"
+          category: "{{ skjump.AUTHENTIK_TILE_CATEGORY | default('', true) }}"
+      tags:
+        - config
+        - authentik

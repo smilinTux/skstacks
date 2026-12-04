@@ -30,7 +30,7 @@ appears), **retired** (the role was removed; the record says why).
 | Mesh VPN | skmesh | NetBird | Headscale | built | [skmesh](./skmesh.md) |
 | Remote device management | skrac | MeshCentral | RustDesk Server Pro | built | [skrac](./skrac.md) |
 | Remote desktop relay | skdesk | RustDesk server | MeshCentral desktop | built | [skdesk](./skdesk.md) |
-| Browser jump host (SSH, RDP, VNC) | skjump | Apache Guacamole | Warpgate | chosen, role pending | [skjump](./skjump.md) |
+| Browser jump host (SSH, RDP, VNC) | skjump | Apache Guacamole | Warpgate | built | [skjump](./skjump.md) |
 | Password manager | skpass | Vaultwarden | Bitwarden self-hosted (lite) | chosen, role pending | [skpass](./skpass.md) |
 
 ## Security operations

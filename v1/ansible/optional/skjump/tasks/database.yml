@@ -1,0 +1,148 @@
+# skjump database, after the stack deploy: initialise Guacamole's schema on
+# the first install and apply bootstrap.sql on every deploy. Idempotent.
+#
+# The schema is the one the pinned web app image ships (its own
+# /opt/guacamole/bin/initdb.sh --postgresql), so the schema always matches
+# the JDBC extension that reads it. It is only applied when the database has
+# no guacamole_entity table yet. On that first install the schema and
+# bootstrap.sql run in ONE transaction: the upstream default login
+# (guacadmin/guacadmin) that the schema creates is replaced by the vault's
+# ADMIN_PASSWORD before anything commits, so it is never usable, not even
+# for a second.
+#
+# Every psql runs in a throwaway container (the dump sidecar's image) on
+# this stack's attachable overlay, against the postgres service by name; the
+# password comes from the root-only postgres-backup.env, never a command line.
+# The SQL files are bind-mounted read-only, one file each.
+
+- name: Generate Guacamole's PostgreSQL schema from the pinned web app image
+  shell: |
+    set -euo pipefail
+    out=/var/data/config/{{ app }}-{{ env }}/initdb.sql
+    docker run --rm --entrypoint /opt/guacamole/bin/initdb.sh {{ skj_guacamole_image | quote }} --postgresql > "${out}.tmp"
+    schema=$(cat "${out}.tmp")
+    if ! grep -q 'CREATE TABLE guacamole_entity' <<<"${schema}"; then
+        echo "initdb.sh printed no Guacamole schema" >&2
+        rm -f "${out}.tmp"
+        exit 1
+    fi
+    mv -f "${out}.tmp" "${out}"
+    chmod 0644 "${out}"
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Wait for Postgres to accept connections on the stack network
+  # First boot runs initdb on shared storage, which can take minutes.
+  command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - "{{ app }}-{{ env }}"
+      - --env-file
+      - "/var/data/config/{{ app }}-{{ env }}/postgres-backup.env"
+      - -e
+      - "PGHOST={{ app }}-{{ env }}_postgres"
+      - "{{ skj_pg_backup_image }}"
+      - pg_isready
+      - -q
+  register: skj_pg_ready
+  until: skj_pg_ready.rc == 0
+  retries: "{{ skjump.DB_WAIT_RETRIES | default(60, true) | int }}"
+  delay: 10
+  changed_when: false
+
+- name: Check whether Guacamole's schema exists
+  command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - "{{ app }}-{{ env }}"
+      - --env-file
+      - "/var/data/config/{{ app }}-{{ env }}/postgres-backup.env"
+      - -e
+      - "PGHOST={{ app }}-{{ env }}_postgres"
+      - "{{ skj_pg_backup_image }}"
+      - psql
+      - -X
+      - -tA
+      - -c
+      - "SELECT to_regclass('public.guacamole_entity') IS NOT NULL"
+  register: skj_schema
+  changed_when: false
+
+- name: Refuse an answer that is neither yes nor no
+  assert:
+    that:
+      - skj_schema.stdout | trim in ['t', 'f']
+    fail_msg: >-
+      ERROR: could not tell whether Guacamole's schema exists in the skjump
+      database (psql said {{ skj_schema.stdout | trim }}). Nothing was changed.
+    quiet: true
+
+- name: First install, initialise the schema and apply the bootstrap SQL (one transaction)
+  command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - "{{ app }}-{{ env }}"
+      - --env-file
+      - "/var/data/config/{{ app }}-{{ env }}/postgres-backup.env"
+      - -e
+      - "PGHOST={{ app }}-{{ env }}_postgres"
+      - -v
+      - "/var/data/config/{{ app }}-{{ env }}/initdb.sql:/sql/initdb.sql:ro"
+      - -v
+      - "/var/data/config/{{ app }}-{{ env }}/bootstrap.sql:/sql/bootstrap.sql:ro"
+      - "{{ skj_pg_backup_image }}"
+      - psql
+      - -X
+      - -q
+      - -v
+      - ON_ERROR_STOP=1
+      - --single-transaction
+      - -f
+      - /sql/initdb.sql
+      - -f
+      - /sql/bootstrap.sql
+  register: skj_schema_init
+  when: skj_schema.stdout | trim == 'f'
+
+- name: Apply the bootstrap SQL (break-glass admin password, SSO groups)
+  command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --network
+      - "{{ app }}-{{ env }}"
+      - --env-file
+      - "/var/data/config/{{ app }}-{{ env }}/postgres-backup.env"
+      - -e
+      - "PGHOST={{ app }}-{{ env }}_postgres"
+      - -v
+      - "/var/data/config/{{ app }}-{{ env }}/bootstrap.sql:/sql/bootstrap.sql:ro"
+      - "{{ skj_pg_backup_image }}"
+      - psql
+      - -X
+      - -v
+      - ON_ERROR_STOP=1
+      - --single-transaction
+      - -f
+      - /sql/bootstrap.sql
+  register: skj_bootstrap
+  # psql prints one status line per statement ("UPDATE 0", "INSERT 0 1").
+  changed_when: skj_bootstrap.stdout is search('^(UPDATE [1-9]|INSERT 0 [1-9])', multiline=True)
+  when: skj_schema.stdout | trim == 't'
+
+- name: Report the database state
+  debug:
+    msg: >-
+      skjump database: {{ 'schema initialised (Guacamole ' ~ (skj_guacamole_image.split('@')[0].split(':')[-1]) ~ '), break-glass admin set from the vault'
+      if skj_schema.stdout | trim == 'f' else 'schema present, bootstrap applied' }}.
