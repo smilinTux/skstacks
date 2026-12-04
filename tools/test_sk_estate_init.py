@@ -377,3 +377,127 @@ def test_real_git_pins_a_submodule_to_a_tag(tmp_path, monkeypatch):
     with pytest.raises(EstateError) as exc:
         ops.pin_framework(tmp_path / "inst2", str(src), "skstacks-v9.9.9") if (tmp_path / "inst2").mkdir() is None else None
     assert exc.value.code == 65
+
+
+# ------------------------------------------------ review fixes: safety ----
+
+def test_a_non_empty_foreign_directory_is_refused_and_left_alone(env):
+    target = env / "srv"
+    target.mkdir()
+    (target / "important.txt").write_text("keep")
+    mode = target.stat().st_mode
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=target)
+    assert exc.value.code == 65 and "important.txt" in str(exc.value)
+    assert target.stat().st_mode == mode and not (target / ".git").exists() and not (target / "estate.yml").exists()
+
+
+def test_an_empty_directory_or_our_own_partial_run_is_accepted(env):
+    empty = env / "empty"
+    empty.mkdir()
+    run_init(env, inst=empty)
+    partial = env / "partial"
+    (partial / "v1").mkdir(parents=True)
+    (partial / ".sk-estate").mkdir()
+    (partial / "CONFIG_SCHEMA").write_text("1\n")
+    (partial / ".git").mkdir()
+    run_init(env, inst=partial)
+    assert (partial / "estate.yml").exists()
+
+
+def test_root_and_system_directories_are_refused():
+    for p in (Path("/"), Path("/usr"), Path("/etc")):
+        with pytest.raises(EstateError) as exc:
+            instance.check_instance_root(p)
+        assert exc.value.code == 65
+
+
+def test_a_symlinked_instance_root_is_refused(env):
+    real = env / "real"
+    real.mkdir()
+    link = env / "link"
+    link.symlink_to(real)
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=link)
+    assert exc.value.code == 65 and "symlink" in str(exc.value)
+    assert not (real / "estate.yml").exists()
+
+
+def test_a_file_as_instance_is_refused(env):
+    f = env / "afile"
+    f.write_text("x")
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=f)
+    assert exc.value.code == 65
+
+
+def test_vault_password_file_inside_the_instance_is_refused(env):
+    inst = env / "estate"
+    for rel in ("estate/vault-pass", "estate/sub/../vault-pass"):
+        with pytest.raises(EstateError) as exc:
+            run_init(env, inst=inst, vault_password_file=str(env / rel))
+        assert exc.value.code == 65 and "outside the instance" in str(exc.value)
+    assert not inst.exists()
+
+
+def test_vault_password_file_inside_via_a_symlinked_parent_is_refused(env):
+    inst = env / "estate"
+    inst.mkdir()
+    (env / "alias").symlink_to(inst)
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=inst, vault_password_file=str(env / "alias" / "pass"))
+    assert exc.value.code == 65
+
+
+def test_ensure_password_file_refuses_a_symlink(tmp_path):
+    target = tmp_path / "elsewhere"
+    target.write_text("pw\n")
+    link = tmp_path / "pass"
+    link.symlink_to(target)
+    for exists in (False, True):
+        with pytest.raises(EstateError, match="symlink"):
+            vault.ensure_password_file(link, exists)
+    assert target.read_text() == "pw\n"
+
+
+def test_malformed_decrypted_yaml_never_quotes_the_secret(env):
+    inst, _ = run_init(env)
+    v = vault.Vault(env / "etc" / "estate.vault-pass", vault.find_binary(inst))
+    v.encrypt_text("ok: 1\nbad: [test-secret-not-real-LEAK: : :\n", inst / "secrets.vault.yml")
+    with pytest.raises(EstateError) as exc:
+        v.load_yaml(inst / "secrets.vault.yml")
+    assert exc.value.code == 65 and "LEAK" not in str(exc.value) and exc.value.__cause__ is None
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=inst, ref=None)
+    assert "LEAK" not in str(exc.value)
+
+
+def test_child_processes_do_not_see_sk_estate_secret_variables(env, monkeypatch):
+    from sk_estate import scrubbed_env
+    monkeypatch.setenv("SK_ESTATE_CLOUDFLARE_API_TOKEN", "test-token-not-real")
+    monkeypatch.setenv("SK_ESTATE_TAILSCALE_AUTH_KEY", "tskey-auth-not-real")
+    monkeypatch.setenv("SK_ESTATE_INSTANCE", "/srv/estate")
+    clean = scrubbed_env()
+    assert "SK_ESTATE_CLOUDFLARE_API_TOKEN" not in clean and "SK_ESTATE_TAILSCALE_AUTH_KEY" not in clean
+    assert clean["SK_ESTATE_INSTANCE"] == "/srv/estate" and "PATH" in clean
+    envlog = env / "vault-env.log"
+    monkeypatch.setenv("FAKE_VAULT_ENV_LOG", str(envlog))
+    run_init(env)
+    assert envlog.read_text() and "SK_ESTATE_CLOUDFLARE_API_TOKEN" not in envlog.read_text()
+
+
+def test_a_half_made_framework_directory_is_detected(tmp_path):
+    (tmp_path / "framework").mkdir()
+    with pytest.raises(EstateError) as exc:
+        instance.GitOps().pin_framework(tmp_path, "https://example.invalid/x.git", REF)
+    assert exc.value.code == 65 and "rm -rf" in exc.value.next_action
+
+
+def test_secret_role_keys_in_overrides_stop_init(env):
+    inst, _ = run_init(env)
+    est = yaml.safe_load((inst / "estate.yml").read_text())
+    est["overrides"] = {"skdoor": {"CLOUDFLARE_API_TOKEN": "test-token-not-real"}}
+    (inst / "estate.yml").write_text(yaml.safe_dump(est))
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=inst, ref=None)
+    assert exc.value.code == 65 and "test-token-not-real" not in str(exc.value)

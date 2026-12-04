@@ -69,3 +69,21 @@ def test_tag_pattern():
     assert framework.TAG_RE.match("skstacks-v2.26.39")
     for bad in ("v2.26.39", "skstacks-v2.26", "skstacks-v2.26.39-rc1", "main"):
         assert not framework.TAG_RE.match(bad)
+
+
+def test_loader_registers_the_module_so_dataclasses_with_future_annotations_work(tmp_path):
+    body = (
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "@dataclass\nclass Row:\n    name: str\n    port: int = 80\n"
+        "def validate(data, stem):\n    return [] if Row(stem).port == 80 else ['x']\n"
+        "def effective_visibility(v, t, c):\n    return (v, None)\n")
+    mod = framework.load_app_schema(fake_root(tmp_path, body))
+    assert mod.validate({}, "x") == [] and mod.Row("a").port == 80
+    assert sys.modules["skstacks_app_schema"] is mod
+
+
+def test_a_failed_import_does_not_stay_registered(tmp_path):
+    with pytest.raises(EstateError):
+        framework.load_app_schema(fake_root(tmp_path, "raise RuntimeError('x')"))
+    assert "skstacks_app_schema" not in sys.modules

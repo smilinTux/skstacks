@@ -113,3 +113,47 @@ def test_unreachable_server_is_a_clean_error():
     with pytest.raises(cf.CloudflareError, match="request failed") as exc:
         c.verify_token()
     assert TOKEN not in str(exc.value)
+
+
+def test_a_redirect_is_not_followed_and_the_token_is_not_resent():
+    hits = {"target": []}
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits["target"].append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirector(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/stolen")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    red = http.server.HTTPServer(("127.0.0.1", 0), Redirector)
+    for s in (target, red):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        c = cf.CloudflareRO(TOKEN, base=f"http://127.0.0.1:{red.server_port}/client/v4")
+        with pytest.raises(cf.CloudflareError, match="redirect") as exc:
+            c.verify_token()
+    finally:
+        red.shutdown()
+        target.shutdown()
+    assert hits["target"] == [] and TOKEN not in str(exc.value)
+
+
+@pytest.mark.parametrize("base", ["http://api.example.com/client/v4", "ftp://127.0.0.1/x", "api.example.com"])
+def test_the_base_must_be_https_or_loopback_http(base):
+    with pytest.raises(cf.CloudflareError, match="https"):
+        cf.CloudflareRO(TOKEN, base=base)
+    cf.CloudflareRO(TOKEN, base="https://api.example.com/client/v4")

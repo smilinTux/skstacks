@@ -263,3 +263,9 @@ def test_the_shim_runs_the_package_and_refuses_non_root(tmp_path):
 def test_the_shim_is_executable_and_minimal():
     assert os.access(SHIM, os.X_OK)
     assert "python3 -m sk_estate" in SHIM.read_text()
+
+
+def test_stubs_exit_70_even_without_an_instance(root, capsys):
+    for argv in (["up"], ["doctor"], ["status"], ["app", "list"], ["down"], ["reveal", "sso-admin-password"]):
+        code, out, _ = call(capsys, *argv, "--instance", str(root / "none"), "--json")
+        assert code == 70 and json.loads(out)["exit_code"] == 70

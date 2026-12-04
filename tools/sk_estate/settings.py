@@ -23,6 +23,15 @@ DEFAULT_SSO_IMAGE = (
     "ghcr.io/goauthentik/server:2026.8.7@sha256:"
     "1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7"
 )
+# role keys the renderer fills from secrets.vault.yml: never settable from estate.yml
+SECRET_ROLE_KEYS = {
+    "skfence": {"CLOUDFLARE_DNS_API_TOKEN"},
+    "skdoor": {"CLOUDFLARE_API_TOKEN", "TUNNEL_TOKEN"},
+    "sksso": {"postgres_password", "authentik_secret_key", "api_token", "extra_env"},
+    "sktailnet": {"AUTH_KEY"},
+    "skapp": {"apps"},
+}
+ACCOUNT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 ROLES = ("skfence", "sksec", "sksso", "skdoor", "sktailnet", "skhostfw", "skapp")
 
 CLUSTER_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
@@ -115,8 +124,9 @@ def validate(d: Any) -> list[str]:
     cf = sect("cloudflare")
     if cf.get("tunnel_source", "api") not in ("api", "token"):
         errs.append("cloudflare.tunnel_source: api | token")
-    if not isinstance(cf.get("account_id", ""), str):
-        errs.append("cloudflare.account_id: string")
+    acct = cf.get("account_id", "")
+    if not (isinstance(acct, str) and (acct == "" or ACCOUNT_ID_RE.match(acct))):
+        errs.append("cloudflare.account_id: 32 hex characters or empty")
     if not isinstance(cf.get("dns_proxied", False), bool):
         errs.append("cloudflare.dns_proxied: bool")
 
@@ -195,6 +205,10 @@ def validate(d: Any) -> list[str]:
                 errs.append(f"overrides.{role}: unknown role (one of {', '.join(ROLES)})")
             elif not isinstance(vals, dict):
                 errs.append(f"overrides.{role}: must be a mapping")
+            else:
+                for k in vals:
+                    if k in SECRET_ROLE_KEYS.get(role, ()):
+                        errs.append(f"overrides.{role}.{k}: filled from secrets.vault.yml, not settable here")
     return errs
 
 

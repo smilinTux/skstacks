@@ -26,6 +26,8 @@ args = sys.argv[1:]
 log = os.environ.get("FAKE_VAULT_LOG")
 if log:
     open(log, "a").write(" ".join(args) + "\n")
+if os.environ.get("FAKE_VAULT_ENV_LOG"):
+    open(os.environ["FAKE_VAULT_ENV_LOG"], "a").write(" ".join(sorted(os.environ)) + "\n")
 pw = args[args.index("--vault-password-file") + 1]
 if not os.path.getsize(pw):
     sys.exit(1)

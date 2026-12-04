@@ -11,6 +11,7 @@ import importlib.util
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -66,9 +67,11 @@ def load_app_schema(root: Path | None = None) -> ModuleType:
     if spec is None or spec.loader is None:
         raise EstateError(f"cannot load {path}", EXIT_UNSUPPORTED)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses and typing look the module up by name
     try:
         spec.loader.exec_module(module)
     except Exception as exc:  # a broken module is a framework problem, not ours
+        sys.modules.pop(spec.name, None)
         raise EstateError(
             f"{path} failed to import: {type(exc).__name__}: {exc}", EXIT_UNSUPPORTED
         ) from exc

@@ -174,12 +174,12 @@ def _run_preflight(args: argparse.Namespace) -> Result:
 COMMANDS: dict[str, Command] = {
     "init": Command(_init_args, _run_init, needs_instance=False, help="create the instance directory"),
     "preflight": Command(_preflight_args, _run_preflight, help="read-only checks of this host and Cloudflare"),
-    "up": Command(_up_args, _stub("up"), help="build the estate (SE-06b)"),
-    "doctor": Command(_doctor_args, _stub("doctor"), help="prove the estate is healthy (SE-06c)"),
-    "status": Command(_no_args, _stub("status"), help="show the estate (SE-06c)"),
-    "app": Command(_app_args, _stub("app"), help="add and list apps (SE-06c)"),
-    "down": Command(_down_args, _stub("down"), help="tear the estate down (SE-06c)"),
-    "reveal": Command(_reveal_args, _stub("reveal"), help="show the first admin password on a terminal (SE-06c)"),
+    "up": Command(_up_args, _stub("up"), needs_instance=False, help="build the estate (SE-06b)"),
+    "doctor": Command(_doctor_args, _stub("doctor"), needs_instance=False, help="prove the estate is healthy (SE-06c)"),
+    "status": Command(_no_args, _stub("status"), needs_instance=False, help="show the estate (SE-06c)"),
+    "app": Command(_app_args, _stub("app"), needs_instance=False, help="add and list apps (SE-06c)"),
+    "down": Command(_down_args, _stub("down"), needs_instance=False, help="tear the estate down (SE-06c)"),
+    "reveal": Command(_reveal_args, _stub("reveal"), needs_instance=False, help="show the first admin password on a terminal (SE-06c)"),
 }
 
 

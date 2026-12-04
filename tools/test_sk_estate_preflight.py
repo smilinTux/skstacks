@@ -38,7 +38,10 @@ class FakeCF:
             raise v
         return v
 
-    def verify_token(self, account_id=""): return self._go("verify", account_id, default={"status": "active"})
+    def verify_token(self, account_id=""):
+        if FakeCF.plan.get("account_token") and not account_id:  # an account-owned token fails the user endpoint
+            raise CloudflareError("Invalid API Token", 401, (1000,))
+        return self._go("verify", account_id, default={"status": "active"})
     def find_zones(self, name): return self._go("zones", name, default=[ZONE])
     def list_dns_records(self, zone_id, name=None, per_page=5): return self._go("dns", zone_id, name=name, default=[])
     def list_tunnels(self, account_id): return self._go("tunnels", account_id, default=[])
@@ -203,13 +206,22 @@ def subnets(nets, **over):
 
 @pytest.mark.parametrize("nets,why", [
     ([("eth0", "172.16.5.0/24")], "172.16.0.0/16"),
-    ([("eth0", "172.18.0.0/24")], "Docker"),
     ([("eth0", "10.1.2.0/24")], "10.0.0.0/8"),
-    ([("eth1", "172.17.4.0/24"), ("eth0", "198.51.100.0/24")], "Docker"),
+    ([("eth1", "172.16.4.0/24"), ("eth0", "198.51.100.0/24")], "172.16.0.0/16"),
 ])
 def test_subnet_clashes_fail(nets, why):
     res = subnets(nets)
     assert res.status == "fail" and why in res.detail and res.evidence["conflicts"]
+
+
+@pytest.mark.parametrize("net", ["172.17.4.0/24", "172.18.0.0/24"])
+def test_overlap_with_docker_bridge_ranges_is_only_a_warning(net):
+    res = subnets([("eth0", net), ("eth0", "198.51.100.0/24")])
+    assert res.status == "warn" and "Docker" in res.detail
+
+
+def test_a_hard_clash_beats_a_docker_warning():
+    assert subnets([("eth0", "172.17.4.0/24"), ("eth1", "172.16.9.0/24")]).status == "fail"
 
 
 def test_subnet_in_the_private_client_range_fails_unless_it_is_the_tailnet_interface():
@@ -308,7 +320,7 @@ def test_zone_missing_duplicate_or_wrong_account_fails():
     FakeCF.plan["zones"] = [{**ZONE, "status": "pending"}]
     assert run("cf.zone").status == "fail"
     FakeCF.plan["zones"] = [ZONE]
-    s = base_settings(cloudflare={"account_id": "other-acct", "tunnel_source": "api"})
+    s = base_settings(cloudflare={"account_id": "b" * 32, "tunnel_source": "api"})
     assert run("cf.zone", make_ctx(s)).status == "fail"
 
 
@@ -320,9 +332,9 @@ def test_tunnel_access_fails_without_permission_and_is_skipped_for_other_profile
 
 
 def test_tunnel_access_uses_the_configured_account_id():
-    s = base_settings(cloudflare={"account_id": "acct-9", "tunnel_source": "api"})
+    s = base_settings(cloudflare={"account_id": "9" * 32, "tunnel_source": "api"})
     run("cf.tunnel_access", make_ctx(s))
-    assert [c[2] for c in FakeCF.calls if c[0] == "tunnels"] == [("acct-9",)]
+    assert [c[2] for c in FakeCF.calls if c[0] == "tunnels"] == [("9" * 32,)]
 
 
 def test_dns_access_fails_when_records_cannot_be_listed():
@@ -332,8 +344,13 @@ def test_dns_access_fails_when_records_cannot_be_listed():
 
 def test_dns_conflicts_ignore_records_the_kit_owns_and_name_foreign_ones():
     apps = [{"name": "hello", "hostname": "hello"}]
-    FakeCF.plan["dns"] = [{"type": "A", "comment": "managed by skdoor estate"}]
+    FakeCF.plan["dns"] = [{"type": "A", "comment": "managed by skdoor skdoor-estate-prod"}]
     assert run("dns.conflicts", make_ctx(apps=apps)).status == "pass"
+    FakeCF.plan["dns"] = [{"type": "A", "comment": "managed by skdoor skdoor-other-prod"}]
+    assert run("dns.conflicts", make_ctx(apps=apps)).status == "fail"  # another tunnel's record is not ours
+    s = base_settings(overrides={"skdoor": {"TUNNEL_NAME": "my-tunnel"}})
+    FakeCF.plan["dns"] = [{"type": "A", "comment": "managed by skdoor my-tunnel"}]
+    assert run("dns.conflicts", make_ctx(s, apps=apps)).status == "pass"
     FakeCF.plan["dns"] = [{"type": "A", "comment": ""}]
     res = run("dns.conflicts", make_ctx(apps=apps))
     assert res.status == "fail" and "hello.example.com" in res.detail and "sso.example.com" in res.detail
@@ -423,3 +440,33 @@ def test_parse_ip_json_from_fixtures():
     route = '[{"dst":"default","dev":"eth0"},{"dst":"198.51.100.0/24","dev":"eth0"},{"dst":"203.0.113.9","dev":"wg0"}]'
     got = preflight.parse_ip_route_json(route)
     assert got == [("eth0", ipaddress.ip_network("198.51.100.0/24")), ("wg0", ipaddress.ip_network("203.0.113.9/32"))]
+
+
+def test_account_owned_token_is_verified_with_the_account_id_from_the_zone_lookup():
+    FakeCF.plan["account_token"] = True
+    assert run("cf.api_token").status == "pass"
+    assert ("verify", "test-token-not-real", ("acct-1",), {}) in FakeCF.calls
+    assert run("cf.acme_token").status == "pass"
+
+
+def test_a_malformed_vault_never_leaks_a_secret_into_a_result():
+    from sk_estate import vault
+    secret = "test-token-not-real-LEAK"
+    class V:  # a Vault whose decrypted text is broken YAML with a secret on the bad line
+        def view_text(self, path): return f"a: [\ncloudflare_api_token: {secret}: : :\n"
+    v = vault.Vault.__new__(vault.Vault)
+    v.view_text = V().view_text
+    def load():
+        return v.load_yaml(Path("secrets.vault.yml"))
+    ctx = make_ctx()
+    ctx.load_secrets = load
+    blob = repr([r.as_dict() for r in preflight.run_checks(ctx)])
+    assert secret not in blob and "not valid YAML" in blob
+
+
+def test_a_crashing_check_reports_only_the_exception_type(monkeypatch):
+    def bad(ctx):
+        raise RuntimeError("line with test-token-not-real-LEAK")
+    monkeypatch.setitem(preflight.CHECKS, "os.supported", bad)
+    (res,) = preflight.run_checks(make_ctx(), ["os.supported"])
+    assert res.detail == "RuntimeError" and "LEAK" not in repr(res.as_dict())

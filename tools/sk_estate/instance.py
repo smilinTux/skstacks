@@ -16,7 +16,7 @@ from typing import Callable
 
 import yaml
 
-from . import EXIT_DATA, EXIT_UNSUPPORTED, EXIT_USAGE, EstateError
+from . import EXIT_DATA, EXIT_UNSUPPORTED, EXIT_USAGE, EstateError, scrubbed_env
 from . import answers as answers_mod
 from . import secrets as secrets_mod
 from . import settings as settings_mod
@@ -54,7 +54,8 @@ class GitOps:
     """The real git steps. Tests replace this with a fake."""
 
     def _git(self, *args: str, cwd: Path | None = None, ok=(0,)) -> subprocess.CompletedProcess:
-        res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=600)
+        res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=600,
+                             env=scrubbed_env())
         if res.returncode not in ok:
             raise EstateError(f"git {args[0]} failed: {res.stderr.strip()[:300]}")
         return res
@@ -68,6 +69,9 @@ class GitOps:
     def pin_framework(self, instance: Path, url: str, tag: str) -> bool:
         """Make `framework/` a submodule at the release tag. Returns True if it changed."""
         fw = instance / "framework"
+        if fw.exists() and not (fw / ".git").exists():
+            raise EstateError(f"{fw} exists but is not a git checkout (a half-made submodule)", EXIT_DATA,
+                              f"remove it (rm -rf {fw}) and run init again")
         if fw.exists():
             cur = self._git("-C", str(fw), "describe", "--tags", "--exact-match", ok=(0, 128)).stdout.strip()
             if cur == tag:
@@ -99,7 +103,7 @@ def build_controller_venv(instance: Path) -> bool:
         [str(venv / "bin" / "ansible-galaxy"), "collection", "install", "--upgrade",
          "-r", str(req / "collections.yml")],
     ):
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=scrubbed_env())
         if res.returncode != 0:
             raise EstateError(f"controller venv step failed ({Path(cmd[0]).name} {cmd[1] if len(cmd) > 1 else ''}): "
                               f"{res.stderr.strip()[-300:]}", next_action="check network access to pypi.org and galaxy.ansible.com")
@@ -261,6 +265,27 @@ def _set(d: dict, path: tuple[str, ...], value) -> None:
     d[path[-1]] = value
 
 
+OWN_FILES = {".git", ".sk-estate", ".gitignore", "CONFIG_SCHEMA", "secrets.vault.yml", "v1", "apps",
+             "framework", "estate.yml"}
+
+
+def check_instance_root(instance: Path) -> None:
+    """Refuse to take over a directory that is not ours (a mistyped --instance)."""
+    if instance.is_symlink():
+        raise EstateError(f"{instance} is a symlink", EXIT_DATA, "give the real directory path")
+    if not instance.exists():
+        return
+    if not instance.is_dir():
+        raise EstateError(f"{instance} is not a directory", EXIT_DATA)
+    if (instance / SETTINGS_FILE).exists():
+        return
+    stray = sorted(n for n in os.listdir(instance) if n not in OWN_FILES)
+    if stray:
+        raise EstateError(
+            f"{instance} is not empty and is not an sk-estate instance (found: {', '.join(stray[:5])})", EXIT_DATA,
+            "pass an empty or new directory as --instance")
+
+
 @dataclass
 class InitReport:
     steps: list[dict] = field(default_factory=list)
@@ -287,6 +312,7 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
                   update: bool = False, hooks: Hooks | None = None) -> InitReport:
     hooks = hooks or default_hooks()
     instance = Path(instance)
+    check_instance_root(instance)
     rep = InitReport()
     desired = answers.settings
     est_path = instance / SETTINGS_FILE
@@ -330,6 +356,14 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
         if problems:
             raise EstateError("settings are invalid: " + "; ".join(problems), EXIT_DATA)
 
+    pw_path = Path(final["vault_password_file"])
+    try:
+        pw_path.resolve().relative_to(instance.resolve())
+    except ValueError:
+        pass
+    else:
+        raise EstateError("vault_password_file must be outside the instance directory (it would be committed)",
+                          EXIT_DATA, "use a path such as /etc/sk-estate/<cluster_name>.vault-pass")
     instance.mkdir(parents=True, exist_ok=True)
     os.chmod(instance, 0o700)
     state = instance / STATE_DIR

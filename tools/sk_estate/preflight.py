@@ -361,7 +361,8 @@ def check_subnets(ctx: Context) -> CheckResult:
         return _r("net.subnets", WARN, "Could not read the host's addresses and routes", str(exc), "check that the `ip` command works")
     pool_text = s["swarm"]["default_addr_pool"]
     reserved = [(FRAMEWORK_OVERLAY_BLOCK, "the framework's overlay networks (172.16.0.0/16)")]
-    reserved += [(r, "Docker's bridge ranges") for r in DOCKER_BRIDGE_RANGES]
+    soft = [(r, "Docker's bridge ranges (Docker picks around host routes)") for r in DOCKER_BRIDGE_RANGES]
+    warnings: list[dict] = []
     pool = ipaddress.ip_network(pool_text) if pool_text else None
     cidrs = [ipaddress.ip_network(c, strict=False) for c in settings_mod.effective_private_client_cidrs(s)]
     problems: list[dict] = []
@@ -373,6 +374,9 @@ def check_subnets(ctx: Context) -> CheckResult:
             for r, why in reserved:
                 if _overlap(net, ipaddress.ip_network(r)):
                     problems.append({"interface": iface, "network": str(net), "rule": f"overlaps {why}"})
+            for r, why in soft:
+                if _overlap(net, ipaddress.ip_network(r)):
+                    warnings.append({"interface": iface, "network": str(net), "rule": f"overlaps {why}"})
             ten = ipaddress.ip_network(SWARM_DEFAULT_POOL)
             if pool is None and _overlap(net, ten):
                 problems.append({"interface": iface, "network": str(net), "rule": "inside Swarm's default pool 10.0.0.0/8"})
@@ -380,6 +384,10 @@ def check_subnets(ctx: Context) -> CheckResult:
                 problems.append({"interface": iface, "network": str(net), "rule": f"overlaps swarm.default_addr_pool {pool_text}"})
         if not iface.startswith(TAILNET_IFACE_PREFIX) and any(_overlap(net, c) for c in cidrs) and not iface.startswith("lo"):
             problems.append({"interface": iface, "network": str(net), "rule": "inside private_client_cidrs (a peer there would pass the private rule)"})
+    if not problems and warnings:
+        return _r("net.subnets", WARN, "An address or route overlaps a Docker bridge range",
+                  "; ".join(f"{p['interface']} {p['network']} {p['rule']}" for p in warnings[:6]),
+                  "usually harmless: Docker picks its bridge subnets around host routes", conflicts=warnings)
     if not problems:
         return _r("net.subnets", PASS, "No address or route clashes with the estate's ranges")
     hint = ("set swarm.default_addr_pool in estate.yml to a free range; for private_client_cidrs, "
@@ -444,10 +452,13 @@ def check_cf_api_token(ctx: Context) -> CheckResult:
         if not tok:
             return _r("cf.api_token", FAIL, title, "cloudflare_api_token is empty", "supply it (answers cloudflare.api_token_file)")
         cf = ctx.cf_factory(tok)
-        status = (cf.verify_token(ctx.settings["cloudflare"]["account_id"]) or {}).get("status")
+        # zone first (needs Zone Read): its account id lets an account-owned token be verified
+        zones = cf.find_zones(ctx.settings["domain"])
+        acct = ctx.settings["cloudflare"]["account_id"] or next(
+            ((z.get("account") or {}).get("id", "") for z in zones if z.get("status") == "active"), "")
+        status = (cf.verify_token(acct) or {}).get("status")
         if status != "active":
             return _r("cf.api_token", FAIL, title, f"token status is {status!r}", "create a new token in the Cloudflare dashboard")
-        cf.find_zones(ctx.settings["domain"])  # needs Zone Read
         return _r("cf.api_token", PASS, title, "active, and it can read zones")
 
     return _cf_guard("cf.api_token", title, run)
@@ -466,7 +477,7 @@ def check_cf_acme_token(ctx: Context) -> CheckResult:
                       "the edge holds the ACME token, so it must only be able to edit DNS in one zone",
                       "create a second token with Zone DNS Edit on this one zone and nothing else")
         cf = ctx.cf_factory(tok)
-        status = (cf.verify_token(ctx.settings["cloudflare"]["account_id"]) or {}).get("status")
+        status = (cf.verify_token(ctx.account_id()) or {}).get("status")
         if status != "active":
             return _r("cf.acme_token", FAIL, title, f"token status is {status!r}", "create a new DNS Edit token")
         cf.list_dns_records(ctx.zone()["id"], per_page=1)
@@ -531,9 +542,12 @@ def check_dns_conflicts(ctx: Context) -> CheckResult:
         cf = ctx.cf_factory(ctx.secrets().get("cloudflare_api_token") or "")
         zone = ctx.zone()["id"]
         clashes = []
+        ov = ctx.settings["overrides"].get("skdoor") or {}
+        tunnel = ov.get("TUNNEL_NAME") or f"skdoor-{ctx.settings['cluster_name']}-prod"
+        owned = f"managed by skdoor {tunnel}"[:100]  # the comment skdoor's cf_api.py writes
         for name in planned_names(ctx):
             for rec in cf.list_dns_records(zone, name=name, per_page=5):
-                if not str(rec.get("comment") or "").startswith("managed by skdoor"):
+                if str(rec.get("comment") or "") != owned:
                     clashes.append(f"{name} ({rec.get('type')})")
         if not clashes:
             return _r("dns.conflicts", PASS, title)
@@ -581,7 +595,8 @@ def run_checks(ctx: Context, only: list[str] | None = None) -> list[CheckResult]
         try:
             out.append(CHECKS[cid](ctx))
         except Exception as exc:  # a check bug must not hide the other results
-            out.append(_r(cid, FAIL, "Check crashed", f"{type(exc).__name__}: {exc}", "report this as a sk-estate bug"))
+            # type only: a message can quote a line of decrypted secrets
+            out.append(_r(cid, FAIL, "Check crashed", type(exc).__name__, "report this as a sk-estate bug"))
     return out
 
 

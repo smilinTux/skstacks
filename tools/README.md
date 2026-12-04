@@ -175,6 +175,11 @@ with `--answers FILE` it runs unattended. A complete example is
   secret. Different answers exit 65 unless you pass `--update` (new answers applied,
   secrets kept; a changed supplied secret also needs `--update`). Your own edits to
   `estate.yml` outside the answered keys survive.
+- **It will not take over a directory.** `--instance` must be new, empty, or hold only this
+  tool's own files; a non-empty directory without `estate.yml` (a mistyped path), a symlink
+  and a file all exit 65. `vault_password_file` must be outside the instance and not a symlink.
+- `overrides` in `estate.yml` cannot set keys the tool fills from secrets (tokens, passwords,
+  `extra_env`, app `apps`); that exits 65. `cloudflare.account_id` is 32 hex characters or empty.
 - `--framework-ref` defaults to the release tag the checkout you run is at; on a
   checkout that is not at a tag, pass it.
 
@@ -198,16 +203,16 @@ check ends `pass`, `warn`, `fail` or `skip`; `warn` never fails the run.
 | `ports.free` | 80, 443 and 8082 are free (or held by this estate's own edge) |
 | `time.sync` | the clock is synchronised |
 | `net.outbound` | Docker Hub, ghcr.io, the Docker apt repo, GitHub, the Cloudflare API, the ACME directory, and (with Tailscale) its package repo and control server |
-| `net.subnets` | fails when a host address or route overlaps `172.16.0.0/16` or Docker's bridge ranges; overlaps Swarm's default pool `10.0.0.0/8` while `swarm.default_addr_pool` is unset (or overlaps that pool when set); or lies inside `private_client_cidrs` on a non-tailnet interface (a peer there would pass the private rule) |
+| `net.subnets` | fails when a host address or route overlaps `172.16.0.0/16` (the framework's fixed overlay subnets); overlaps Swarm's default pool `10.0.0.0/8` while `swarm.default_addr_pool` is unset (or overlaps that pool when set); or lies inside `private_client_cidrs` on a non-tailnet interface (a peer there would pass the private rule); only warns for Docker's bridge ranges (172.17.0.0/16, 172.18.0.0/16), since Docker picks those around host routes |
 | `net.tun` | `/dev/net/tun` exists (when Tailscale is on) |
 | `docker.existing` | no Docker, or 25.0 or later and not part of a multi-node swarm |
 | `firewall.ufw` | warns when ufw is active |
-| `cf.api_token` | the API token is active and can read zones |
+| `cf.api_token` | the API token is active and can read zones (the zone's account id is used to verify account-owned tokens) |
 | `cf.acme_token` | the ACME token is active, can list DNS records in the zone, and differs from the API token |
 | `cf.zone` | exactly one active zone for `domain` (and it matches `cloudflare.account_id` when set) |
 | `cf.tunnel_access` | the API token can list tunnels (tunnel profile with `tunnel_source: api`) |
 | `cf.dns_access` | the API token can list the zone's DNS records |
-| `dns.conflicts` | no planned name already has a record the kit does not own (`overrides.skdoor.ADOPT_DNS: true` downgrades this to a warning) |
+| `dns.conflicts` | no planned name already has a record the kit does not own (only `managed by skdoor <tunnel name>` is ours; `overrides.skdoor.ADOPT_DNS: true` downgrades this to a warning) |
 | `tailscale.control` | the Tailscale control server, or your `login_server`, is reachable |
 
 Read-only API calls cannot prove write permission, so `cf.tunnel_access` and

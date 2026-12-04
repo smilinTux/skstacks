@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from . import EXIT_UNSUPPORTED, EstateError
+from . import EXIT_DATA, EXIT_UNSUPPORTED, EstateError, scrubbed_env
 
 
 def find_binary(instance: Path | None = None) -> str:
@@ -37,7 +37,7 @@ class Vault:
     def _run(self, args: list[str], stdin: str | None = None) -> str:
         res = subprocess.run(
             [self.binary, *args, "--vault-password-file", str(self.password_file)],
-            input=stdin, capture_output=True, text=True, timeout=120,
+            input=stdin, capture_output=True, text=True, timeout=120, env=scrubbed_env(),
         )
         if res.returncode != 0:
             # stderr from ansible-vault never carries the plaintext
@@ -61,7 +61,12 @@ class Vault:
         return self._run(["view", str(path)])
 
     def load_yaml(self, path: Path) -> dict:
-        data = yaml.safe_load(self.view_text(path))
+        try:
+            data = yaml.safe_load(self.view_text(path))
+        except yaml.YAMLError:
+            # the parser's message quotes the offending line, which may be a secret
+            raise EstateError(f"{Path(path).name} is not valid YAML", EXIT_DATA,
+                              "fix the file with ansible-vault edit") from None
         return data if isinstance(data, dict) else {}
 
     def write_if_changed(self, dest: Path, plaintext: str) -> bool:
@@ -93,6 +98,9 @@ def ensure_password_file(path: Path, vaults_exist: bool) -> bool:
     Never creates a new password when vault files already exist (that would
     lock the instance out of its own secrets)."""
     path = Path(path)
+    if path.is_symlink():
+        raise EstateError(f"vault password file {path} is a symlink", EXIT_DATA,
+                          "use a regular file (root, mode 0600)")
     if path.exists():
         os.chmod(path, 0o600)
         return False

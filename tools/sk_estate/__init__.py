@@ -20,6 +20,17 @@ EXIT_NO_INSTANCE = 78
 APT_HINT = "apt-get install -y git python3-venv python3-yaml"
 
 
+import os
+import re
+
+_SECRET_ENV = re.compile(r"^SK_ESTATE_.*(TOKEN|KEY|PASSWORD|SECRET)", re.I)
+
+
+def scrubbed_env() -> dict[str, str]:
+    """The environment for child processes (git, pip, ansible): no SK_ESTATE_* secret variables."""
+    return {k: v for k, v in os.environ.items() if not _SECRET_ENV.match(k)}
+
+
 class EstateError(Exception):
     """An expected failure: carries the exit code and what to do next.
 

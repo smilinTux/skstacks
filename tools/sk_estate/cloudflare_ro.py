@@ -24,10 +24,20 @@ class CloudflareError(Exception):
         self.codes = codes
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: it would carry the Authorization header along."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def urllib_transport(url: str, headers: dict, timeout: float) -> tuple[int, bytes]:
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (https base)
+        with _OPENER.open(req, timeout=timeout) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
@@ -37,6 +47,9 @@ def urllib_transport(url: str, headers: dict, timeout: float) -> tuple[int, byte
 
 class CloudflareRO:
     def __init__(self, token: str, base: str = BASE, transport: Transport | None = None, timeout: float = 15.0):
+        parts = urllib.parse.urlsplit(base)
+        if not (parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1"))):
+            raise CloudflareError("the API base must be https (http only on loopback)")
         self._token = token
         self._base = base.rstrip("/")
         self._transport = transport or urllib_transport
@@ -48,6 +61,8 @@ class CloudflareRO:
             url += "?" + urllib.parse.urlencode(params)
         status, body = self._transport(
             url, {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}, self._timeout)
+        if 300 <= status < 400:
+            raise CloudflareError(f"unexpected redirect (HTTP {status}); not followed", status)
         try:
             data = json.loads(body.decode("utf-8", "replace") or "{}")
         except ValueError:

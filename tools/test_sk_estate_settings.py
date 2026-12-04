@@ -46,6 +46,12 @@ def test_the_shipped_example_is_valid_and_loads(raw):
     (lambda e: e["tailscale"].update(enabled="yes"), "tailscale.enabled"),
     (lambda e: e["cloudflare"].update(tunnel_source="both"), "tunnel_source"),
     (lambda e: e.update(overrides={"nonsuch": {}}), "overrides.nonsuch"),
+    (lambda e: e.update(overrides={"skdoor": {"TUNNEL_TOKEN": "x"}}), "overrides.skdoor.TUNNEL_TOKEN"),
+    (lambda e: e.update(overrides={"sksso": {"postgres_password": "x"}}), "overrides.sksso.postgres_password"),
+    (lambda e: e.update(overrides={"sktailnet": {"AUTH_KEY": "x"}}), "overrides.sktailnet.AUTH_KEY"),
+    (lambda e: e.update(overrides={"skfence": {"CLOUDFLARE_DNS_API_TOKEN": "x"}}), "CLOUDFLARE_DNS_API_TOKEN"),
+    (lambda e: e["cloudflare"].update(account_id="acct-1"), "account_id"),
+    (lambda e: e["cloudflare"].update(account_id="A" * 32), "account_id"),
     (lambda e: e["swarm"].update(default_addr_pool="not-a-cidr"), "default_addr_pool"),
     (lambda e: e["swarm"].update(default_addr_pool="198.51.100.5/24"), "default_addr_pool"),
     (lambda e: e.update(private_client_cidrs=["nope"]), "private_client_cidrs"),
@@ -279,3 +285,11 @@ def test_interactive_prompt_needs_a_terminal(monkeypatch):
     with pytest.raises(EstateError) as exc:
         answers.prompt()
     assert exc.value.code == 64
+
+
+def test_account_id_accepts_32_hex_or_empty_and_non_secret_overrides(raw):
+    raw["cloudflare"]["account_id"] = "0123456789abcdef0123456789abcdef"
+    raw["overrides"] = {"skdoor": {"REPLICAS": 2}, "skfence": {"SKAPP_ROUTES_ENABLED": False}}
+    assert settings.validate(raw) == []
+    raw["cloudflare"]["account_id"] = ""
+    assert settings.validate(raw) == []
