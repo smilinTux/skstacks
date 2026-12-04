@@ -109,6 +109,17 @@ Each entry says what an instance must do, if anything.
   vault map, then set skfence `TRUSTED_PROXIES`/`EXTRA_NETWORKS` and sksec
   `BOUNCER_TRUSTED_PROXIES` to the door subnet (role README "Wiring the edge").
 
+### sk-estate: `init` and `preflight` (Starter Estate tool, first part)
+
+- New `tools/sk-estate` (package `tools/sk_estate/`): `init` builds a single-host instance
+  directory (settings, inventory, generated secrets, `ansible-vault` encrypted role vaults,
+  a pinned `framework/` submodule) from an answers file or by asking, and `preflight` runs
+  read-only checks of the host, the network and the Cloudflare zone, with `--json` output
+  and documented exit codes. `up`, `doctor`, `status`, `app`, `down` and `reveal` are
+  registered and exit 70 ("not implemented in this release") until their cards land. Reference:
+  `tools/README.md`, section "sk-estate". Nothing in the framework's roles or render output changes.
+- **Instance action**: none.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import (APT_HINT, EXIT_DATA, EXIT_FAILED, EXIT_INTERNAL, EXIT_NO_INSTANCE, EXIT_NOT_ROOT, EXIT_OK,
+from . import (APT_HINT, EXIT_FAILED, EXIT_INTERNAL, EXIT_NO_INSTANCE, EXIT_NOT_ROOT, EXIT_OK,
                EXIT_UNSUPPORTED, EXIT_USAGE, TOOL, EstateError)
 
 DEFAULT_INSTANCE = "/srv/estate"
@@ -85,17 +85,29 @@ def _doctor_args(p: argparse.ArgumentParser) -> None:  # SE-06c
     p.add_argument("--no-outside", action="store_true")
 
 
+def _common(p: argparse.ArgumentParser, nested: bool = False) -> None:
+    """--instance and --json. On a nested subparser (`app list`) they are accepted
+    in that position too and only override the parent's value when given."""
+    p.add_argument("--instance", metavar="DIR",
+                   default=argparse.SUPPRESS if nested else os.environ.get("SK_ESTATE_INSTANCE", DEFAULT_INSTANCE))
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS if nested else False,
+                   help="print one JSON object on stdout")
+
+
 def _app_args(p: argparse.ArgumentParser) -> None:  # SE-06c
     sub = p.add_subparsers(dest="app_command", metavar="{add,list,secret}", parser_class=_Parser)
     add = sub.add_parser("add", help="write apps/NAME.yml")
+    _common(add, True)
     add.add_argument("name")
     for flag in ("--kind", "--image", "--port", "--visibility", "--health", "--hostname"):
         add.add_argument(flag)
     add.add_argument("--force", action="store_true")
-    sub.add_parser("list", help="list apps")
+    _common(sub.add_parser("list", help="list apps"), True)
     sec = sub.add_parser("secret", help="app secrets")
+    _common(sec, True)
     sec_sub = sec.add_subparsers(dest="secret_command", parser_class=_Parser)
     setp = sec_sub.add_parser("set", help="set a secret from stdin")
+    _common(setp, True)
     setp.add_argument("name")
     setp.add_argument("var")
 
@@ -178,8 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", metavar="COMMAND", parser_class=_Parser)
     for name, cmd in COMMANDS.items():
         sp = sub.add_parser(name, help=cmd.help)
-        sp.add_argument("--instance", metavar="DIR", default=os.environ.get("SK_ESTATE_INSTANCE", DEFAULT_INSTANCE))
-        sp.add_argument("--json", action="store_true", help="print one JSON object on stdout")
+        _common(sp)
         cmd.add_args(sp)
     return p
 

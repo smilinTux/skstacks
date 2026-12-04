@@ -130,7 +130,7 @@ def test_dump_round_trips_and_omits_unset(raw):
 
 
 def test_tailnet_literals_live_in_one_file_only():
-    needles = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+    needles = settings.TAILNET_CIDRS
     hits = [p.name for p in sorted(HERE.rglob("*")) if p.is_file() and p.suffix in (".py", ".md", ".txt", ".yml")
             and p.name != Path(__file__).name and any(n in p.read_text() for n in needles)]
     assert hits == ["settings.py"]
