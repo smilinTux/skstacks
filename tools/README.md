@@ -284,23 +284,126 @@ the play uses.
 - `--json` adds `execute`, `changes` (steps that changed the host; 0 on an unchanged re-run) and
   `run_dir`. `summary` counts `pass` (done or changed), `fail`, and `skip` (skipped, planned, pending).
 
-### doctor, status, app, down
+### doctor
 
-Not implemented yet (SE-06c): `doctor`, `status`, `app add|list|secret set`, `down` and
-`reveal` are registered with their documented flags and exit 70 with
-"not implemented in this release".
+```
+sk-estate doctor [--check ID]... [--no-outside] [--ban-public-address]
+```
+
+Proves the estate is closed and healthy, from inside the machine and from outside it. It changes
+nothing on the host except one probe it reverses itself (`shield.ban_enforced`, below), and it takes
+the instance lock: exclusively when `shield.ban_enforced` can run (a full run, or that `--check`), shared
+otherwise, so it exits 75 while `up` or `down` runs. `--no-outside` asks nobody on the internet (no Cloudflare API call, no request to
+your public names). Exit 0 when no check failed (warnings allowed), 1 when one did, 64 for an unknown
+`--check` id, 65 for an invalid app file. A check that crashes counts as a failure and names only the
+exception type.
+
+| Id | Passes when |
+|---|---|
+| `swarm.single_node` | one Swarm node, a manager, ready and active |
+| `services.replicas` | every service is at its replicas and the expected ones exist (edge, shield, gate, connector in `tunnel`, one per container app) |
+| `images.pinned` | no running service image has a floating tag (`latest`, no tag, a major-only tag, `alpine`). Swarm stores `name:tag@sha256:...`, so the digest is stripped and the tag judged (`traefik:latest@sha256:...` fails); a digest with no tag, or an exact version, passes; only the framework's own `<stack>-error-pages:<tag>` images (no registry) are exempt. Same rule as `v1/tests/test_no_latest_images.py` apart from that digest case. Warns when no service runs |
+| `pins.framework` | `framework/` is at the commit of `framework_ref` |
+| `tls.certs` | every host (gate, dashboard, apps) serves a valid certificate for its name, not self-signed, with more than 14 days left |
+| `edge.dashboard_private` | the Traefik dashboard answers 404 to a client off the tailnet (Tailscale on) or sends the visitor to the login (Tailscale off) |
+| `gate.sso_up` | the SSO services run and its health URL answers 200 through the edge |
+| `gate.closed` | every `sso` app sends an unauthenticated request to the login on `sso.<domain>`, from this machine and (unless `--no-outside`, and not in `tailnet`) through your public name. A 200 here means the gate is open |
+| `gate.admin_group` | the first admin is in the SSO admin group |
+| `public.listed` | lists every `public` app (open to anyone, by your choice) and checks that each answers |
+| `private.refused_from_tunnel` | every private name (private apps, the dashboard when Tailscale is on, `sso` in `tailnet`) answers 404 to this machine, and in `tunnel` also to a forged `Host` from a probe container on the connector's network |
+| `private.ingress_clean` | `tunnel` only: no private name is on the connector's ingress list (the door's spec) and, unless `--no-outside`, Cloudflare's live ingress equals the plan, which ends with the 404 rule |
+| `private.reachable_tailnet` | Tailscale on: private names answer on this machine's tailnet address |
+| `tunnel.healthy` | `tunnel` only: the connector is running and ready and, unless `--no-outside`, Cloudflare says the tunnel is healthy |
+| `dns.records` | Cloudflare's DNS records equal the plan (skipped by `--no-outside`) |
+| `shield.bouncer_live` | CrowdSec is on at the edge and the Traefik bouncer pulled within twice its interval |
+| `shield.ban_enforced` | see below; skipped in `tailnet` |
+| `shield.real_ip` | the access log has a line for this run's own probe (a random token in its path) with the visitor's address as `ClientHost`; older lines do not count (skipped in `tailnet`) |
+| `ports.listening` | no unexpected TCP listener off loopback. Expected: 80, 443, SSH, host app ports, the `skhostfw` ports, anything bound to the tailnet address, and 8082 and the Swarm ports only while the host firewall table is loaded. An unexpected one is a failure, or only a warning when the host firewall table is loaded (it refuses it from outside) |
+| `firewall.active` | the `skhostfw` table is loaded and lists like `/etc/skhostfw/skhostfw.nft` (a warning when `firewall.enabled` is false) |
+| `ssh.exposure` | with `ssh.tailnet_only`, the rule file opens SSH on the tailnet interface only; otherwise a warning in `direct` (SSH is public) |
+| `host_apps.bind` | a `kind: host` app listens on the `docker_gwbridge` gateway. Loopback only fails (the edge cannot reach it); `0.0.0.0` or `::` warns (it bypasses the gate when no host firewall closes it); nothing listening fails |
+| `secrets.files` | vault password file 0600, instance directory 0700, every vault encrypted, no world readable secret file under `/var/data/config`; warns for an app with `secret_env: true` |
+| `time.sync` | the clock is synchronised |
+| `disk.free` | warn below 20 GiB free on `/var/data`, fail below 10 GiB |
+| `backups.status` | always a warning that says what is NOT backed up (nothing leaves this machine; only SSO's nightly dump exists, on this machine); it fails when that dump has not run for 48 hours |
+
+`shield.ban_enforced` is the one check that changes something, and it undoes it. It first lists CrowdSec's decisions for the address and skips when one already exists, so it only ever deletes its own. `tunnel`: it adds a
+CrowdSec decision for the documentation address `192.0.2.123` (five minutes, so it expires by itself
+even if doctor is killed), sends a request from a probe container on the connector's network with that
+address in `X-Forwarded-For`, expects 403, deletes the decision in a `finally`, and expects the normal
+answer again. The bouncer pulls every `BOUNCER_UPDATE_INTERVAL_SECONDS` (60), so each wait is up to
+twice that plus 30 seconds. `direct`: the only address that works is this machine's own public address (private ones are on sksec's allow list), so the check is skipped unless you pass `--ban-public-address`: that address is banned for a few minutes, and the estate's own requests to its names and LAN clients behind hairpin NAT fail meanwhile. `tailnet`: skipped. Probe containers reuse the
+running, pinned Traefik image (it has `wget`) with no network but the connector's, a read-only
+filesystem and no capabilities; no image is pulled.
+
+`up`'s last step (`verify`) runs `doctor`'s fast subset (`swarm.single_node`, `services.replicas`,
+`images.pinned`, `gate.sso_up`, `gate.closed`, with `--no-outside`) and probes every app that is not
+behind the gate; it takes no probe container and changes nothing.
+
+### status
+
+```
+sk-estate status
+```
+
+Read only. Shows the profile, every host with its effective visibility and URL, every Swarm service
+with its replicas, how to sign in (URL, user `akadmin`, the admin email, and where to find the password:
+`reveal`), and what is backed up and what is not. `--json` adds `profile`, `hosts`
+(`[{name, visibility, url}]`), `services` (`[{name, replicas}]`), `login` and `backups`. No secret is in it.
+
+### app
+
+```
+sk-estate app add NAME --image REF --port N [--kind container|host] [--visibility V] [--health PATH] [--hostname LABEL] [--force]
+sk-estate app list
+printf %s "$VALUE" | sk-estate app secret set NAME VAR
+```
+
+`app add` writes `apps/NAME.yml` after checking it with the framework's own validator
+(`app_schema.validate` and `effective_visibility`, the functions the play uses), so a bad flag exits 65 and
+writes nothing. It refuses to replace a file without `--force` (64), prints where the app will be served and
+the next command (`sk-estate up --execute`). For `--kind host` (no `--image`) it also prints the
+`docker_gwbridge` gateway address the process must listen on. `app list` shows each app, its effective
+visibility and URL, and exits 65 listing any invalid file. `app secret set` reads the value from
+**standard input only** (on a terminal it asks without echo); it is never an argument, it is never printed, it
+must be declared in the app's `secrets:` list, and it is stored in `secrets.vault.yml` (the other secrets
+are kept). `up --execute` then turns it into a Swarm secret. `app add` and `app secret set` take the
+instance lock.
+
+### down
+
+```
+sk-estate down [--execute] [--teardown-cloudflare]
+```
+
+A dry run unless `--execute`. Removes the stacks in this order: the apps, the door, the gate, the shield,
+the edge, with their stack-scoped Swarm secrets (`up` makes them again from the vault). Kept: `/var/data`, Docker and the Swarm, Tailscale, the host firewall, the
+instance directory and its vault. The Cloudflare tunnel and DNS records also stay (the site is simply
+down) unless `--teardown-cloudflare`, which first runs skdoor's own `skdoor_state=absent` play (it deletes
+only what the kit created). The state of the removed steps is cleared, so `sk-estate up --execute` brings
+the estate back from the kept data. A host app (`kind: host`) is your own process and keeps running.
+
+### reveal
+
+```
+sk-estate reveal sso-admin-password
+```
+
+Prints the first admin's password, and refuses (exit 64) unless stdout is a terminal. It never prints with
+`--json`, in a pipe, a redirect or an agent's tool call. If you changed the password in the SSO, the new one is
+the real one.
 
 ### exit codes and JSON
 
 | Code | Meaning |
 |---|---|
-| 0 | success; `preflight`: no check failed (warnings allowed) |
-| 1 | a step or check failed; the output names the next action |
-| 64 | usage error (bad flag, inline secret, unknown check id, no answers and no terminal) |
+| 0 | success; `preflight` and `doctor`: no check failed (warnings allowed) |
+| 1 | a step or check failed; the output names the next action (`doctor`: a check failed) |
+| 64 | usage error (bad flag, inline secret, unknown check id, no answers and no terminal; `reveal` off a terminal or with `--json`; `app add` refusing to overwrite) |
 | 65 | invalid data (`estate.yml`, answers that are wrong or contradict the instance, a missing required secret) |
 | 69 | host unsupported or a prerequisite missing (Python, git, venv, PyYAML, or no skapp validator in the framework) |
-| 70 | internal error, or the subcommand is not implemented in this release |
-| 75 | try again later: another run holds the lock, or a human action is pending (`up`) |
+| 70 | internal error |
+| 75 | try again later: another run holds the lock (`up`, `down`, `doctor`, `app add`), or a human action is pending (`up`) |
 | 77 | not root |
 | 78 | no instance at `--instance` (run `init`) |
 
@@ -315,8 +418,9 @@ Not implemented yet (SE-06c): `doctor`, `status`, `app add|list|secret set`, `do
  "steps": [], "needs_human": null, "next_action": "..."}
 ```
 
-`checks` is filled by `preflight` (and later `doctor`), `steps` by `init` (each step
-`{id, status, changed, verified, detail, next_action}`) and later `up` and `down`.
+`checks` is filled by `preflight` and `doctor`, `steps` by `init`, `up` and `down` (each step
+`{id, status, changed, verified, detail, next_action}`). `status` adds `profile`, `hosts`, `services`, `login`
+and `backups`; `app list` adds `apps` and `problems`.
 `next_action` is the first failing check's fix, or null. No secret ever appears in the
 output.
 

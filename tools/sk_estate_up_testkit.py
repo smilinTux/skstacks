@@ -22,6 +22,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import sk_estate_testkit as kit  # noqa: E402
+from sk_estate import scrubbed_env  # noqa: E402
 from sk_estate.steps.base import Proc, Runner  # noqa: E402
 
 REAL_SCHEMA = HERE.parent / "v1" / "ansible" / "optional" / "skapp" / "app_schema.py"
@@ -88,6 +89,8 @@ class FakeWorld(Runner):
     deploy_log: list = field(default_factory=list)      # every playbook run that succeeded: (role, app, vault vars)
     cf_status: dict | None = None
     deployed: dict = field(default_factory=dict)        # role -> vault plaintext at last deploy
+    clock_now: object = None                            # callable returning the context's "now" (so pull times follow it)
+    images: dict = field(default_factory=dict)          # service -> image reference in its spec (default: pinned)
 
     def __post_init__(self):
         Runner.__init__(self, lambda t: t, None)
@@ -114,7 +117,8 @@ class FakeWorld(Runner):
 
     # ------------------------------------------------------------ the host ----
     def _exec(self, argv, env, input, timeout, cwd, fh) -> Proc:
-        self.calls.append((list(argv), set(env or {}), dict(env or {}), input))
+        env = env if env is not None else scrubbed_env()  # what the real Runner passes to the child
+        self.calls.append((list(argv), set(env), dict(env), input))
         proc = self._dispatch(list(argv), env or {}, input)
         if fh is not None:
             fh.write(proc.out.encode())
@@ -218,6 +222,11 @@ class FakeWorld(Runner):
             return Proc(0, "Swarm initialized\n")
         if sub == "node":
             return Proc(0, json.dumps({"Status": "Ready", "Availability": "Active", "ManagerStatus": "Leader"}) + "\n") if self.swarm == "active" else Proc(1)
+        if sub == "service" and a[2] == "inspect" and "--format" in a:
+            fi = a.index("--format")
+            names = [x for i, x in enumerate(a[3:], 3) if i not in (fi, fi + 1)]
+            return Proc(0, "".join(f"{n} {self.images.get(n, 'registry.example/img:1.2.3@sha256:' + 'b' * 64)}\n"
+                                   for n in names if n in self.services))
         if sub == "service" and a[2] == "inspect":
             return Proc(0 if a[3] in self.services else 1, "[]" if a[3] in self.services else "", "")
         if sub == "service" and a[2] == "ls":
@@ -244,8 +253,8 @@ class FakeWorld(Runner):
             return Proc(0, "banner noise\nadmin: " + line + "\n")
         if "cscli" in a and "bouncers" in a:
             from datetime import datetime, timedelta, timezone
-            now = datetime.now(timezone.utc)
-            pull = {"fresh": now, "stale": now - timedelta(hours=1)}.get(self.bouncer_state, now).strftime("%Y-%m-%dT%H:%M:%SZ")
+            now = datetime.fromisoformat(self.clock_now().replace("Z", "+00:00")) if self.clock_now else datetime.now(timezone.utc)
+            pull = {"fresh": now, "stale": now - timedelta(hours=1), "future": now + timedelta(hours=1)}.get(self.bouncer_state, now).strftime("%Y-%m-%dT%H:%M:%SZ")
             name = "other" if self.bouncer_state == "wrong_name" else "traefik"
             if self.bouncer_state == "none":
                 return Proc(0, "[]")

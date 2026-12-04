@@ -277,6 +277,19 @@ Each entry says what an instance must do, if anything.
   "sk-estate", `### up`. Nothing in the framework's roles or render output changes.
 - **Instance action**: none; opt in by running `sk-estate up` against an `sk-estate init` instance.
 
+### sk-estate: `doctor`, `status`, `app`, `down` and `reveal` (Starter Estate tool, the proofs)
+
+- `tools/sk-estate doctor` proves the estate is closed and healthy with 26 checks (one Swarm node,
+  services, pinned images, certificates, the gate closed for every `sso` app, private names refused
+  off the tailnet and through a forged `Host` on the connector's network, CrowdSec banning a test
+  address, open ports, the host firewall, secrets on disk, backups) and exits 1 when one fails.
+  `status` shows what runs and how to sign in. `app add`, `app list` and `app secret set` (the value
+  from stdin only) manage your apps, `down` stops the stacks and keeps the data, and
+  `reveal sso-admin-password` shows the first admin password on a terminal only. All take `--json`.
+  `up`'s final `verify` step now runs doctor's fast checks. Checks, flags and exit codes:
+  `tools/README.md`, section "sk-estate". Nothing in the framework's roles or render output changes.
+- **Instance action**: none; opt in by running `sk-estate doctor` against an `sk-estate init` instance.
+
 ## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback

@@ -20,7 +20,6 @@ from . import (APT_HINT, EXIT_FAILED, EXIT_INTERNAL, EXIT_NO_INSTANCE, EXIT_NOT_
                EXIT_UNSUPPORTED, EXIT_USAGE, TOOL, EstateError)
 
 DEFAULT_INSTANCE = "/srv/estate"
-NOT_IMPLEMENTED = EXIT_INTERNAL
 
 
 def geteuid() -> int:  # a seam for tests
@@ -83,8 +82,11 @@ def _up_args(p: argparse.ArgumentParser) -> None:
 
 
 def _doctor_args(p: argparse.ArgumentParser) -> None:  # SE-06c
-    p.add_argument("--check", action="append", metavar="ID")
-    p.add_argument("--no-outside", action="store_true")
+    p.add_argument("--check", action="append", metavar="ID", help="run only this check (repeatable)")
+    p.add_argument("--no-outside", action="store_true",
+                   help="do not ask Cloudflare or this estate's public names (checks from inside only)")
+    p.add_argument("--ban-public-address", action="store_true",
+                   help="direct profile: let shield.ban_enforced ban this machine's own public address for a few minutes")
 
 
 def _common(p: argparse.ArgumentParser, nested: bool = False) -> None:
@@ -115,8 +117,9 @@ def _app_args(p: argparse.ArgumentParser) -> None:  # SE-06c
 
 
 def _down_args(p: argparse.ArgumentParser) -> None:  # SE-06c
-    p.add_argument("--execute", action="store_true")
-    p.add_argument("--teardown-cloudflare", action="store_true")
+    p.add_argument("--execute", action="store_true", help="do it (the default is a dry run that changes nothing)")
+    p.add_argument("--teardown-cloudflare", action="store_true",
+                   help="also delete the tunnel and the DNS records the kit created")
 
 
 def _reveal_args(p: argparse.ArgumentParser) -> None:  # SE-06c
@@ -125,17 +128,34 @@ def _reveal_args(p: argparse.ArgumentParser) -> None:  # SE-06c
 
 # ----------------------------------------------------------------- runners --
 
-def _stub(name: str) -> Callable[[argparse.Namespace], Result]:
-    def run(args: argparse.Namespace) -> Result:
-        return Result(name, NOT_IMPLEMENTED,
-                      next_action=f"`sk-estate {name}` is not implemented in this release",
-                      lines=[f"sk-estate {name}: not implemented in this release"])
-    return run
-
-
 def _run_up(args: argparse.Namespace) -> Result:
     from . import up
     return up.run_up(args)
+
+
+def _run_doctor(args: argparse.Namespace) -> Result:
+    from . import doctor
+    return doctor.run_doctor(args)
+
+
+def _run_status(args: argparse.Namespace) -> Result:
+    from . import status
+    return status.run_status(args)
+
+
+def _run_app(args: argparse.Namespace) -> Result:
+    from . import apps_cmd
+    return apps_cmd.run_app(args)
+
+
+def _run_down(args: argparse.Namespace) -> Result:
+    from . import down
+    return down.run_down(args)
+
+
+def _run_reveal(args: argparse.Namespace) -> Result:
+    from . import status
+    return status.run_reveal(args)
 
 
 def _run_init(args: argparse.Namespace) -> Result:
@@ -185,16 +205,16 @@ def _run_preflight(args: argparse.Namespace) -> Result:
                   summary=summary, next_action=failed[0].next_action if failed else None, lines=lines)
 
 
-# The registry. SE-06b and SE-06c each replace only their own lines.
+# The registry. SE-06b and SE-06c each replaced only their own lines.
 COMMANDS: dict[str, Command] = {
     "init": Command(_init_args, _run_init, needs_instance=False, help="create the instance directory"),
     "preflight": Command(_preflight_args, _run_preflight, help="read-only checks of this host and Cloudflare"),
     "up": Command(_up_args, _run_up, help="build the estate, step by step (dry run unless --execute)"),
-    "doctor": Command(_doctor_args, _stub("doctor"), needs_instance=False, help="prove the estate is healthy (SE-06c)"),
-    "status": Command(_no_args, _stub("status"), needs_instance=False, help="show the estate (SE-06c)"),
-    "app": Command(_app_args, _stub("app"), needs_instance=False, help="add and list apps (SE-06c)"),
-    "down": Command(_down_args, _stub("down"), needs_instance=False, help="tear the estate down (SE-06c)"),
-    "reveal": Command(_reveal_args, _stub("reveal"), needs_instance=False, help="show the first admin password on a terminal (SE-06c)"),
+    "doctor": Command(_doctor_args, _run_doctor, help="prove the estate is closed and healthy"),
+    "status": Command(_no_args, _run_status, help="show what runs, how to sign in and what is backed up"),
+    "app": Command(_app_args, _run_app, help="add and list apps, set an app secret"),
+    "down": Command(_down_args, _run_down, help="stop the estate's stacks and keep the data (dry run unless --execute)"),
+    "reveal": Command(_reveal_args, _run_reveal, help="show the first admin password on a terminal"),
 }
 
 

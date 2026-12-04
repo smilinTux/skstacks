@@ -116,6 +116,8 @@ class Runner:
         With `fh` the child's output is copied to it line by line through the redactor, so a secret
         never sits in a log, not even while the step is still running or after a kill."""
         keep = (self.lock_fd,) if self.lock_fd is not None else ()
+        if env is None:
+            env = scrubbed_env()  # never hand a child an exported SK_ESTATE_*_TOKEN
         try:
             if fh is None:
                 res = subprocess.run(argv, input=input, capture_output=True, text=True, env=env, cwd=cwd,

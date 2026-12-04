@@ -6,6 +6,7 @@ import json
 import os
 import re
 from datetime import datetime
+from urllib.parse import urlsplit
 from pathlib import Path
 
 import yaml
@@ -363,6 +364,8 @@ def bouncer_pull_problem(ctx: Context, rows: list) -> str | None:
             continue
     if not ages:
         return "the Traefik bouncer has not pulled decisions from CrowdSec yet"
+    if min(ages) < -30:
+        return f"the Traefik bouncer's last pull is {int(-min(ages))}s in the future: the clock of this machine or of CrowdSec is wrong"
     if min(ages) > 2 * interval:
         return f"the Traefik bouncer last pulled {int(min(ages))}s ago, more than twice its {interval}s interval"
     return None
@@ -435,21 +438,10 @@ class Door(RoleStep):
         return Verdict(v.ok, v.detail, None if v.ok else "read the skdoor log in the run directory, then `sk-estate up --execute --from door`")
 
     def _api_status(self, ctx: Context, c: dict, tunnel: bool) -> Verdict:
-        token = c.get("CLOUDFLARE_API_TOKEN") or ""
-        if not token:
-            return Verdict(False, "no Cloudflare API token in the vault")
-        p = ctx.runner.run(
-            [str(ctx.venv_bin / "python"), str(ctx.path("/var/data/skdoor-prod/cf_api.py")), "status",
-             "--spec", str(ctx.path("/var/data/config/skdoor-prod/cloudflare-spec.json")),
-             "--record", str(ctx.path("/var/data/config/skdoor-prod/cloudflare-record.json"))],
-            env=ctx.env_for_children({"CF_API_TOKEN": token}), timeout=120)  # the token goes by environment, never argv
-        try:
-            body = json.loads(p.out.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            return Verdict(False, "cf_api.py status printed no JSON")
+        body, bad = cf_status(ctx, c)
+        if bad is not None:
+            return bad
         st = body.get("status") or {}
-        if body.get("errors") or not p.ok:
-            return Verdict(False, "Cloudflare status: " + ctx.redact("; ".join(map(str, body.get("errors") or ["failed"]))[:200]))
         if tunnel:
             t = st.get("tunnel") or {}
             if t.get("status") != "healthy":
@@ -460,6 +452,27 @@ class Door(RoleStep):
         if bad:
             return Verdict(False, "DNS differs from the plan: " + ", ".join(bad))
         return Verdict(True, ("connector 1/1 and ready, " if tunnel else "") + "Cloudflare reports ingress and DNS as planned")
+
+
+def cf_status(ctx: Context, c: dict) -> tuple[dict | None, Verdict | None]:
+    """`cf_api.py status` for the door's vars `c`: (parsed body, None), or (None, the failing Verdict).
+
+    Read-only; the token goes by environment, never argv. Shared by the `door` step and `doctor`."""
+    token = c.get("CLOUDFLARE_API_TOKEN") or ""
+    if not token:
+        return None, Verdict(False, "no Cloudflare API token in the vault")
+    p = ctx.runner.run(
+        [str(ctx.venv_bin / "python"), str(ctx.path("/var/data/skdoor-prod/cf_api.py")), "status",
+         "--spec", str(ctx.path("/var/data/config/skdoor-prod/cloudflare-spec.json")),
+         "--record", str(ctx.path("/var/data/config/skdoor-prod/cloudflare-record.json"))],
+        env=ctx.env_for_children({"CF_API_TOKEN": token}), timeout=120)  # the token goes by environment, never argv
+    try:
+        body = json.loads(p.out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None, Verdict(False, "cf_api.py status printed no JSON")
+    if body.get("errors") or not p.ok:
+        return None, Verdict(False, "Cloudflare status: " + ctx.redact("; ".join(map(str, body.get("errors") or ["failed"]))[:200]))
+    return body, None
 
 
 # ------------------------------------------------------------------ apps ----
@@ -474,7 +487,7 @@ def edge_answers(ctx: Context, app: AppInfo) -> Verdict:
         note = " (set `health:` in the app file for an exact check)" if code == 404 and not app.health else ""
         return Verdict(ok, f"{app.host} (public) answered {code}{note}")
     if app.effective == "sso":
-        ok = code in (301, 302, 303, 307, 308) and sso in redirect
+        ok = code in (301, 302, 303, 307, 308) and urlsplit(redirect).hostname == sso
         return Verdict(ok, f"{app.host} (sso) answered {code}" + ("" if ok else f", want a redirect to {sso}"))
     ok = code == 404  # private and private-sso match tailnet peers only: this machine is not one
     return Verdict(ok, f"{app.host} ({app.effective}) answered {code} to a non-tailnet client" +
