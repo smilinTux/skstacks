@@ -127,7 +127,7 @@ def test_down_times_out_with_a_clear_error_when_the_ports_stay_held(env):
 def test_down_times_out_when_containers_never_stop(env):
     env.world.container_linger = 10 ** 9
     code, obj, _ = env.main("down", "--execute")
-    assert code == 1 and "containers of skapp-hello-prod are still running" in rows(obj)["down"]["detail"]
+    assert code == 1 and "the containers of skapp-hello-prod are still running" in rows(obj)["down"]["detail"]
 
 
 def test_no_edge_no_port_wait(env):
@@ -193,4 +193,26 @@ def test_a_failed_docker_ps_is_unknown_not_no_containers(env, monkeypatch):
 
     monkeypatch.setattr(env.world, "_dispatch", dispatch)
     code, obj, _ = env.main("down", "--execute")
-    assert code == 1 and "containers of skapp-hello-prod are still running" in rows(obj)["down"]["detail"]
+    assert code == 1 and "could not confirm the containers of skapp-hello-prod stopped" in rows(obj)["down"]["detail"]
+
+
+def test_a_failing_docker_stack_ls_is_an_error_not_an_empty_estate(env, monkeypatch):
+    real = env.world._dispatch
+
+    def dispatch(a, e, i):
+        if a[1:3] == ["stack", "ls"]:
+            return dk.Proc(1, "", "Error response from daemon: this node is not a swarm manager")
+        return real(a, e, i)
+
+    monkeypatch.setattr(env.world, "_dispatch", dispatch)
+    code, obj, _ = env.main("down", "--execute")
+    row = rows(obj)["down"]
+    assert code == 1 and row["status"] == "failed" and "docker stack ls failed" in row["detail"]
+    assert "sk-estate down --execute" in row["next_action"]
+    assert env.world.removed == [] and "stacks" not in rows(obj)       # nothing was treated as absent
+
+
+def test_the_in_use_warn_row_carries_the_docker_error(env):
+    env.world.networks = {"sksso-prod": 1}
+    code, obj, _ = env.main("down", "--execute")
+    assert "active endpoints" in rows(obj)["network.sksso-prod"]["detail"]

@@ -45,8 +45,10 @@ Each entry says what an instance must do, if anything.
   row with the command to finish by hand; a network that does not exist is fine.
 - **`up` straight after `down` failed preflight `ports.free`.** `down` returned before the
   host-mode Traefik container released ports 80, 443 and 8082. It now waits (two minutes at
-  most) until the removed stacks' containers are gone (a failed `docker ps` counts as unknown) and those ports are free, using the same
-  port list and check as preflight, and fails with the holder-finding next action otherwise.
+  most) until the removed stacks' containers are gone (a failed `docker ps` counts as unknown) and
+  those ports are free, using the same port list and check as preflight, and fails with the
+  holder-finding next action otherwise. A failing `docker stack ls` is now an error, never an
+  empty estate.
 - Only `tools/sk_estate` and its tests change: no role, template, playbook or shared task. An
   estate that does not run `sk-estate` is unaffected. Tests: `tools/test_sk_estate_down.py`.
 - **Instance action**: none

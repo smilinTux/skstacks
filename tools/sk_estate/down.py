@@ -44,7 +44,10 @@ def _row(sid: str, status: str, detail: str, changed: bool = False, next_action:
 
 def deployed_stacks(ctx: Context) -> set[str]:
     p = ctx.runner.run(["docker", "stack", "ls", "--format", "{{.Name}}"], timeout=60)
-    return {ln.strip() for ln in p.out.splitlines() if ln.strip()} if p.ok else set()
+    if not p.ok:  # an empty set would read as "nothing deployed" and leave live stacks running
+        raise EstateError(f"docker stack ls failed: {ctx.redact((p.err or p.out).strip()[:160])}", EXIT_FAILED,
+                          "check `docker info` (is the Swarm up?), then run `sk-estate down --execute` again")
+    return {ln.strip() for ln in p.out.splitlines() if ln.strip()}
 
 
 def remove_stack(ctx: Context, stack: str) -> None:
@@ -57,14 +60,19 @@ def remove_stack(ctx: Context, stack: str) -> None:
         raise EstateError(f"the services of {stack} are still running after two minutes", EXIT_FAILED,
                           f"read `docker service ps {stack}`, then run `sk-estate down --execute` again")
     # The services are gone before their containers stop; a host-mode container keeps its ports until it does.
-    stopped = wait_until(ctx, lambda: _no_containers(ctx, stack), 120, 3)
+    ps_failed: dict = {}
+    stopped = wait_until(ctx, lambda: _no_containers(ctx, stack, ps_failed), 120, 3)
     if not stopped.ok:
+        if ps_failed.get("err") is not None:
+            raise EstateError(f"could not confirm the containers of {stack} stopped: docker ps failed: {ps_failed['err']}", EXIT_FAILED,
+                              "check `docker info`, then run `sk-estate down --execute` again")
         raise EstateError(f"the containers of {stack} are still running after two minutes", EXIT_FAILED,
                           f"read `docker ps --filter name={stack}_`, then run `sk-estate down --execute` again")
 
 
-def _no_containers(ctx: Context, stack: str) -> Verdict:
+def _no_containers(ctx: Context, stack: str, failed: dict) -> Verdict:
     p = ctx.runner.run(["docker", "ps", "-q", "--filter", f"name={stack}_"], timeout=60)
+    failed["err"] = None if p.ok else ctx.redact((p.err or p.out).strip()[:160])  # the last answer decides the wording
     return Verdict(p.ok and not p.out.strip())  # a failed `docker ps` is unknown, not "none"
 
 
@@ -104,7 +112,8 @@ def remove_networks(ctx: Context, stack: str) -> list[dict]:
         else:
             ins = ctx.runner.run(["docker", "network", "inspect", net, "--format", "{{len .Containers}}"], timeout=60)
             who = f" by {ins.out.strip()} container(s)" if ins.ok and ins.out.strip() not in ("", "0") else ""
-            rows.append(_row(sid, "warn", f"network {net} is still in use{who}, so it was left in place",
+            err = ctx.redact((r.err or r.out).strip()[:160])
+            rows.append(_row(sid, "warn", f"network {net} is still in use{who}, so it was left in place ({err})",
                              next_action=f"stop what uses it (`docker network inspect {net}`), then `docker network rm {net}`; "
                                          "until then `sk-estate up` can fail at the edge step"))
     return rows
@@ -134,10 +143,11 @@ def run_down(args: argparse.Namespace) -> Result:
         state = State.load(inst)
         ctx = up_mod.make_context(args, settings, state, execute, label="down")
         ctx.secrets()  # arms the redactor before any command runs
-        present = deployed_stacks(ctx)
-        app_stacks = sorted(s for s in present if re.match(r"^skapp-[a-z][a-z0-9-]*-prod$", s))
-        todo = [(f"app.{s[len('skapp-'):-len('-prod')]}", s) for s in app_stacks] + [(i, s) for i, s in CORE_STACKS if s in present]
+        todo: list = []
         try:
+            present = deployed_stacks(ctx)  # raises when docker cannot answer: live stacks must never read as absent
+            app_stacks = sorted(s for s in present if re.match(r"^skapp-[a-z][a-z0-9-]*-prod$", s))
+            todo = [(f"app.{s[len('skapp-'):-len('-prod')]}", s) for s in app_stacks] + [(i, s) for i, s in CORE_STACKS if s in present]
             if teardown:
                 if not execute:
                     rows.append(_row("cloudflare", "planned", "would delete the tunnel and DNS records this estate created (skdoor teardown)"))
