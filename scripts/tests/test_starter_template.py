@@ -1,7 +1,10 @@
 """The starter profile examples under templates/config-repo/starter/ parse and
 satisfy the DESIGN 4.6 settings schema and the DESIGN 4.5 app field table.
 
-The app check is a direct copy of the 4.5 table for the fields the sample uses.
+NOTE: `validate_estate` below is a LOCAL COPY of the 4.6 rules, not the code
+`sk-estate` runs (that is SE-06a's settings.py). It guards the examples against
+the design, not against the tool; point it at the tool's validator once that
+lands. The app check is a direct copy of the 4.5 table for the fields the sample uses.
 Follow-up: once v1/ansible/optional/skapp/app_schema.py (SE-05) is on main,
 switch `validate_app` to `app_schema.validate`.
 
@@ -297,9 +300,27 @@ def test_app_unknown_key_and_name_stem():
     assert validate_app(app, "other") != []
 
 
+ANSWERS_SHAPE = {
+    "domain": None, "cluster_name": None, "profile": None, "hostnames": None,
+    "acme_email": None,
+    "sso": {"admin_email", "admin_password_file"},
+    "cloudflare": {"api_token_file", "acme_token_file", "tunnel_source", "tunnel_token_file"},
+    "tailscale": {"enabled", "login", "auth_key_file", "login_server"},
+    "ssh": {"tailnet_only"},
+    "public_address": {"ipv4", "ipv6"},
+    "sample_app": None,
+}
+
+
 def test_answers_example_shape():
+    """Exact key set of the DESIGN 4.7 answers block, nested keys included."""
     a = load(STARTER / "answers.yml.example")
+    assert set(a) == set(ANSWERS_SHAPE)
+    for k, sub in ANSWERS_SHAPE.items():
+        if sub is not None:
+            assert set(a[k]) == sub, k
     assert a["profile"] in ("tunnel", "tailnet", "direct")
+    assert a["sample_app"] is True
     assert a["cloudflare"]["api_token_file"] != a["cloudflare"]["acme_token_file"]
     flat = yaml.safe_dump(a)
     assert not re.search(r"(?im)^\s*(api_token|acme_token|auth_key|tunnel_token|admin_password):", flat)
@@ -352,11 +373,67 @@ def test_no_vault_yml_example_names_and_no_ciphertext():
             assert not p.read_text().startswith("$ANSIBLE_VAULT"), p
 
 
-def test_multinode_layout_untouched():
+def test_multinode_layout_files_present_and_schema_still_one():
+    """Presence only; the byte-for-byte check against main is the next test."""
     assert (TEMPLATE / "CONFIG_SCHEMA").read_text().strip() == "1"
     assert (TEMPLATE / "v1" / "ansible" / "shared" / "hosts").is_file()
     assert (TEMPLATE / "v1" / "ansible" / "optional" / "group_vars" / "prod"
             / "skbook-prod_vault.yml.example").is_file()
+
+
+def test_multinode_layout_matches_origin_main():
+    import subprocess
+    ref = subprocess.run(["git", "rev-parse", "--verify", "-q", "origin/main"],
+                         cwd=REPO_ROOT, capture_output=True)
+    if ref.returncode != 0:
+        pytest.skip("origin/main not available")
+    r = subprocess.run(["git", "diff", "--quiet", "origin/main", "--",
+                        "templates/config-repo/v1", "templates/config-repo/CONFIG_SCHEMA"],
+                       cwd=REPO_ROOT)
+    assert r.returncode == 0, "multi-node template files differ from origin/main"
+
+
+# One case per 4.6 rule row not exercised above.
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda e: e.update(hostnames="mesh"), "hostnames"),
+    (lambda e: e.update(domain="example"), "domain"),
+    (lambda e: e.update(domain=5), "domain"),
+    (lambda e: e.update(cluster_name="a"), "cluster_name"),
+    (lambda e: e.update(vault_password_file="relative.pass"), "vault_password_file"),
+    (lambda e: e["sso"].pop("admin_email"), "sso.admin_email"),
+    (lambda e: e["cloudflare"].update(tunnel_source="file"), "tunnel_source"),
+    (lambda e: e["cloudflare"].update(account_id=7), "account_id"),
+    (lambda e: e["cloudflare"].update(dns_proxied="yes"), "dns_proxied"),
+    (lambda e: e["tailscale"].update(enabled="yes"), "tailscale.enabled"),
+    (lambda e: e["tailscale"].update(login="qr"), "tailscale.login"),
+    (lambda e: e["tailscale"].update(login_server=3), "login_server"),
+    (lambda e: e["tailscale"].update(hostname=3), "tailscale.hostname"),
+    (lambda e: e["tailscale"].update(accept_dns=1), "accept_dns"),
+    (lambda e: e["ssh"].update(tailnet_only="yes"), "tailnet_only"),
+    (lambda e: e["firewall"].update(enabled="yes"), "firewall.enabled"),
+    (lambda e: e["public_address"].update(ipv4=4), "public_address.ipv4"),
+    (lambda e: e.update(private_client_cidrs="x"), "private_client_cidrs"),
+    (lambda e: e["dashboard"].update(label="a.b"), "dashboard.label"),
+    (lambda e: e.update(overrides=[]), "overrides"),
+])
+def test_each_46_rule_row_is_enforced(estate, mutate, needle):
+    e = copy.deepcopy(estate)
+    mutate(e)
+    assert any(needle in x for x in validate_estate(e)), validate_estate(e)
+
+
+def test_direct_accepts_auto_public_address(estate):
+    e = copy.deepcopy(estate)
+    e.update(profile="direct")
+    e["tailscale"]["enabled"] = False
+    e["public_address"]["ipv4"] = "auto"
+    assert validate_estate(e) == []
+
+
+def test_optional_keys_may_be_omitted(estate):
+    e = {k: estate[k] for k in ("schema", "domain", "cluster_name", "acme_email", "sso")}
+    e["sso"] = {"admin_email": estate["sso"]["admin_email"]}
+    assert validate_estate(e) == []
 
 
 def test_template_carries_no_tailnet_literals():

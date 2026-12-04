@@ -9,7 +9,7 @@ cluster_name: estate                # required: ^[a-z][a-z0-9-]{1,30}$
 env: prod                           # only prod
 profile: tunnel                     # tunnel | tailnet | direct
 hostnames: flat                     # flat | cluster ; tunnel requires flat
-framework_ref: skstacks-v2.26.38    # a released skstacks-v* tag
+framework_ref: skstacks-v2.26.39    # a released skstacks-v* tag; sk-estate writes the pinned release tag
 vault_password_file: /etc/sk-estate/estate.vault-pass   # default /etc/sk-estate/<cluster_name>.vault-pass
 
 acme_email: admin@example.com       # required: Let's Encrypt contact
