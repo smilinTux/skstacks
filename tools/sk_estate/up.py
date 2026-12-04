@@ -69,6 +69,21 @@ def select(step_ids: tuple[str, ...], only: list[str] | None, from_step: str | N
     return set(step_ids)
 
 
+SECURITY_STEPS = ("firewall", "edge", "shield", "gate", "gate.admin", "edge.final")
+
+
+def check_security_order(steps: list[Step], chosen: set[str], ctx: Context, state: State) -> None:
+    """A selected step may not run ahead of a security step that is neither selected nor done."""
+    ids = [s.id for s in steps]
+    for sid in sorted(chosen, key=ids.index):
+        for sec in SECURITY_STEPS:
+            step = steps[ids.index(sec)]
+            if ids.index(sec) < ids.index(sid) and sec not in chosen and step.enabled(ctx) is None and not state.is_done(sec):
+                raise EstateError(
+                    f"cannot run {sid} before {sec}: {sec} has not completed on this estate",
+                    EXIT_USAGE, f"run `sk-estate up --execute --from {sec}` (or select {sec} too); security steps are not skipped")
+
+
 def make_context(args: argparse.Namespace, settings: dict, state: State, execute: bool) -> Context:
     """The real context: real subprocess runner, real host. Tests replace this function."""
     inst = Path(args.instance)
@@ -77,7 +92,7 @@ def make_context(args: argparse.Namespace, settings: dict, state: State, execute
     run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     redact = Redactor()
     return Context(instance=inst, settings=settings, state=state, runner=Runner(redact, run_dir / "commands.log"),
-                   redact=redact, run_dir=run_dir, execute=execute)
+                   redact=redact, run_dir=run_dir, execute=execute, console=bool(getattr(args, "console", False)))
 
 
 def _framework_commit(ctx: Context) -> str:
@@ -132,8 +147,11 @@ def run_steps(ctx: Context, state: State, steps: list[Step], chosen: set[str]) -
         if code != EXIT_OK:
             rows.append(_row(step, "pending", "waiting for the step above"))
             continue
+        mark = len(ctx.warnings)
         try:
             rows.append(_run_step(step, ctx, state))
+            if len(ctx.warnings) > mark:
+                rows[-1]["detail"] += "; WARNING: " + " | ".join(ctx.warnings[mark:])
         except NeedsHuman as exc:
             msg = ctx.redact(str(exc))
             rows.append(_row(step, "pending", msg, next_action=exc.next_action))
@@ -172,13 +190,16 @@ def run_up(args: argparse.Namespace) -> Result:
     steps = build_steps()
     chosen = select(tuple(s.id for s in steps), getattr(args, "only", None), getattr(args, "from_step", None))
     settings = settings_mod.load(inst / instance_mod.SETTINGS_FILE)
-    with Lock(inst, exclusive=execute):
+    with Lock(inst, exclusive=execute) as lock:
         state = State.load(inst)
         ctx = make_context(args, settings, state, execute)
         ctx.secrets()  # arms the redactor before any command runs, and fails early on a wrong vault password
         ctx.apps()     # a bad app file or an unenforceable visibility is exit 65 before the host is touched
         check_roles_present(ctx, [pb for s in steps if s.id in chosen and s.enabled(ctx) is None for pb in s.playbooks])
+        check_security_order(steps, chosen, ctx, state)
         state.set_framework_commit(_framework_commit(ctx))
+        if execute and hasattr(ctx.runner, "lock_fd"):
+            ctx.runner.lock_fd = lock.fd  # children inherit the lock: it outlives a killed parent while they run
         rows, code, human, nxt = run_steps(ctx, state, steps, chosen)
         if execute:
             state.save(ctx.now())
@@ -197,6 +218,7 @@ def run_up(args: argparse.Namespace) -> Result:
             todo = [r["id"] for r in rows if r["status"] == "planned"]
             lines.append("dry run: nothing was changed. " + (f"{len(todo)} step(s) would run." if todo else "Nothing to do."))
             nxt = "run `sk-estate up --execute` to apply this plan" if todo else None
+    lines += [f"warning: {w}" for w in ctx.warnings]
     lines.append(f"run directory: {ctx.run_dir}")
     return Result("up", code, steps=rows, summary=summarize(rows), needs_human=human, next_action=nxt,
-                  extra={"execute": execute, "changes": changes, "run_dir": str(ctx.run_dir)}, lines=lines)
+                  extra={"execute": execute, "changes": changes, "run_dir": str(ctx.run_dir), "warnings": list(ctx.warnings)}, lines=lines)

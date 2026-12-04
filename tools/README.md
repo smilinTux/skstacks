@@ -221,7 +221,7 @@ Read-only API calls cannot prove write permission, so `cf.tunnel_access` and
 ### up
 
 ```
-sk-estate up [--execute] [--only STEP]... [--from STEP]
+sk-estate up [--execute] [--only STEP]... [--from STEP] [--console]
 ```
 
 Builds the estate on this machine, one step at a time, and checks each step before it goes
@@ -243,12 +243,12 @@ It changes nothing else, not even `state.json`. With `--execute` it does the wor
 | `swarm` | `docker swarm init --advertise-addr <default route IPv4>` (plus `--default-addr-pool` when `swarm.default_addr_pool` is set) | one node, manager, active |
 | `datadir` | `/var/data/{config,runtime,logs}`, root, 0755 | present |
 | `tailnet` | sktailnet (when `tailscale.enabled`) | `Running`, address inside `private_client_cidrs`; a pending login is exit 75 |
-| `firewall` | skhostfw (when `firewall.enabled`); refuses a change that would cut the SSH session you are on | the live table lists exactly like `/etc/skhostfw/skhostfw.nft` loaded in a throwaway namespace |
-| `edge` | skfence with CrowdSec off | `skfence-prod_traefik` 1/1, `:8082/ping` OK, HTTPS on 127.0.0.1 answers |
+| `firewall` | skhostfw (when `firewall.enabled`); refuses a change that would cut your SSH session: the session is found from `SSH_CONNECTION` or, under `sudo`, from the ancestor processes; with `ssh.tailnet_only` it must have reached this machine's tailnet address, and with no session found it refuses unless you pass `--console` | the live table lists exactly like `/etc/skhostfw/skhostfw.nft` loaded in a throwaway namespace (`unshare -n`). A rule file `nft` rejects, or a different listing, fails the step; a missing `unshare` or a denied namespace is a visible warning, not a pass |
+| `edge` | skfence. CrowdSec is off only on a true first install: if the live edge already names the bouncer, or the skfence vault already says `CROWDSEC_ENABLED: true`, it is deployed with CrowdSec on | `skfence-prod_traefik` 1/1, `:8082/ping` OK, HTTPS on 127.0.0.1 answers |
 | `shield` | sksec | `sksec-prod_crowdsec` 1/1 and its local API answers |
 | `gate` | sksso | server, worker, postgres, redis running; `curl -k --resolve sso.<domain>:443:127.0.0.1` gives 200 through the edge on the health URL and the probe's flow URL (no DNS exists yet) |
 | `gate.admin` | adds the bootstrap user `akadmin` to the admin group (`skadmin`) through `ak shell` in the worker | the membership query says member |
-| `edge.final` | skfence again with CrowdSec on | the `default` chain names the bouncer, the bouncer has pulled, a `default@file` route answers 200 |
+| `edge.final` | skfence again with CrowdSec on | the `default` chain names the bouncer, the bouncer has pulled, a `default@file` route answers 200; the bouncer is named `traefik` and pulled within twice `BOUNCER_UPDATE_INTERVAL_SECONDS` (60) |
 | `door` | skdoor (`tunnel` or `dns`); the vault now holds every app at its effective visibility and the tailnet address | connector 1/1 and ready, and `cf_api.py status` says ingress and DNS equal the plan |
 | `apps` | skapp per `apps/*.yml`; an app with no file is removed | each app runs (or its host port listens) and the edge treats it as its visibility says: `sso` redirects to the gate, `public` answers, `private` and `private-sso` answer 404 to a non-tailnet client |
 | `verify` | a final sweep | every service at full replicas, the gate and every app answer |
@@ -263,8 +263,12 @@ the play uses.
   passes. Kill the run anywhere and run `up --execute` again: it resumes. Delete the file and
   everything is redone (each step is idempotent). `--only STEP` (repeatable) runs just those
   steps, `--from STEP` runs that step and all after it; the two cannot be combined (exit 64).
+- **Security steps are not skipped.** `--only`/`--from` refuse (exit 64) to run a step while an
+  earlier enabled security step (`firewall`, `edge`, `shield`, `gate`, `gate.admin`, `edge.final`) is
+  neither selected nor done in state.
 - **One run at a time.** An `fcntl.flock` on `.sk-estate/lock`: a second `--execute`, or a dry
-  run while one executes, exits 75 and names the holder. Two dry runs may overlap.
+  run while one executes, exits 75 and names the holder. Two dry runs may overlap. Child processes inherit the lock, so it stays held while an orphaned
+  `ansible-playbook` still runs after a `kill -9`. `init --update` takes the same lock.
 - **Where output goes.** Playbook output goes to `.sk-estate/runs/<UTC>-up/<step>.log` (0600), not
   the terminal; `commands.log` there lists every command. A failing step prints the cause, the
   log path and the exact command that resumes (`sk-estate up --execute --from <step>`).
@@ -272,7 +276,7 @@ the play uses.
   environment, never an argument: the vault password by `--vault-password-file`, the Cloudflare
   token for the status check as `CF_API_TOKEN` in that one child's environment, and no
   `SK_ESTATE_*` variable at all. Every known secret value is also masked in anything shown or
-  stored.
+  stored, including run logs while the step is still streaming.
 - **Exit codes.** 0 done (or a dry run shown); 1 a step failed (state saved); 64 usage; 65 bad
   data (an invalid app file, a corrupt state file); 69 the pinned framework lacks a role; 75
   another run holds the lock, or a human action is pending (`needs_human`:

@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -31,7 +32,8 @@ def _fail(message: str, next_action: str) -> EstateError:
 class RoleStep(Step):
     """A step that renders one role's vault, runs its playbook and verifies the result."""
     role = ""
-    crowdsec: bool | None = None   # skfence only: the CrowdSec flag this step deploys with
+    crowdsec: bool | None = None   # skfence only: the CrowdSec flag this step deploys with (None: what the estate has now)
+    fp_crowdsec: bool | None = None  # ... and the flag its fingerprint is computed with (stable across the first install)
 
     def __init__(self) -> None:
         self.playbooks = (role_playbook(self.role),) if self.role else ()
@@ -43,7 +45,9 @@ class RoleStep(Step):
         return role_text({self.role: self.content(ctx)})
 
     def inputs(self, ctx):
-        return self.text(ctx)
+        if self.fp_crowdsec is None:
+            return self.text(ctx)
+        return role_text({self.role: render_roles(ctx, self.fp_crowdsec)[self.role][self.role]})
 
     def preview(self, ctx):
         diff = vault_diff(ctx, self.role, self.text(ctx))
@@ -111,14 +115,41 @@ class Tailnet(RoleStep):
 
 # -------------------------------------------------------------- firewall ----
 
-def ssh_session(ctx: Context) -> tuple[str, int] | None:
-    """(client address, server port) of the SSH session running this command, from SSH_CONNECTION."""
-    parts = str(ctx.environ.get("SSH_CONNECTION", "")).split()
+def _parse_ssh(text: str) -> tuple[str, int, str, int] | None:
+    parts = text.split()
     if len(parts) == 4:
         try:
-            return str(ipaddress.ip_address(parts[0])), int(parts[3])
+            return str(ipaddress.ip_address(parts[0])), int(parts[1]), str(ipaddress.ip_address(parts[2])), int(parts[3])
         except ValueError:
             return None
+    return None
+
+
+def ssh_session(ctx: Context) -> tuple[str, int, str, int] | None:
+    """(client address, client port, server address, server port) of the SSH session this command runs in.
+
+    From SSH_CONNECTION; under `sudo` env_reset drops it, so the ancestor processes' /proc/<pid>/environ
+    are searched too (root can read them all)."""
+    found = _parse_ssh(str(ctx.environ.get("SSH_CONNECTION", "")))
+    if found:
+        return found
+    pid, seen = ctx.getppid(), set()
+    while pid and pid > 1 and pid not in seen:
+        seen.add(pid)
+        try:
+            raw = (ctx.proc_root / str(pid) / "environ").read_bytes()
+        except OSError:
+            raw = b""
+        for item in raw.split(b"\0"):
+            if item.startswith(b"SSH_CONNECTION="):
+                found = _parse_ssh(item[len(b"SSH_CONNECTION="):].decode(errors="replace"))
+                if found:
+                    return found
+        try:
+            status = (ctx.proc_root / str(pid) / "status").read_text()
+            pid = int(re.search(r"^PPid:\s*(\d+)", status, re.M).group(1))
+        except (OSError, AttributeError, ValueError):
+            break
     return None
 
 
@@ -129,25 +160,33 @@ class Firewall(RoleStep):
         return None if ctx.settings["firewall"]["enabled"] else "firewall.enabled is false"
 
     def _lockout(self, ctx: Context) -> str | None:
-        sess = ssh_session(ctx)
-        if sess is None:
-            return None
-        client, port = sess
+        """Why applying this firewall would cut the session this command runs in, or None."""
         vars_ = self.content(ctx)
+        sess = ssh_session(ctx)
+        tailnet_only = vars_.get("SSH_ALLOW_FROM") == "tailnet"
+        if sess is None:
+            if tailnet_only and not ctx.console:
+                return ("ssh.tailnet_only is on and no SSH session could be found to prove you are on the tailnet "
+                        "(a console or a service account has none)")
+            return None
+        _client, _cport, server, port = sess
         want = int(vars_.get("SSH_PORT", 22))
         if port != want:
             return f"this session came in on SSH port {port} but the firewall will allow {want}"
-        if vars_.get("SSH_ALLOW_FROM") == "tailnet":
-            nets = [ipaddress.ip_network(c, strict=False) for c in settings_mod.effective_private_client_cidrs(ctx.settings)]
-            if not any(ipaddress.ip_address(client) in n for n in nets):
-                return f"this session comes from {client}, outside the tailnet, and ssh.tailnet_only would cut it"
+        if tailnet_only:
+            mine = {ctx.state.facts.get("tailnet_ipv4"), ctx.state.facts.get("tailnet_ipv6")} - {None, ""}
+            if server not in mine:
+                return (f"this session reached the server at {server}, not on the tailnet address, "
+                        "and ssh.tailnet_only would cut it")
         return None
 
     def apply(self, ctx):
         why = self._lockout(ctx)
         if why:
             raise _fail(f"refusing to apply the firewall: {why}",
-                        "reconnect over the tailnet (or fix ssh.tailnet_only / overrides.skhostfw.SSH_PORT in estate.yml), then `sk-estate up --execute --from firewall`")
+                        "reconnect over the tailnet (ssh to this machine's tailnet address), or pass --console when you are "
+                        "at the console, or fix ssh.tailnet_only / overrides.skhostfw.SSH_PORT in estate.yml, "
+                        "then `sk-estate up --execute --from firewall`")
         return self.deploy(ctx)
 
     def verify(self, ctx):
@@ -157,22 +196,30 @@ class Firewall(RoleStep):
         rule = ctx.path("/etc/skhostfw/skhostfw.nft")
         if not rule.is_file():
             return Verdict(False, "/etc/skhostfw/skhostfw.nft is missing", "run `sk-estate up --execute --from firewall`")
-        # the rendered file, loaded in a throwaway network namespace, must list exactly like the live table
+        # The rule file, loaded in a throwaway network namespace, must list exactly like the live table.
+        # Only a missing `unshare` (127) or a namespace we are not allowed to make is a warning; a rule
+        # file that `nft -f` rejects, or a listing that differs, fails the step.
+        probe = ctx.runner.run(["unshare", "-n", "true"], timeout=30)
+        if not probe.ok:
+            ctx.warn("firewall: equality with /etc/skhostfw/skhostfw.nft was not checked ("
+                     + ("unshare is not installed" if probe.rc == 127 else "this host does not allow a network namespace") + ")")
+            return Verdict(True, "table present (rule file equality not checked)")
         want = ctx.runner.run(["unshare", "-n", "sh", "-c", 'nft -f "$1" && nft list table inet skhostfw', "sh", str(rule)], timeout=60)
-        if want.ok and want.out.strip() != live.out.strip():
+        if not want.ok:
+            return Verdict(False, f"nft rejects /etc/skhostfw/skhostfw.nft: {ctx.redact((want.err or want.out).strip()[:160])}",
+                           "fix the skhostfw settings in estate.yml, then `sk-estate up --execute --from firewall`")
+        if want.out.strip() != live.out.strip():
             return Verdict(False, "the live table differs from /etc/skhostfw/skhostfw.nft",
                            "reload it: `systemctl restart skhostfw`, then `sk-estate up --execute --from firewall`")
-        note = "" if want.ok else " (equality with the rule file not checked: could not load it in a namespace)"
-        why = self._lockout(ctx)
-        if why:
-            return Verdict(False, why, "fix ssh.tailnet_only or SSH_PORT in estate.yml, then `sk-estate up --execute --from firewall`")
-        return Verdict(True, "table present and equal to the rule file" + note)
+        return Verdict(True, "table present and equal to the rule file")
 
 
 # ------------------------------------------------------------- edge, shield ----
 
 class Edge(RoleStep):
-    id, title, role, crowdsec = "edge", "Edge (Traefik, skfence)", "skfence", False
+    # CrowdSec is off only on a true first install (ctx.crowdsec_on() reads the live edge and the vault);
+    # the fingerprint always uses "off" so completing edge.final does not make this step look changed.
+    id, title, role, fp_crowdsec = "edge", "Edge (Traefik, skfence)", "skfence", False
 
     def verify(self, ctx):
         def probe() -> Verdict:
@@ -250,9 +297,11 @@ def _ak(ctx: Context, mode: str) -> tuple[str, str]:
     cfg = json.dumps({"mode": mode, "group": admin_group(ctx), "user": ADMIN_USER})
     p = ctx.runner.run(["docker", "exec", "-i", "-e", f"SKESTATE_ADMIN={cfg}", cid, "ak", "shell"],
                        input=admin_script(), timeout=180)
+    if "Traceback" in p.out or not p.ok:
+        return "failed", f"ak shell failed (exit {p.rc}): " + ctx.redact(" | ".join(ln.strip()[:120] for ln in (p.out + p.err).splitlines() if ln.strip())[-300:])
     lines = [ln.strip() for ln in p.out.splitlines() if ln.strip().startswith("admin: ")]
     if not lines:
-        return "waiting", "ak shell printed no status yet" if p.ok else "ak shell failed"
+        return "waiting", "ak shell printed no status yet"
     text = lines[-1][len("admin: "):]
     for word in ("ok", "member", "absent", "refused", "waiting"):
         if text.startswith(word):
@@ -278,8 +327,8 @@ class GateAdmin(Step):
 
         wait_until(ctx, probe, 600, 10)
         state, detail = seen["v"]
-        if state == "refused":
-            raise _fail(f"adding {ADMIN_USER} to {admin_group(ctx)} was refused: {detail}",
+        if state in ("refused", "failed"):
+            raise _fail(f"adding {ADMIN_USER} to {admin_group(ctx)} {'was refused' if state == 'refused' else 'failed'}: {detail}",
                         "see the sksso README (forward auth), fix the group in Authentik, then `sk-estate up --execute --from gate.admin`")
         if state != "ok":
             raise _fail(f"the bootstrap user is not ready: {detail}",
@@ -293,8 +342,34 @@ class GateAdmin(Step):
         return Verdict(False, f"{ADMIN_USER} is not in {admin_group(ctx)} ({detail})", "run `sk-estate up --execute --from gate.admin`")
 
 
+BOUNCER_NAME = re.compile(r"^traefik([-_.].*)?$", re.I)  # the plugin registers itself as `traefik`
+
+
+def bouncer_pull_problem(ctx: Context, rows: list) -> str | None:
+    """None when the Traefik bouncer pulled within twice its update interval, else what is wrong."""
+    interval = int(((ctx.settings["overrides"].get("sksec") or {}).get("BOUNCER_UPDATE_INTERVAL_SECONDS")) or 60)
+    mine = [r for r in rows if isinstance(r, dict) and BOUNCER_NAME.match(str(r.get("name", "")))]
+    if not mine:
+        names = ", ".join(str(r.get("name")) for r in rows if isinstance(r, dict)) or "none"
+        return f"no bouncer named traefik is registered with CrowdSec (found: {names})"
+    now = datetime.fromisoformat(ctx.now().replace("Z", "+00:00"))
+    ages = []
+    for r in mine:
+        raw = str(r.get("last_pull") or "")
+        try:
+            raw = re.sub(r"(\.\d{6})\d+", r"\1", raw).replace("Z", "+00:00")
+            ages.append((now - datetime.fromisoformat(raw)).total_seconds())
+        except ValueError:
+            continue
+    if not ages:
+        return "the Traefik bouncer has not pulled decisions from CrowdSec yet"
+    if min(ages) > 2 * interval:
+        return f"the Traefik bouncer last pulled {int(min(ages))}s ago, more than twice its {interval}s interval"
+    return None
+
+
 class EdgeFinal(RoleStep):
-    id, title, role, crowdsec = "edge.final", "Edge with CrowdSec on", "skfence", True
+    id, title, role, crowdsec, fp_crowdsec = "edge.final", "Edge with CrowdSec on", "skfence", True, True
 
     def verify(self, ctx):
         mw = ctx.path("/var/data/config/skfence-prod/dynamic/middlewares.yml")
@@ -316,8 +391,9 @@ class EdgeFinal(RoleStep):
                 rows = json.loads(b.out) if b is not None and b.ok else []
             except ValueError:
                 rows = []
-            if not any(r.get("last_pull") for r in rows if isinstance(r, dict)):
-                return Verdict(False, "the Traefik bouncer has not pulled decisions from CrowdSec yet")
+            fresh = bouncer_pull_problem(ctx, rows)
+            if fresh:
+                return Verdict(False, fresh)
             return Verdict(True, "default chain names the bouncer, the bouncer pulled, default@file route answers 200")
 
         v = wait_until(ctx, probe, 300, 10)

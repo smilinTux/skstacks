@@ -78,6 +78,8 @@ def _up_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--execute", action="store_true", help="do the work (the default is a dry run that changes nothing)")
     p.add_argument("--only", action="append", metavar="STEP", help="run only this step (repeatable)")
     p.add_argument("--from", dest="from_step", metavar="STEP", help="run this step and every step after it")
+    p.add_argument("--console", action="store_true",
+                   help="you are at the machine's console, not in an SSH session (lets the firewall step apply ssh.tailnet_only)")
 
 
 def _doctor_args(p: argparse.ArgumentParser) -> None:  # SE-06c
@@ -137,10 +139,18 @@ def _run_up(args: argparse.Namespace) -> Result:
 
 
 def _run_init(args: argparse.Namespace) -> Result:
+    _require_init_prereqs()
+    if args.update and (Path(args.instance) / "estate.yml").is_file():
+        from .up import Lock  # `init --update` rewrites the vaults: not while `up` runs
+        with Lock(Path(args.instance), exclusive=True):
+            return _run_init_locked(args)
+    return _run_init_locked(args)
+
+
+def _run_init_locked(args: argparse.Namespace) -> Result:
     from . import answers as answers_mod
     from . import framework, instance
 
-    _require_init_prereqs()
     ans = answers_mod.load(Path(args.answers)) if args.answers else answers_mod.prompt()
     ref = args.framework_ref or framework.running_tag()
     if args.framework_ref and not framework.TAG_RE.match(args.framework_ref):

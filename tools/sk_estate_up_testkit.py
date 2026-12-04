@@ -114,7 +114,11 @@ class FakeWorld(Runner):
     kill_on: str | None = None                          # role: raise Killed when its playbook runs
     ak_replies: list = field(default_factory=list)      # queued `admin:` lines, then "ok (added)"
     curl_override: dict = field(default_factory=dict)   # (host, path) or host -> (code, redirect)
-    bouncer_pulls: bool = True
+    bouncer_state: str = "fresh"                        # fresh | stale | wrong_name | none
+    unshare_mode: str = "ok"                            # ok | missing | denied | nft_error
+    ak_traceback: bool = False
+    swarm_pool: list = field(default_factory=lambda: ["10.0.0.0/8"])
+    deploy_log: list = field(default_factory=list)      # every playbook run that succeeded: (role, app, vault vars)
     cf_status: dict | None = None
     deployed: dict = field(default_factory=dict)        # role -> vault plaintext at last deploy
 
@@ -189,7 +193,14 @@ class FakeWorld(Runner):
         if exe == "nft":
             return Proc(0 if self.nft_loaded else 1, "table inet skhostfw {}\n" if self.nft_loaded else "")
         if exe == "unshare":
+            if a[2:] == ["true"]:
+                return {"missing": Proc(127, "", "unshare: not found"), "denied": Proc(1, "", "Operation not permitted")}.get(
+                    self.unshare_mode, Proc(0))
+            if self.unshare_mode == "nft_error":
+                return Proc(1, "", "Error: syntax error")
             return Proc(0, "table inet skhostfw {}\n" if self.nft_matches_file else "table inet skhostfw { other }\n")
+        if exe == "snap":
+            return Proc(127, "", "snap: not found")
         if exe == "ss":
             return Proc(0, "LISTEN 0 4096 192.0.2.1:8080 0.0.0.0:*\n")
         if exe == "python" or exe == "python3":
@@ -233,6 +244,8 @@ class FakeWorld(Runner):
             sw = {"LocalNodeState": self.swarm, "ControlAvailable": self.swarm == "active", "Nodes": 1 if self.swarm == "active" else 0,
                   "NodeID": "node123"}
             return Proc(0, json.dumps(sw))
+        if sub == "swarm" and a[2] == "inspect":
+            return Proc(0, json.dumps(self.swarm_pool))
         if sub == "swarm" and a[2] == "init":
             self.swarm = "active"
             return Proc(0, "Swarm initialized\n")
@@ -252,6 +265,8 @@ class FakeWorld(Runner):
 
     def _exec_in(self, a: list[str], input: str | None) -> Proc:
         if "ak" in a and "shell" in a:
+            if self.ak_traceback:
+                return Proc(1, "Traceback (most recent call last):\nValueError: boom\n")
             if self.ak_replies:
                 line = self.ak_replies.pop(0)
             else:
@@ -259,7 +274,13 @@ class FakeWorld(Runner):
                 line = "member" if cfg["mode"] == "query" else "ok (added)"
             return Proc(0, "banner noise\nadmin: " + line + "\n")
         if "cscli" in a and "bouncers" in a:
-            return Proc(0, json.dumps([{"name": "traefik", "last_pull": "2026-12-04T00:00:00Z" if self.bouncer_pulls else ""}]))
+            from datetime import datetime, timedelta, timezone
+            now = datetime.now(timezone.utc)
+            pull = {"fresh": now, "stale": now - timedelta(hours=1)}.get(self.bouncer_state, now).strftime("%Y-%m-%dT%H:%M:%SZ")
+            name = "other" if self.bouncer_state == "wrong_name" else "traefik"
+            if self.bouncer_state == "none":
+                return Proc(0, "[]")
+            return Proc(0, json.dumps([{"name": name, "last_pull": pull}]))
         if "cscli" in a:
             return Proc(0, "ok\n")
         if "cloudflared" in a:
@@ -322,6 +343,7 @@ class FakeWorld(Runner):
                 elif vis == "sso":
                     self.curl_override.setdefault((host, path), (302, "https://sso.example.com/outpost/start"))
         text = self._vault(role) if role in ROLES else {}
+        self.deploy_log.append((role, app, dict(text)))
         changed = 0 if self.deployed.get(f"{role}:{app}") == json.dumps(text, sort_keys=True, default=str) else 3
         self.deployed[f"{role}:{app}"] = json.dumps(text, sort_keys=True, default=str)
         return Proc(0, out + f"PLAY RECAP\nweb-01 : ok=20 changed={changed} unreachable=0 failed=0\n")

@@ -62,6 +62,11 @@ class State:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, self.path)
+        dfd = os.open(self.path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dfd)  # the rename itself must survive a power cut
+        finally:
+            os.close(dfd)
 
     # ------------------------------------------------------------- steps ----
     def step(self, sid: str) -> dict:

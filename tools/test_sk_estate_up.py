@@ -74,6 +74,7 @@ class Env:
         return Context(instance=Path(args.instance), settings=settings, state=state, runner=self.world, redact=self.redactor,
                        run_dir=run_dir, execute=execute, host_root=self.host, framework=self.fw, environ=self.environ,
                        clock=self.clock.now, sleep=self.clock.sleep, run_preflight=lambda ctx: self.checks,
+                       console=bool(getattr(args, "console", False)), getppid=lambda: 999999, proc_root=self.tmp / "proc",
                        build_venv=lambda inst: False, hostname=lambda: "web-01")
 
     def up(self, *argv, execute=True):
@@ -507,18 +508,65 @@ def test_gate_admin_uses_a_configured_admin_group(env):
     assert any('"group": "owners"' in " ".join(c[0]) for c in calls)
 
 
+def fence_deploys(env) -> list[bool]:
+    return [bool(v.get("CROWDSEC_ENABLED")) for role, _app, v in env.world.deploy_log if role == "skfence"]
+
+
 def test_edge_is_first_deployed_without_crowdsec_and_edge_final_turns_it_on(env):
     env.up()
-    fence = [a for a in env.world.playbook_calls("skfence")]
-    assert len(fence) == 2
-    texts = []
-    for a in env.world.deployed:
-        pass
+    assert fence_deploys(env) == [False, True]  # the first install is the only time CrowdSec is off
     final = kit.decrypt(env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml")["skfence"]
     assert final["CROWDSEC_ENABLED"] is True and final["SKAPP_ROUTES_ENABLED"] is True
-    first = env.world.deployed["skfence:None"]
-    assert json.loads(first)["CROWDSEC_ENABLED"] is True  # the last deploy
     assert env.state()["steps"]["edge"]["status"] == "done"
+
+
+def test_deleting_the_state_file_never_turns_crowdsec_off_on_a_live_estate(env):
+    env.up()
+    env.world.deploy_log.clear()
+    (env.inst / ".sk-estate" / "state.json").unlink()
+    assert env.up()[0] == 0
+    deploys = fence_deploys(env)
+    assert len(deploys) == 2 and all(deploys)
+
+
+def test_a_new_framework_commit_never_turns_crowdsec_off(env):
+    env.up()
+    env.world.deploy_log.clear()
+    orig = env.world._dispatch
+    env.mp.setattr(env.world, "_dispatch", lambda a, e, i: upkit.Proc(0, "feedbee\n") if a[0] == "git" else orig(a, e, i))
+    assert env.up()[0] == 0
+    deploys = fence_deploys(env)
+    assert len(deploys) == 2 and all(deploys)
+
+
+def test_an_override_change_redeploys_the_edge_with_crowdsec_still_on(env):
+    env.up()
+    env.world.deploy_log.clear()
+    env.edit_estate(overrides={"skfence": {"GZIP_COMPRESS": True}})
+    assert env.up()[0] == 0
+    deploys = fence_deploys(env)
+    assert deploys and all(deploys)
+
+
+def test_a_live_edge_that_names_the_bouncer_is_enough_even_with_no_state_and_a_stale_vault(env):
+    env.up()
+    env.world.deploy_log.clear()
+    (env.inst / ".sk-estate" / "state.json").unlink()
+    vault = env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml"
+    data = kit.decrypt(vault)
+    data["skfence"]["CROWDSEC_ENABLED"] = False
+    vault.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\n" + __import__("base64").b64encode(yaml.safe_dump(data).encode()))
+    assert env.up()[0] == 0
+    assert all(fence_deploys(env))
+
+
+def test_a_failed_edge_final_keeps_the_vault_on_so_a_rerun_of_edge_stays_on(env):
+    env.world.bouncer_state = "none"
+    assert env.up()[0] == 1
+    env.world.deploy_log.clear()
+    env.world.bouncer_state = "fresh"
+    assert env.up("--from", "edge")[0] == 0
+    assert all(fence_deploys(env))
 
 
 def test_second_run_keeps_crowdsec_on_without_redeploying_the_edge(env):
@@ -530,11 +578,29 @@ def test_second_run_keeps_crowdsec_on_without_redeploying_the_edge(env):
 
 
 def test_edge_final_fails_until_the_bouncer_has_pulled(env):
-    env.world.bouncer_pulls = False
+    env.world.bouncer_state = "none"
     code, obj, _ = env.up()
     ef = env.steps(obj)["edge.final"]
-    assert code == 1 and ef["status"] == "failed" and "bouncer has not pulled" in ef["detail"]
+    assert code == 1 and ef["status"] == "failed" and "no bouncer named traefik" in ef["detail"]
     assert "--from edge.final" in ef["next_action"]
+
+
+def test_a_stale_bouncer_pull_fails_edge_final(env):
+    env.world.bouncer_state = "stale"
+    code, obj, _ = env.up()
+    assert code == 1 and "more than twice its 60s interval" in env.steps(obj)["edge.final"]["detail"]
+
+
+def test_a_bouncer_with_another_name_does_not_count(env):
+    env.world.bouncer_state = "wrong_name"
+    code, obj, _ = env.up()
+    assert code == 1 and "found: other" in env.steps(obj)["edge.final"]["detail"]
+
+
+def test_the_bouncer_interval_follows_the_sksec_override(env):
+    env.edit_estate(overrides={"sksec": {"BOUNCER_UPDATE_INTERVAL_SECONDS": 7200}})
+    env.world.bouncer_state = "stale"
+    assert env.up()[0] == 0
 
 
 def test_edge_fails_when_traefik_never_comes_up(env):
@@ -560,9 +626,9 @@ def test_firewall_refuses_a_change_that_would_cut_the_session(env):
     assert env.world.playbook_calls("skhostfw") == []
 
 
-def test_firewall_allows_a_session_from_the_tailnet_and_a_session_on_a_known_port(env):
+def test_firewall_allows_a_session_that_reached_the_servers_tailnet_address(env):
     env.edit_estate(ssh={"tailnet_only": True})
-    env.environ["SSH_CONNECTION"] = "198.51.100.9 50000 198.51.100.1 22"
+    env.environ["SSH_CONNECTION"] = "203.0.113.9 50000 198.51.100.77 22"  # the client address is irrelevant
     assert env.up()[0] == 0
 
 
@@ -572,11 +638,59 @@ def test_firewall_refuses_when_the_session_port_is_not_the_allowed_one(env):
     assert code == 1 and "2222" in env.steps(obj)["firewall"]["detail"]
 
 
+def _fake_proc(env, pid, ppid, ssh=None):
+    d = env.tmp / "proc" / str(pid)
+    d.mkdir(parents=True)
+    (d / "status").write_text(f"Name: x\nPPid:\t{ppid}\n")
+    (d / "environ").write_bytes(b"A=1\0" + (f"SSH_CONNECTION={ssh}".encode() + b"\0" if ssh else b""))
+
+
+def test_under_sudo_the_session_is_found_in_an_ancestors_environment(env):
+    env.edit_estate(ssh={"tailnet_only": True})
+    _fake_proc(env, 999999, 5000)                      # sudo: env_reset dropped it
+    _fake_proc(env, 5000, 4000, "203.0.113.9 50000 192.0.2.10 22")   # the login shell kept it
+    code, obj, _ = env.up()
+    assert code == 1 and "cut it" in env.steps(obj)["firewall"]["detail"]  # found, and it was not on the tailnet
+    _fake_proc(env, 4000, 1)
+    (env.tmp / "proc" / "5000" / "environ").write_bytes(b"SSH_CONNECTION=203.0.113.9 50000 198.51.100.77 22\0")
+    assert env.up()[0] == 0
+
+
+def test_no_session_at_all_with_tailnet_only_is_refused_unless_console(env):
+    env.edit_estate(ssh={"tailnet_only": True})
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 1 and "no SSH session could be found" in fw["detail"] and "--console" in fw["next_action"]
+    assert env.world.playbook_calls("skhostfw") == []
+    assert env.up("--console")[0] == 0
+
+
+def test_no_session_with_ssh_open_to_anyone_is_not_a_reason_to_refuse(env):
+    assert env.up()[0] == 0
+
+
 def test_firewall_verification_compares_the_live_table_to_the_rule_file(env):
     env.world.nft_matches_file = False
     code, obj, _ = env.up()
     fw = env.steps(obj)["firewall"]
     assert code == 1 and "differs" in fw["detail"] and "skhostfw.nft" in fw["detail"]
+
+
+def test_a_rule_file_that_nft_rejects_fails_the_step(env):
+    env.world.unshare_mode = "nft_error"
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 1 and "nft rejects" in fw["detail"] and "syntax error" in fw["detail"]
+
+
+@pytest.mark.parametrize("mode,words", [("missing", "unshare is not installed"), ("denied", "does not allow a network namespace")])
+def test_a_missing_unshare_or_a_denied_namespace_is_a_visible_warning_not_a_pass(env, mode, words):
+    env.world.unshare_mode = mode
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 0 and fw["status"] in ("changed", "done")
+    assert "WARNING" in fw["detail"] and words in fw["detail"] and "not checked" in fw["detail"]
+    assert any(words in w for w in obj["warnings"])
 
 
 def test_firewall_and_tailnet_are_skipped_when_disabled(env):
@@ -680,9 +794,12 @@ def test_host_apps_need_a_listening_port(env):
 
 
 def test_door_without_a_tailnet_address_for_a_private_name_says_what_to_run(env):
+    assert env.up()[0] == 0
     env.app("notes", visibility="private")
-    env.world.curl_override[("notes.example.com", "/")] = (404, "")
-    (env.inst / ".sk-estate").mkdir(exist_ok=True)
+    st = env.state()
+    st["facts"].pop("tailnet_ipv4"), st["facts"].pop("tailnet_ipv6")
+    (env.inst / ".sk-estate" / "state.json").write_text(json.dumps(st))
+    (env.host / "var/lib/sktailnet/facts.json").unlink()
     code, obj, _ = env.up("--only", "door")
     d = env.steps(obj)["door"]
     assert code == 1 and "tailnet address" in d["detail"] and "--from tailnet" in d["next_action"]
@@ -887,3 +1004,167 @@ def test_the_ak_shell_script_adds_idempotently_and_reports_each_state(monkeypatc
     assert run(add, [], User(active=False))[0].startswith("admin: refused")
     assert run({**add, "mode": "query"}, [u], u)[0] == "admin: member"
     assert run({**add, "mode": "query"}, [], u)[0] == "admin: absent"
+
+
+# ------------------------------------------- review round: guards and hardening --
+
+def test_only_and_from_cannot_skip_a_security_step_that_is_not_done(env):
+    for argv in (["--only", "gate"], ["--from", "gate"], ["--only", "door"], ["--only", "apps"]):
+        code, obj, _ = env.up(*argv)
+        assert code == 64 and "has not completed" in obj["error"] and "--from" in obj["next_action"], argv
+    assert not [a for a in env.world.names() if mutating(a)]
+    assert env.up("--only", "datadir")[0] == 0           # nothing security-related comes before it
+
+
+def test_selecting_the_security_steps_too_is_allowed_and_done_ones_do_not_block(env):
+    assert env.up("--from", "tailnet", "--only", "edge")[0] == 64  # both flags stay exclusive
+    env.up()
+    assert env.up("--only", "door")[0] == 0
+    assert env.up("--from", "apps")[0] == 0
+
+
+def test_a_disabled_security_step_does_not_block(env):
+    env.edit_estate(profile="direct", tailscale={"enabled": False}, firewall={"enabled": False},
+                    public_address={"ipv4": "192.0.2.50", "ipv6": ""}, private_client_cidrs=[])
+    code, obj, _ = env.up("--only", "edge")
+    assert code == 0
+
+
+def test_the_instance_lock_stays_held_by_a_surviving_child(env, tmp_path):
+    import signal
+    import subprocess
+    lock = up.Lock(env.inst, exclusive=True)
+    lock.__enter__()
+    from sk_estate.steps.base import Runner
+    runner = Runner(lambda t: t, None, lock_fd=lock.fd)
+    # a child that outlives its parent, like ansible-playbook after `kill -9` of sk-estate
+    res = runner._exec(["sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], None, None, 30, None, None)
+    pid = int(res.out.strip())
+    try:
+        lock.__exit__()                                  # the parent is gone
+        with pytest.raises(EstateError) as exc:
+            up.Lock(env.inst, exclusive=True).__enter__()
+        assert exc.value.code == 75
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        subprocess.run(["sh", "-c", "sleep 0.3"])
+    with up.Lock(env.inst, exclusive=True):
+        pass
+
+
+def test_a_child_does_not_hold_the_lock_when_none_was_passed(env):
+    import signal
+    from sk_estate.steps.base import Runner
+    lock = up.Lock(env.inst, exclusive=True)
+    lock.__enter__()
+    res = Runner(lambda t: t, None)._exec(["sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], None, None, 30, None, None)
+    pid = int(res.out.strip())
+    try:
+        lock.__exit__()
+        with up.Lock(env.inst, exclusive=True):
+            pass
+    finally:
+        os.kill(pid, signal.SIGKILL)
+
+
+def test_run_logs_never_hold_a_secret_even_when_the_step_is_killed_midway(tmp_path):
+    from sk_estate.steps.base import Redactor, Runner
+    red = Redactor()
+    red.add_tree({"k": "super-secret-value-not-real"})
+    runner = Runner(red)
+    log = tmp_path / "step.log"
+    code = ("import sys,time;print('password=super-secret-value-not-real',flush=True);"
+            "print('second line',flush=True);time.sleep(30)")
+    res = runner.run([sys.executable, "-c", code], timeout=2, log_path=log)   # the timeout kills it mid-step
+    text = log.read_text()
+    assert res.rc == 124 and "super-secret-value-not-real" not in text and "<redacted>" in text and "second line" in text
+
+
+def test_run_logs_are_redacted_while_streaming_not_only_at_the_end(tmp_path):
+    from sk_estate.steps.base import Redactor, Runner
+    import threading
+    import time
+    red = Redactor()
+    red.add_tree(["leaky-token-value-not-real"])
+    log = tmp_path / "s.log"
+    code = "import time;print('t=leaky-token-value-not-real',flush=True);time.sleep(3)"
+    t = threading.Thread(target=lambda: Runner(red).run([sys.executable, "-c", code], timeout=20, log_path=log))
+    t.start()
+    seen = ""
+    for _ in range(40):
+        time.sleep(0.2)
+        seen = log.read_text() if log.exists() else ""
+        if seen:
+            break
+    assert "leaky-token-value-not-real" not in seen and "<redacted>" in seen   # while the child still runs
+    t.join()
+
+
+def test_ak_shell_traceback_fails_fast_instead_of_waiting(env):
+    env.world.ak_traceback = True
+    t0 = env.clock.t
+    code, obj, _ = env.up()
+    ga = env.steps(obj)["gate.admin"]
+    assert code == 1 and ga["status"] == "failed" and "ak shell failed" in ga["detail"] and "Traceback" in ga["detail"]
+    assert env.clock.t - t0 < 300                                   # simulated time: it did not wait 600 s
+
+
+def test_an_active_swarm_with_another_address_pool_is_a_warning(env):
+    env.edit_estate(swarm={"default_addr_pool": "198.18.0.0/16"})
+    env.world.docker_version, env.world.docker_enabled, env.world.swarm = "27.3.1", True, "active"
+    env.world.packages |= {"ca-certificates", "curl", "gnupg", "git", "python3-venv", "python3-yaml", "nftables", "logrotate"}
+    code, obj, _ = env.up()
+    sw = env.steps(obj)["swarm"]
+    assert code == 0 and "WARNING" in sw["detail"] and "198.18.0.0/16" in sw["detail"]
+
+
+def test_a_replicated_job_that_completed_counts_as_healthy(env):
+    from sk_estate.steps.base import service_replicas
+    env.world.services["jobs_x"] = (0, 1)
+    orig = env.world._dispatch
+    env.mp.setattr(env.world, "_dispatch", lambda a, e, i: upkit.Proc(0, "jobs_x 0/1 (1/1 completed)\nweb 1/1\n")
+                   if a[:3] == ["docker", "service", "ls"] else orig(a, e, i))
+    ctx = env._factory(argparse_ns(env), {}, None, False)
+    assert service_replicas(ctx) == {"jobs_x": (1, 1), "web": (1, 1)}
+
+
+def argparse_ns(env):
+    import argparse
+    return argparse.Namespace(instance=str(env.inst))
+
+
+def test_docker_from_the_distro_is_refused_rather_than_installed_over(env):
+    env.world.packages.add("docker.io")
+    code, obj, _ = env.up()
+    d = env.steps(obj)["docker"]
+    assert code == 1 and "docker.io" in d["detail"] and "apt-get remove" in d["next_action"]
+    assert env.world.docker_version is None
+
+
+def test_init_update_takes_the_instance_lock(env, tmp_path, capsys):
+    env.mp.delenv("SK_ESTATE_FRAMEWORK_ROOT")  # init copies the sample app from the real checkout
+    ans = kit.write_answers(tmp_path)
+    lock = up.Lock(env.inst, exclusive=True)
+    lock.__enter__()
+    try:
+        code = cli.main(["init", "--instance", str(env.inst), "--answers", str(ans), "--framework-ref", REF, "--update"])
+        assert code == 75 and "holds the lock" in capsys.readouterr().err
+    finally:
+        lock.__exit__()
+    assert cli.main(["init", "--instance", str(env.inst), "--answers", str(ans), "--framework-ref", REF, "--update"]) == 0
+
+
+def test_the_state_directory_is_synced_after_the_rename(tmp_path, monkeypatch):
+    calls = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (calls.append(os.fstat(fd).st_mode), real(fd)))
+    (tmp_path / ".sk-estate").mkdir()
+    State.load(tmp_path).save("2026-12-04T00:00:00Z")
+    import stat
+    assert any(stat.S_ISDIR(m) for m in calls) and any(stat.S_ISREG(m) for m in calls)
+
+
+def test_route_probes_use_documentation_addresses(env):
+    env.up()
+    probes = [a for a in env.world.names() if a[:2] == ["ip", "-j"]]
+    assert probes and all(a[-1] in ("192.0.2.1", "2001:db8::1") for a in probes)

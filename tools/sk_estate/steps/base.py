@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -79,9 +80,12 @@ class Runner:
     argv is appended, redacted, to the run's command log.
     """
 
-    def __init__(self, redact: Callable[[str], str], command_log: Path | None = None):
+    def __init__(self, redact: Callable[[str], str], command_log: Path | None = None, lock_fd: int | None = None):
         self.redact = redact
         self.command_log = command_log
+        # The instance lock's descriptor: every child inherits it, so the flock outlives a killed
+        # parent for as long as any child (ansible-playbook and its workers) is still running.
+        self.lock_fd = lock_fd
 
     def _log(self, line: str) -> None:
         if self.command_log is not None:
@@ -107,14 +111,41 @@ class Runner:
         return Proc(proc.rc, text[-200_000:], proc.err)
 
     def _exec(self, argv, env, input, timeout, cwd, fh) -> Proc:
-        """The one place a child process starts (tests replace it)."""
+        """The one place a child process starts (tests replace it).
+
+        With `fh` the child's output is copied to it line by line through the redactor, so a secret
+        never sits in a log, not even while the step is still running or after a kill."""
+        keep = (self.lock_fd,) if self.lock_fd is not None else ()
         try:
-            if fh is not None:
-                res = subprocess.run(argv, input=(input.encode() if input is not None else None),
-                                     stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=cwd, timeout=timeout)
-                return Proc(res.returncode)
-            res = subprocess.run(argv, input=input, capture_output=True, text=True, env=env, cwd=cwd, timeout=timeout)
-            return Proc(res.returncode, res.stdout, res.stderr)
+            if fh is None:
+                res = subprocess.run(argv, input=input, capture_output=True, text=True, env=env, cwd=cwd,
+                                     timeout=timeout, pass_fds=keep)
+                return Proc(res.returncode, res.stdout, res.stderr)
+            child = subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd, pass_fds=keep)
+
+            def pump() -> None:
+                for line in iter(child.stdout.readline, b""):
+                    fh.write(self.redact(line.decode(errors="replace")).encode())
+                    fh.flush()
+
+            reader = threading.Thread(target=pump, daemon=True)
+            reader.start()
+            if input is not None:
+                try:
+                    child.stdin.write(input.encode())
+                    child.stdin.close()
+                except OSError:
+                    pass
+            try:
+                rc = child.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                reader.join(5)
+                return Proc(124, "", f"{Path(argv[0]).name} timed out after {timeout}s")
+            reader.join(30)
+            return Proc(rc)
         except FileNotFoundError:
             return Proc(127, "", f"{argv[0]}: not found")
         except subprocess.TimeoutExpired:
@@ -187,6 +218,10 @@ class Context:
     sleep: Callable[[float], None] = time.sleep
     wait_scale: float = 1.0           # tests shrink every wait
     run_preflight: Callable[["Context"], list] | None = None
+    console: bool = False              # --console: the operator is on a console, not an SSH session
+    getppid: Callable[[], int] = os.getppid
+    proc_root: Path = Path("/proc")
+    warnings: list = field(default_factory=list)
     hostname: Callable[[], str] = instance_mod.short_hostname
     build_venv: Callable[[Path], bool] = instance_mod.build_controller_venv
     cache: dict = field(default_factory=dict)
@@ -236,8 +271,37 @@ class Context:
         env.update(extra or {})
         return env
 
+    def warn(self, message: str) -> None:
+        if message not in self.warnings:
+            self.warnings.append(message)
+
     def crowdsec_on(self) -> bool:
-        return self.state.is_done("edge.final")
+        """Is CrowdSec on at the edge of this estate? Decided from durable signals, never the state file alone.
+
+        Any one is enough: edge.final completed in state; the live skfence `middlewares.yml` already
+        names the bouncer; the skfence vault already says CROWDSEC_ENABLED true. Only a true first
+        install (none of them) deploys the edge with CrowdSec off, so a re-run of `edge` on a live
+        estate (new framework commit, an override change, a deleted state file) never turns it off."""
+        if self.state.is_done("edge.final"):
+            return True
+        if "crowdsec" in self.cache:
+            return self.cache["crowdsec"]
+        on = False
+        mw = self.path("/var/data/config/skfence-prod/dynamic/middlewares.yml")
+        try:
+            on = "crowdsec-bouncer@file" in mw.read_text()
+        except OSError:
+            pass
+        if not on:
+            dest = self.instance / instance_mod.role_vault_rel("skfence")
+            try:
+                data = yaml.safe_load(self.vault().view_text(dest)) if dest.exists() else {}
+                on = bool(((data or {}).get("skfence") or {}).get("CROWDSEC_ENABLED"))
+            except (EstateError, yaml.YAMLError):
+                on = False
+        if on:
+            self.cache["crowdsec"] = True  # once seen on, always on for this run (never cache "off")
+        return on
 
     def impatient(self):
         """`with ctx.impatient():` verifications probe once and never wait (used for the skip check)."""
@@ -381,7 +445,10 @@ def service_replicas(ctx: Context) -> dict[str, tuple[int, int]]:
         parts = line.split()
         if len(parts) >= 2:
             m = re.match(r"^(\d+)/(\d+)", parts[1])
-            if m:
+            done = re.search(r"\((\d+)/(\d+) completed\)", line)  # a replicated job: "0/1 (1/1 completed)"
+            if done and done.group(1) == done.group(2):
+                out[parts[0]] = (int(done.group(2)), int(done.group(2)))
+            elif m:
                 out[parts[0]] = (int(m.group(1)), int(m.group(2)))
     return out
 
@@ -467,7 +534,7 @@ def play_changed(output: str) -> bool:
 
 
 def default_route_address(ctx: Context, family: int) -> str:
-    probe = "1.1.1.1" if family == 4 else "2606:4700:4700::1111"
+    probe = "192.0.2.1" if family == 4 else "2001:db8::1"  # documentation addresses: only the route is read
     p = ctx.runner.run(["ip", "-j", f"-{family}", "route", "get", probe], timeout=15)
     try:
         return str(json.loads(p.out)[0]["prefsrc"]) if p.ok else ""

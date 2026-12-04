@@ -261,6 +261,15 @@ class Docker(Step):
 
     def apply(self, ctx):
         prob = self._problem(ctx)
+        conflicts = [p for p in ("docker.io", "docker-doc", "podman-docker") if ctx.runner.run(["dpkg", "-s", p], timeout=30).ok]
+        if ctx.runner.run(["snap", "list", "docker"], timeout=30).ok:
+            conflicts.append("snap docker")
+        if conflicts and prob is not None:
+            raise _fail("Docker would be installed over: " + ", ".join(conflicts),
+                        f"remove them first (apt-get remove {' '.join(c for c in conflicts if c != 'snap docker')}; snap remove docker), "
+                        "then `sk-estate up --execute --from docker`")
+        if conflicts:
+            ctx.warn("docker: Docker comes from " + ", ".join(conflicts) + ", not Docker's own repo")
         if prob is None:
             return Outcome(False, "Docker is in place")
         try:
@@ -346,6 +355,16 @@ class Swarm(Step):
             if not info.get("ControlAvailable") or int(info.get("Nodes") or 0) > 1:
                 raise _fail("this machine is part of a multi-node Swarm or is not a manager",
                             "the starter estate is single-node: leave the swarm (`docker swarm leave --force`) or use another host")
+            pool = ctx.settings["swarm"]["default_addr_pool"]
+            if pool:
+                got = ctx.runner.run(["docker", "swarm", "inspect", "--format", "{{json .DefaultAddrPool}}"], timeout=30)
+                try:
+                    have = json.loads(got.out) if got.ok else None
+                except ValueError:
+                    have = None
+                if isinstance(have, list) and pool not in have:
+                    ctx.warn(f"swarm: it was created with address pool {', '.join(have) or 'the default'}, not {pool} "
+                             "(a pool cannot change in place: `docker swarm leave --force` and re-run to apply it)")
             return Outcome(False, "Swarm already active")
         if st not in ("inactive", ""):
             raise _fail(f"Swarm is in state {st!r}", "run `docker swarm leave --force` on this machine, then `sk-estate up --execute --from swarm`")
