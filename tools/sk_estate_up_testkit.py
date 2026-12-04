@@ -6,9 +6,8 @@ and cscli. It changes nothing on this machine: file effects land under `host_roo
 every command and its environment keys are recorded in `calls`, and a test can make any step fail,
 hang up for a login, or die mid-run (`kill_on`).
 
-The framework tree the tests use (`make_framework`) holds empty playbooks and a stub `app_schema`
-that follows the interface DESIGN 4.5 names. It is a test double, not the repo's module: one test
-runs against the real `app_schema.py` when it is present in the checkout.
+The framework tree the tests use (`make_framework`) holds empty playbooks and the checkout's real
+`app_schema.py`, so visibility and hostnames in these tests come from the framework's own functions.
 """
 from __future__ import annotations
 
@@ -25,41 +24,7 @@ if str(HERE) not in sys.path:
 import sk_estate_testkit as kit  # noqa: E402
 from sk_estate.steps.base import Proc, Runner  # noqa: E402
 
-STUB_SCHEMA = '''
-import ipaddress
-VISIBILITIES = ("sso", "public", "private", "private-sso")
-
-def validate(data, stem):
-    if not isinstance(data, dict):
-        return ["the app file must be a mapping of fields"]
-    errs = []
-    if data.get("name") != stem:
-        errs.append("name: must equal the file name")
-    if not data.get("port"):
-        errs.append("port: required")
-    if data.get("kind", "container") == "container" and not data.get("image"):
-        errs.append("image: required")
-    if data.get("visibility", "sso") not in VISIBILITIES:
-        errs.append("visibility: invalid")
-    return errs
-
-def effective_visibility(visibility, tailnet_only, private_cidrs):
-    if visibility not in VISIBILITIES:
-        return None, "visibility: invalid"
-    eff = visibility
-    if tailnet_only:
-        if visibility == "public":
-            return None, "visibility public is refused on a tailnet-only estate"
-        if visibility == "sso":
-            eff = "private-sso"
-    if eff in ("private", "private-sso") and not list(private_cidrs or []):
-        return None, f"visibility {visibility} needs skapp.PRIVATE_CLIENT_CIDRS, which is empty"
-    return eff, None
-
-def fqdn(label, env, cloudflared, domain, cluster=None):
-    host = label + ("" if env == "prod" else "-" + env)
-    return f"{host}.{domain}" if cloudflared else f"{host}.{cluster}.{domain}"
-'''
+REAL_SCHEMA = HERE.parent / "v1" / "ansible" / "optional" / "skapp" / "app_schema.py"
 
 PROBE_SKSSO = ("services: [server, worker, postgres, postgres-db-backup, redis, capauth]\nmode: swarm\n"
                "schema_changing: true\nhttp_checks:\n  - {name: flow, path: /if/flow/default-authentication-flow/, "
@@ -68,7 +33,7 @@ ROLES = {"skfence": "core", "sksec": "core", "sksso": "optional", "skdoor": "opt
          "sktailnet": "optional", "skhostfw": "optional", "skapp": "optional"}
 
 
-def make_framework(root: Path, roles=ROLES, schema: str | None = STUB_SCHEMA) -> Path:
+def make_framework(root: Path, roles=ROLES, schema: str | None = None) -> Path:
     for role, tier in roles.items():
         d = root / "v1" / "ansible" / tier / role
         d.mkdir(parents=True, exist_ok=True)
@@ -76,7 +41,9 @@ def make_framework(root: Path, roles=ROLES, schema: str | None = STUB_SCHEMA) ->
     sso = root / "v1" / "ansible" / "optional" / "sksso"
     if sso.is_dir():
         (sso / "probe.yml").write_text(PROBE_SKSSO)
-    if schema is not None:
+    if schema is None:  # the framework's own validator, read from this checkout (never a copy in the tree)
+        schema = REAL_SCHEMA.read_text()
+    if schema:
         d = root / "v1" / "ansible" / "optional" / "skapp"
         d.mkdir(parents=True, exist_ok=True)
         (d / "app_schema.py").write_text(schema)
@@ -180,7 +147,7 @@ class FakeWorld(Runner):
         if exe == "docker":
             return self._docker(a, env, input)
         if exe == "ip":
-            return Proc(0, json.dumps([{"dst": "1.1.1.1", "prefsrc": "192.0.2.10"}]))
+            return Proc(0, json.dumps([{"dst": "192.0.2.1", "prefsrc": "192.0.2.10"}]))
         if exe == "git":
             return Proc(0, "0123abc\n")
         if exe == "ansible-playbook":

@@ -833,19 +833,12 @@ def test_selecting_other_steps_does_not_need_every_role(env):
     assert env.up("--only", "datadir")[0] == 0
 
 
-def test_the_real_app_schema_validates_the_starter_sample_when_the_checkout_has_it(env):
-    real = HERE.parent / "v1/ansible/optional/skapp/app_schema.py"
-    if not real.is_file():
-        pytest.skip("skapp is not in this checkout yet")
-    fw = upkit.make_framework(env.tmp / "fw2", schema=None)
-    target = fw / "v1/ansible/optional/skapp"
-    target.mkdir(parents=True, exist_ok=True)
-    (target / "app_schema.py").write_text(real.read_text())
-    env.fw = fw
+def test_the_real_app_schema_validates_the_starter_sample_and_feeds_the_door(env):
+    assert upkit.REAL_SCHEMA.is_file()
     code, obj, _ = env.up()
     assert code == 0, obj
     door = kit.decrypt(env.inst / "v1/ansible/optional/group_vars/prod/skdoor-prod_vault.yml")["skdoor"]
-    assert "hello.example.com" in {h["name"] for h in door["HOSTS"]}
+    assert {h["name"]: h["visibility"] for h in door["HOSTS"]}["hello.example.com"] == "sso"
 
 
 # ------------------------------------------------------------------ secrets --
