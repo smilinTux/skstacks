@@ -88,6 +88,7 @@ class FakeWorld(Runner):
     deploy_log: list = field(default_factory=list)      # every playbook run that succeeded: (role, app, vault vars)
     cf_status: dict | None = None
     deployed: dict = field(default_factory=dict)        # role -> vault plaintext at last deploy
+    images: dict = field(default_factory=dict)          # service -> image reference in its spec (default: pinned)
 
     def __post_init__(self):
         Runner.__init__(self, lambda t: t, None)
@@ -218,6 +219,11 @@ class FakeWorld(Runner):
             return Proc(0, "Swarm initialized\n")
         if sub == "node":
             return Proc(0, json.dumps({"Status": "Ready", "Availability": "Active", "ManagerStatus": "Leader"}) + "\n") if self.swarm == "active" else Proc(1)
+        if sub == "service" and a[2] == "inspect" and "--format" in a:
+            fi = a.index("--format")
+            names = [x for i, x in enumerate(a[3:], 3) if i not in (fi, fi + 1)]
+            return Proc(0, "".join(f"{n} {self.images.get(n, 'registry.example/img:1.2.3@sha256:' + 'b' * 64)}\n"
+                                   for n in names if n in self.services))
         if sub == "service" and a[2] == "inspect":
             return Proc(0 if a[3] in self.services else 1, "[]" if a[3] in self.services else "", "")
         if sub == "service" and a[2] == "ls":

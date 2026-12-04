@@ -216,21 +216,14 @@ def test_instance_defaults_to_the_environment_then_srv_estate(root, monkeypatch)
     assert cli.build_parser().parse_args(["preflight"]).instance == "/tmp/elsewhere"
 
 
-STUBS = [
-    ["doctor"], ["doctor", "--check", "gate.closed", "--no-outside"],
-    ["status"], ["app", "list"], ["app", "add", "notes", "--image", "x", "--port", "80", "--force"],
-    ["app", "secret", "set", "notes", "DB_PASSWORD"], ["down", "--execute", "--teardown-cloudflare"],
-    ["reveal", "sso-admin-password"],
-]
+IMPLEMENTED = ("init", "preflight", "up", "doctor", "status", "app", "down", "reveal")
 
 
-@pytest.mark.parametrize("argv", STUBS, ids=[" ".join(a) for a in STUBS])
-def test_unimplemented_subcommands_exit_70_with_a_clear_json_error(inst, capsys, argv):
-    code, out, _ = call(capsys, *argv, "--instance", str(inst), "--json")
-    obj = json.loads(out)
-    assert code == cli.NOT_IMPLEMENTED == 70
-    assert obj["ok"] is False and obj["exit_code"] == 70 and obj["command"] == argv[0]
-    assert "not implemented" in obj["next_action"]
+def test_no_subcommand_is_a_stub_any_more_and_each_but_init_needs_an_instance():
+    for name in IMPLEMENTED:
+        cmd = cli.COMMANDS[name]
+        assert cmd.run.__name__ == f"_run_{name}", name
+        assert cmd.needs_instance is (name != "init"), name
 
 
 def test_every_documented_subcommand_is_registered():
@@ -260,7 +253,8 @@ def test_the_shim_is_executable_and_minimal():
     assert "python3 -m sk_estate" in SHIM.read_text()
 
 
-def test_stubs_exit_70_even_without_an_instance(root, capsys):
-    for argv in (["doctor"], ["status"], ["app", "list"], ["down"], ["reveal", "sso-admin-password"]):
+def test_every_command_without_an_instance_is_78(root, capsys):
+    for argv in (["doctor"], ["status"], ["app", "list"], ["down"], ["reveal", "sso-admin-password"],
+                 ["app", "add", "notes", "--image", "x", "--port", "80"], ["app", "secret", "set", "notes", "DB_PASSWORD"]):
         code, out, _ = call(capsys, *argv, "--instance", str(root / "none"), "--json")
-        assert code == 70 and json.loads(out)["exit_code"] == 70
+        assert code == 78 and json.loads(out)["exit_code"] == 78, argv
