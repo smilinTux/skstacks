@@ -25,6 +25,13 @@ while IFS=$'\t' read -r services image; do
     printf '%-12s %-55s %s\n' "${services}" "${image}" "SKIP (no default tag)"
     continue
   fi
+  if [ "${services}" = "skapp" ] && [ "${image}" = '{{ a.image | to_json }}' ]; then
+    # skapp deploys the operator's own app: this is its app file's image field, which
+    # app_schema.py refuses unless it is an exact version (see USER_SUPPLIED_IMAGES in
+    # tests/test_no_latest_images.py). Exactly this service and this expression, nothing else.
+    printf '%-12s %-55s %s\n' "${services}" "${image}" "SKIP (user-supplied, validated by app_schema)"
+    continue
+  fi
   out="$(docker manifest inspect "${image}" 2>&1)"
   rc=$?
   moved=""

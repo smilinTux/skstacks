@@ -74,10 +74,40 @@ INSTANCE_PINNED = {
 }
 
 
+# skapp deploys the operator's own app: its image line is the app file's `image` field, which
+# app_schema.validate() refuses unless it is an exact version (no latest, no tag-less name, no
+# major-only tag). The line must be exactly this expression and the only image line in the role.
+USER_SUPPLIED_IMAGES = {"skapp": "{{ a.image | to_json }}"}
+
+
 def _instance_pinned(image, services):
+    if services in USER_SUPPLIED_IMAGES and image == USER_SUPPLIED_IMAGES[services]:
+        return True
     if image != "<unresolved>":
         return False
     return all(svc in INSTANCE_PINNED for svc in services.split(","))
+
+
+def test_user_supplied_image_lines_are_guarded_by_the_app_schema():
+    import importlib.util
+
+    for svc, expr in USER_SUPPLIED_IMAGES.items():
+        role = REPO_ROOT / f"v1/ansible/optional/{svc}"
+        lines = [ln.strip() for path in role.rglob("*.j2") for ln in path.read_text().splitlines()
+                 if ln.strip().startswith("image:")]
+        assert lines == [f"image: {expr}"], (svc, lines)
+        spec = importlib.util.spec_from_file_location("skapp_schema_guard", role / "app_schema.py")
+        schema = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(schema)
+        base = {"name": "demo", "port": 80}
+        for floating in ("nginx:latest", "nginx", "nginx:1", "nginx:stable", "postgres:16-alpine"):
+            assert schema.validate(dict(base, image=floating), "demo"), floating
+        for pinned in ("nginx:1.27.0", "nginx@sha256:" + "a" * 64):
+            assert schema.validate(dict(base, image=pinned), "demo") == [], pinned
+        # and the play refuses to render when validation fails
+        for env in ("dev", "staging", "prod"):
+            play = (role / f"deploy_{svc}-{env}.yml").read_text()
+            assert "(skapp_check.stdout | from_json).ok | bool" in play, env
 
 
 def test_instance_pinned_images_are_guarded_and_alone():

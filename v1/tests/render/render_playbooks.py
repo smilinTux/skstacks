@@ -68,6 +68,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -145,6 +146,9 @@ FAKE_STDOUT = {
     # sksso: the worker node, and the forward-auth attach's success line
     "sksso_fa_worker_node": "render-node-1",
     "sksso_fa_attach": "attach: ok (attached to outpost 'authentik Embedded Outpost', which now has 1 provider(s))",
+    # skapp: the validator's answer for the fixture app (sso), and the docker_gwbridge gateway
+    # skapp_check is set per run from the real validator (see skapp_check_stdout)
+    "skapp_gateway_out": "192.0.2.1",
     # skstream: the converge prints booleans only
     # sktailnet: the vendor signing key's primary fingerprint, as `gpg --show-keys --with-colons` prints it
     "sktailnet_key_info": "pub:-:4096:1:458CA832957F5868:1582602680:::-:::scESC::::::23::0:\nfpr:::::::::2596A99EAAB33821893C0A79458CA832957F5868:",
@@ -620,6 +624,22 @@ def stage_companion_vaults(svc: str, env: str, vault_dir: Path, vars_dir: Path =
     return staged
 
 
+_STUB_LOCK = threading.Lock()
+
+
+def skapp_check_stdout(vault: dict, app_file: Path, env: str) -> str:
+    """What `app_schema.py` prints for this run: the stand-in for the dropped command task is
+    the real command, run with the arguments the play passes."""
+    ns = vault.get("skapp") or {}
+    defaults = yaml.safe_load((ANSIBLE / "optional" / "skapp" / "vars" / "defaults.yml").read_text())
+    cmd = [sys.executable, str(ANSIBLE / "optional" / "skapp" / "app_schema.py"), str(app_file),
+           "--tailnet-only", str(bool(ns.get("TAILNET_ONLY", False))).lower(),
+           "--private-cidrs", json.dumps(ns.get("PRIVATE_CLIENT_CIDRS", defaults["skapp_default_private_cidrs"])),
+           "--env", env, "--cloudflared", str(bool(ns.get("CLOUDFLARED", False))).lower(),
+           "--domain", str(ns.get("DOMAIN") or DOMAIN), "--cluster", str(ns.get("CLUSTERNAME") or CLUSTER)]
+    return subprocess.run(cmd, capture_output=True, text=True, check=False).stdout
+
+
 def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str) -> dict:
     t0 = time.monotonic()
     res = {"service": svc, "env": env, "pass": pass_name, "status": "PASS",
@@ -650,7 +670,16 @@ def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str
     (outdir / "_shell").mkdir(parents=True)
 
     render_pb = work / "ansible" / stype / svc / f"_render_{svc}-{env}-{pass_name}.yml"
-    build_render_playbook(pb, render_pb)
+    if svc == "skapp":
+        args_file = VARS / (f"{svc}.set.args.yml" if pass_name == "set" and (VARS / f"{svc}.set.args.yml").exists()
+                            else f"{svc}.args.yml")
+        extra = yaml.safe_load(args_file.read_text().replace("__FIXTURES__", str(inv_dir)))
+        app_file = Path(extra["skapp_apps_dir"]) / f"{extra['skapp_app']}.yml"
+        with _STUB_LOCK:  # FAKE_STDOUT is read while the playbook is built
+            FAKE_STDOUT["skapp_check"] = skapp_check_stdout(vault, app_file, env)
+            build_render_playbook(pb, render_pb)
+    else:
+        build_render_playbook(pb, render_pb)
     env_vars = dict(os.environ,
                     ANSIBLE_LOCAL_TEMP=str(run_dir / ".ansible_tmp"),
                     ANSIBLE_HOST_KEY_CHECKING="False",
@@ -664,8 +693,18 @@ def run_one(work: Path, stype: str, svc: str, env: str, pb: Path, pass_name: str
     cmd = ["ansible-playbook", "-i", str(inv_dir / "hosts.yml"),
            "-e", f"render_outdir={outdir}",
            "-e", f"skstacks_vault_dir={run_dir / 'vaults'}",
-           "-e", f"target_manager_group={target_group}",
-           str(render_pb)]
+           "-e", f"target_manager_group={target_group}"]
+    # A deploy that takes its input as extra vars (skapp: one app per run) gets them from
+    # vars/<svc>.args.yml (the set pass: <svc>.set.args.yml when it exists). __FIXTURES__ is
+    # the staged copy of v1/tests/render/fixtures.
+    args_file = VARS / f"{svc}.args.yml"
+    if pass_name == "set" and (VARS / f"{svc}.set.args.yml").exists():
+        args_file = VARS / f"{svc}.set.args.yml"
+    if args_file.exists():
+        staged = run_dir / "extra_args.yml"
+        staged.write_text(args_file.read_text().replace("__FIXTURES__", str(inv_dir)))
+        cmd += ["-e", f"@{staged}"]
+    cmd.append(str(render_pb))
     proc = subprocess.run(cmd, cwd=render_pb.parent, env=env_vars,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (run_dir / "ansible.log").write_text(proc.stdout)

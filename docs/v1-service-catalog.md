@@ -1566,6 +1566,38 @@ skwhoami:
 unconstrained placement, useful for proving load distribution across nodes,
 not just that one router works.
 
+### skapp
+
+Bring your own app: one app per run from an `apps/<name>.yml` file, as a Swarm service
+(`kind: container`) or a route to a process on the host (`kind: host`), behind skfence with
+the visibility you pick (`public`, `sso`, `private`, `private-sso`). Optional role; no
+effect on a stack that does not use it. Full guide:
+[v1/ansible/optional/skapp/README.md](../v1/ansible/optional/skapp/README.md).
+
+**Prerequisites**: skfence (its dynamic config must define the middlewares the app names);
+sksso for `sso`; a private network (a tailnet) for `private`.
+
+**Minimal vault snippet** (all keys optional; secrets only for apps that declare them):
+
+```yaml
+skapp:
+  CLOUDFLARED: false
+  apps:
+    notes:
+      secrets: {DB_PASSWORD: "<value>"}
+```
+
+**Deploy**: `deploy_skapp-<env>.yml -e skapp_app=<name> -e skapp_apps_dir=<instance>/apps`
+(`-e skapp_state=absent` removes the stack or route and keeps the data).
+
+**Health check**: `python3 v1/ansible/optional/skapp/app_schema.py apps/<name>.yml` answers
+`"ok": true`; `docker service ls --filter name=skapp-<name>-<env>` shows `1/1`; then open
+`https://<label>.<domain>`.
+
+**Gotchas**: images must be pinned (never `latest`); no value is ever set in the service
+environment unless `secret_env: true`; a `host` app should listen on the `docker_gwbridge`
+gateway address, not `0.0.0.0`.
+
 ### skbackup
 
 Host-level backups for the storage host that serves the swarm's data. Not a

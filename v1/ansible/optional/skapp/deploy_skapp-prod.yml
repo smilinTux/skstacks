@@ -1,0 +1,525 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skapp: deploy ONE user app from an app file.
+#
+#   ansible-playbook ... deploy_skapp-prod.yml \
+#     -e skapp_app=notes -e skapp_apps_dir=<instance>/apps
+#   (-e skapp_state=absent removes the app's stack or route and keeps its data)
+#
+# portal-tile: opt-out. skapp deploys arbitrary user apps, so the framework cannot name a
+# tile, icon or group for them. An app that wants a portal tile adds it in Authentik itself.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skapp
+    env: prod
+    service_name: skapp
+    service_type: optional
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Load the role's defaults
+      include_vars: "{{ playbook_dir }}/vars/defaults.yml"
+
+    - name: Define network variables (only the shared edge network, which skfence creates)
+      # IMPORTANT: the subnet MUST match the shared/networks registry.
+      set_fact:
+        app_networks: "{{ skapp_prod_networks | default([
+          { 'name': 'cloud-public-prod', 'subnet': '172.16.200.0/24' }
+        ]) }}"
+      tags:
+        - networks
+
+  tasks:
+    - name: Validate the inputs of this run
+      assert:
+        that:
+          - skapp_app is defined
+          - skapp_app | string is match('^[a-z][a-z0-9-]{0,30}[a-z0-9]\\Z')
+          - skapp_apps_dir is defined
+          - skapp_apps_dir | string | length > 0
+          - (skapp_state | default('present')) in ['present', 'absent']
+        fail_msg: >-
+          skapp deploys one app per run: pass -e skapp_app=<name> (lower case letters, digits
+          and '-') and -e skapp_apps_dir=<instance>/apps; skapp_state is present (default) or absent.
+        quiet: true
+
+    - name: Resolve this app's paths
+      set_fact:
+        skapp_app_path: "{{ skapp_apps_dir }}/{{ skapp_app }}.yml"
+        skapp_stack: "skapp-{{ skapp_app }}-{{ env }}"
+        skapp_config_dir: "/var/data/config/skapp-{{ env }}/{{ skapp_app }}"
+        skapp_route_file: "/var/data/config/skfence-{{ env }}/dynamic/skapp-{{ skapp_app }}.yml"
+
+    # ---------------------------------------------------------------- absent
+    - name: Remove the app (its stack, its route and its secrets; its data stays)
+      when: (skapp_state | default('present')) == 'absent'
+      block:
+        - name: Remove the stack and wait for its tasks to go
+          shell: |
+            set -u
+            if docker stack ls --format '{{ '{{.Name}}' }}' | grep -qx "{{ skapp_stack }}"; then
+              docker stack rm "{{ skapp_stack }}"
+              for _ in $(seq 1 30); do
+                docker service ls --filter "label=com.docker.stack.namespace={{ skapp_stack }}" -q | grep -q . || break
+                sleep 2
+              done
+            fi
+          args:
+            executable: /bin/bash
+          changed_when: false
+          tags:
+            - deploy
+
+        - name: Remove the app's secret versions (all are unused once the stack is gone)
+          shell: |
+            set -u
+            for s in $(docker secret ls --filter "label=skapp.app={{ skapp_app }}" --filter "label=skapp.env={{ env }}" --format '{{ '{{.Name}}' }}'); do
+              docker secret rm "$s" >/dev/null 2>&1 || echo "kept $s (still in use)"
+            done
+          args:
+            executable: /bin/bash
+          changed_when: false
+          tags:
+            - deploy
+
+        - name: Remove the app's route file and rendered config (the data directory stays)
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ skapp_route_file }}"
+            - "{{ skapp_config_dir }}"
+          tags:
+            - deploy
+
+    # --------------------------------------------------------------- present
+    - name: Deploy the app
+      when: (skapp_state | default('present')) == 'present'
+      block:
+        # ansible-core 2.19+ treats text read by a lookup as untrusted, so a '{{' in an app file
+        # value is never templated (the framework pins ansible-core 2.21.3).
+        - name: Read the app file as data, nothing in it is ever templated
+          set_fact:
+            skapp_def: "{{ lookup('ansible.builtin.file', skapp_app_path) | from_yaml }}"
+          tags:
+            - config
+
+        - name: Resolve the estate's settings
+          set_fact:
+            skapp_vault: "{{ skapp | default({}) }}"
+            skapp_cidrs: "{{ (skapp | default({})).PRIVATE_CLIENT_CIDRS | default(skapp_default_private_cidrs) }}"
+            skapp_tailnet_only: "{{ (skapp | default({})).TAILNET_ONLY | default(false) | bool }}"
+          tags:
+            - config
+
+        - name: Validate the app file and decide its effective visibility
+          # Same file the sk-estate tool imports, so the rules exist once. It reads the app file
+          # only: no secret value is ever passed to it.
+          command:
+            argv:
+              - "{{ ansible_playbook_python | default('python3') }}"
+              - "{{ playbook_dir }}/app_schema.py"
+              - "{{ skapp_app_path }}"
+              - --tailnet-only
+              - "{{ skapp_tailnet_only | string | lower }}"
+              - --private-cidrs
+              - "{{ skapp_cidrs | to_json }}"
+              - --env
+              - "{{ env }}"
+              - --cloudflared
+              - "{{ skapp_vault.CLOUDFLARED | default(false) | bool | string | lower }}"
+              - --domain
+              - "{{ skapp_vault.DOMAIN | default(domain | default(''), true) }}"
+              - --cluster
+              - "{{ skapp_vault.CLUSTERNAME | default(cluster_name | default(''), true) }}"
+          delegate_to: localhost
+          become: false
+          register: skapp_check
+          changed_when: false
+          failed_when: skapp_check.rc not in [0, 1]
+          tags:
+            - config
+
+        - name: Refuse an invalid app file
+          assert:
+            that:
+              - (skapp_check.stdout | from_json).ok | bool
+            fail_msg: >-
+              {{ skapp_app }}.yml is not valid:
+              {{ (skapp_check.stdout | from_json).errors | join('; ') }}
+            quiet: true
+          tags:
+            - config
+
+        - name: Show the app file's warnings
+          debug:
+            msg: "{{ (skapp_check.stdout | from_json).warnings }}"
+          when: (skapp_check.stdout | from_json).warnings | length > 0
+          tags:
+            - config
+
+        - name: Resolve the edge middleware names
+          set_fact:
+            skapp_effective: "{{ (skapp_check.stdout | from_json).effective }}"
+            skapp_mw_default: "{{ (skapp | default({})).DEFAULT_MIDDLEWARE | default('default@file', true) }}"
+            skapp_mw_sso: "{{ (skapp | default({})).SSO_MIDDLEWARE | default('authentik@file', true) }}"
+            skapp_mw_private: "{{ (skapp | default({})).PRIVATE_MIDDLEWARE | default('private-allowlist@file', true) }}"
+          tags:
+            - config
+
+        - name: Compute the app's hostname, rule and middlewares
+          set_fact:
+            skapp_middlewares: >-
+              {{ {
+                'public': [skapp_mw_default],
+                'sso': [skapp_mw_default, skapp_mw_sso],
+                'private': [skapp_mw_private, skapp_mw_default],
+                'private-sso': [skapp_mw_private, skapp_mw_default, skapp_mw_sso]
+              }[skapp_effective] }}
+            skapp_router: "skapp-{{ skapp_def.name }}{{ '' if env == 'prod' else '-' ~ env }}"
+            skapp_fqdn: "{{ (skapp_check.stdout | from_json).fqdn }}"
+          tags:
+            - config
+
+        - name: Compute the router rule
+          set_fact:
+            skapp_rule: >-
+              {{ 'Host(`' ~ skapp_fqdn ~ '`)' ~
+                 (' && (ClientIP(`' ~ (skapp_cidrs | join('`) || ClientIP(`')) ~ '`))'
+                  if skapp_effective in ['private', 'private-sso'] else '') }}
+            skapp_file_middlewares: "{{ skapp_middlewares | select('match', '.*@file$') | map('regex_replace', '@file$', '') | list }}"
+          tags:
+            - config
+
+        - name: Refuse an app that has no usable hostname (no domain, or no cluster name for a nested name)
+          assert:
+            that:
+              - skapp_fqdn is string
+              - skapp_fqdn | length > 0
+              - skapp_fqdn is not search('None')
+            fail_msg: >-
+              no hostname could be built: set the inventory domain (and cluster_name unless skapp.CLOUDFLARED
+              is true), or skapp.DOMAIN and skapp.CLUSTERNAME in the vault
+            quiet: true
+          tags:
+            - config
+
+        - name: Refuse a visibility the estate's settings would weaken (defence in depth)
+          assert:
+            that:
+              - (skapp_def.visibility | default('sso')) not in ['private', 'private-sso'] or skapp_effective in ['private', 'private-sso']
+              - not (skapp_tailnet_only | bool) or skapp_effective in ['private', 'private-sso']
+              - (skapp_effective in ['private', 'private-sso']) == ('ClientIP(' in skapp_rule)
+              - skapp_effective not in ['private', 'private-sso'] or skapp_middlewares[0] == skapp_mw_private
+            fail_msg: "the effective visibility {{ skapp_effective }} does not match the router rule or the estate's settings, refusing to deploy"
+            quiet: true
+          tags:
+            - config
+
+        - name: Refuse a middleware name that is not a plain name
+          assert:
+            that:
+              - item is match('^[A-Za-z0-9._-]+(@[a-z0-9]+)?$')
+            fail_msg: "skapp middleware names must look like name@file, got {{ item }}"
+            quiet: true
+          loop: "{{ skapp_middlewares }}"
+          tags:
+            - config
+
+        - name: Resolve this app's secret values
+          no_log: true
+          set_fact:
+            skapp_secret_values: >-
+              {{ (((skapp_vault.apps | default({}, true)).get(skapp_def.name) | default({}, true)).get('secrets') | default({}, true))
+                 | dict2items | selectattr('key', 'in', skapp_def.secrets | default([])) | list | items2dict }}
+          tags:
+            - config
+
+        - name: Refuse a missing or empty secret (names only are shown)
+          assert:
+            that:
+              - skapp_def.secrets | default([]) | difference(skapp_secret_values.keys() | list) | length == 0
+              - skapp_secret_values | dict2items | selectattr('value', 'in', ['', None]) | list | length == 0
+            fail_msg: >-
+              skapp.apps.{{ skapp_def.name }}.secrets in the vault must give a non-empty value for:
+              {{ skapp_def.secrets | default([]) | join(', ') }}
+            quiet: true
+          tags:
+            - config
+
+        - name: Refuse a command that carries a secret value
+          no_log: true
+          assert:
+            that:
+              - item | string | length < 4 or item | string not in (skapp_def.command | default([]) | join(' '))
+            fail_msg: "command carries the value of a secret: pass it through secrets, which the app reads from the _FILE path"
+            quiet: true
+          loop: "{{ skapp_secret_values.values() | list }}"
+          tags:
+            - config
+
+        - name: Check skfence defines every middleware this app's router names
+          shell: |
+            set -u
+            dir=/var/data/config/skfence-{{ env }}/dynamic
+            if [ ! -f "$dir/middlewares.yml" ]; then
+              echo "skfence-{{ env }} has no $dir/middlewares.yml: deploy skfence first" >&2
+              exit 3
+            fi
+            missing=""
+            for mw in {{ skapp_file_middlewares | join(' ') }}; do
+              grep -qE "^    ${mw}:[[:space:]]*$" "$dir/middlewares.yml" || missing="$missing ${mw}@file"
+            done
+            if [ -n "$missing" ]; then
+              echo "skfence-{{ env }} does not define:$missing (see the skapp README, 'The edge it needs')" >&2
+              exit 4
+            fi
+          args:
+            executable: /bin/bash
+          changed_when: false
+          tags:
+            - config
+
+        - name: Deploy a container app
+          when: skapp_def.kind | default('container') == 'container'
+          block:
+            - name: Ensure the shared edge network exists
+              include_tasks: ../../shared/tasks/create_networks.yml
+              tags:
+                - networks
+
+            - name: Ensure the app's directories exist
+              file:
+                path: "{{ item }}"
+                state: directory
+                owner: root
+                group: root
+                mode: '0755'
+              loop:
+                - "/var/data/config/skapp-{{ env }}"
+                - "{{ skapp_config_dir }}"
+                - "/var/data/skapp-{{ env }}"
+                - "/var/data/skapp-{{ env }}/{{ skapp_def.name }}"
+              tags:
+                - config
+
+            - name: Ensure the app's secrets directory exists (root only)
+              file:
+                path: "{{ skapp_config_dir }}/secrets"
+                state: directory
+                owner: root
+                group: root
+                mode: '0700'
+              tags:
+                - config
+
+            - name: Ensure the app's volume directories exist
+              file:
+                path: "/var/data/skapp-{{ env }}/{{ skapp_def.name }}/{{ item }}"
+                state: directory
+                owner: root
+                group: root
+                mode: '0755'
+              loop: "{{ skapp_def.volumes | default([]) | map('split', ':') | map('first') | unique | list }}"
+              tags:
+                - config
+
+            - name: Write the app's secret files (root only, never logged)
+              no_log: true
+              copy:
+                content: "{{ item.value | string }}"
+                dest: "{{ skapp_config_dir }}/secrets/{{ item.key }}"
+                owner: root
+                group: root
+                mode: '0600'
+              loop: "{{ skapp_secret_values | dict2items }}"
+              tags:
+                - config
+
+            - name: Refuse a secret value an env file cannot carry (secret_env only)
+              no_log: true
+              assert:
+                that:
+                  - item | string is not search('[\\r\\n]')
+                fail_msg: "secret_env needs single-line secret values: one of them has a line break"
+                quiet: true
+              loop: "{{ skapp_secret_values.values() | list }}"
+              when: skapp_def.secret_env | default(false) | bool
+              tags:
+                - config
+
+            - name: Write the secret_env env file (root only, never logged; the stack file only names it)
+              no_log: true
+              copy:
+                content: "{% for k, v in skapp_secret_values.items() %}{{ k }}={{ v }}\n{% endfor %}"
+                dest: "{{ skapp_config_dir }}/secrets.env"
+                owner: root
+                group: root
+                mode: '0600'
+              when: skapp_def.secret_env | default(false) | bool
+              tags:
+                - config
+
+            - name: Remove a stale secret_env env file when secret_env is off
+              file:
+                path: "{{ skapp_config_dir }}/secrets.env"
+                state: absent
+              when: not (skapp_def.secret_env | default(false) | bool)
+              tags:
+                - config
+
+            - name: Render the stack file (it holds no secret value, the pre-pull and skpatch steps read it)
+              ansible.builtin.template:
+                src: "{{ playbook_dir }}/src/stack/skapp.yml.j2"
+                dest: "{{ skapp_config_dir }}/skapp-{{ skapp_def.name }}.yml"
+                owner: root
+                group: root
+                mode: '0600'
+              tags:
+                - compose
+
+            - name: Drop a route file left over from a host-kind app of the same name
+              file:
+                path: "{{ skapp_route_file }}"
+                state: absent
+              tags:
+                - deploy
+
+            - name: Pre-pull the app image (a registry refusal must not take a running app down)
+              include_tasks:
+                file: ../../shared/tasks/prepull_images.yml
+                apply:
+                  tags:
+                    - deploy
+                    - prepull
+              vars:
+                skstacks_prepull_compose: "{{ skapp_config_dir }}/skapp-{{ skapp_def.name }}.yml"
+              tags:
+                - deploy
+                - prepull
+
+            - name: Deploy the app stack and wait for it to converge
+              shell: |
+                set -eu
+                cd "{{ skapp_config_dir }}"
+                docker stack deploy -c "skapp-{{ skapp_def.name }}.yml" --prune --with-registry-auth "{{ skapp_stack }}"
+                want={{ skapp_def.replicas | default(1) }}
+                [ "$want" -eq 0 ] && exit 0
+                for _ in $(seq 1 36); do
+                  have=$(docker service ls --filter "name={{ skapp_stack }}_app" --format '{{ '{{.Replicas}}' }}' | head -n1)
+                  [ "$have" = "$want/$want" ] && { echo "{{ skapp_stack }} is up ($have)"; exit 0; }
+                  sleep 5
+                done
+                echo "{{ skapp_stack }} did not converge (replicas ${have:-none}); last log lines:" >&2
+                docker service logs --tail 20 "{{ skapp_stack }}_app" >&2 || true
+                exit 1
+              args:
+                executable: /bin/bash
+              register: skapp_deploy_out
+              changed_when: true
+              tags:
+                - deploy
+
+            - name: Remove secret versions no service uses any more (a rotation leaves the old one behind)
+              shell: |
+                set -u
+                used=$(docker service inspect "{{ skapp_stack }}_app" --format '{{ '{{range .Spec.TaskTemplate.ContainerSpec.Secrets}}{{.SecretName}} {{end}}' }}' 2>/dev/null || true)
+                for s in $(docker secret ls --filter "label=skapp.app={{ skapp_def.name }}" --filter "label=skapp.env={{ env }}" --format '{{ '{{.Name}}' }}'); do
+                  case " $used " in *" $s "*) continue ;; esac
+                  docker secret rm "$s" >/dev/null 2>&1 && echo "removed unused secret version $s"
+                done
+                exit 0
+              args:
+                executable: /bin/bash
+              changed_when: false
+              tags:
+                - deploy
+
+        - name: Deploy a host app (a route to a process on the host)
+          when: skapp_def.kind | default('container') == 'host'
+          block:
+            - name: Read the docker_gwbridge gateway address
+              shell: >-
+                docker network inspect docker_gwbridge
+                --format '{{ '{{(index .IPAM.Config 0).Gateway}}' }}'
+              args:
+                executable: /bin/bash
+              register: skapp_gateway_out
+              changed_when: false
+              when: (skapp_vault.HOST_GATEWAY | default('', true)) == ''
+              tags:
+                - config
+
+            - name: Resolve the gateway address the route points at
+              set_fact:
+                skapp_gateway: "{{ (skapp_vault.HOST_GATEWAY | default('', true)) or (skapp_gateway_out.stdout | default('') | trim) }}"
+              tags:
+                - config
+
+            - name: Refuse a gateway that is not an IPv4 address
+              assert:
+                that:
+                  - skapp_gateway is match('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\Z')
+                  - skapp_gateway is not match('^(0\\.|127\\.|169\\.254\\.|22[4-9]\\.|2[3-5][0-9]\\.)')
+                fail_msg: "no usable docker_gwbridge gateway address (an IPv4 address that is not loopback, link-local or reserved): set skapp.HOST_GATEWAY"
+                quiet: true
+              tags:
+                - config
+
+            - name: Write the app's route into skfence's file provider
+              ansible.builtin.template:
+                src: "{{ playbook_dir }}/src/route/skapp-route.yml.j2"
+                dest: "{{ skapp_route_file }}"
+                owner: root
+                group: root
+                mode: '0644'
+              tags:
+                - config
+                - deploy
+
+            - name: Drop a stack left over from a container app of the same name
+              shell: |
+                set -u
+                if docker stack ls --format '{{ '{{.Name}}' }}' | grep -qx "{{ skapp_stack }}"; then
+                  docker stack rm "{{ skapp_stack }}"
+                fi
+              args:
+                executable: /bin/bash
+              changed_when: false
+              tags:
+                - deploy

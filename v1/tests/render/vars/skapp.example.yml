@@ -1,0 +1,8 @@
+# Public, obviously fake example vault for the real-Ansible render gate.
+# example.test only; the secret value is a placeholder, not a secret.
+skapp:
+  CLOUDFLARED: false
+  apps:
+    hello:
+      secrets:
+        API_PASSWORD: "test-token-not-real"

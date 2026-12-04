@@ -1,0 +1,7 @@
+---
+# skapp defaults. The private client networks are the one place the tailnet ranges
+# (Tailscale's and headscale's default prefixes) are written; override per estate with
+# skapp.PRIVATE_CLIENT_CIDRS in the vault.
+skapp_default_private_cidrs:
+  - 100.64.0.0/10
+  - fd7a:115c:a1e0::/48
