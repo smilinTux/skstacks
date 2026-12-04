@@ -14,8 +14,6 @@ Each entry says what an instance must do, if anything.
   `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
 - Instances: nothing to do.
 
-## skstacks-v2.26.39 - 2026-12-03
-
 ### skstats: new optional role, Umami cookieless web analytics
 
 - New `v1/ansible/optional/skstats/` deploys Umami **3.5.1**
@@ -35,6 +33,8 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none unless you want analytics. To enable, add an `skstats` vault
   (`APP_SECRET`, `DB_PASSWORD`, `ADMIN_PASSWORD`, `CLUSTERNAME`, `DOMAIN`) and run
   `deploy_skstats-<env>.yml`.
+
+## skstacks-v2.26.39 - 2026-12-03
 
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
