@@ -204,17 +204,15 @@
       "automerge": false
     },
     {
-      "description": "FalkorDB (skgraph) and Qdrant (skvector) are retired from the estates: skmemory moved to skmem-pg. Do not propose updates for their images or roles.",
+      "description": "Qdrant (skvector) updates stay paused: skvector is kept for existing consumers but is no longer the agent memory vector store (that moved to skmem-pg). Bump it by hand when a consumer needs it.",
       "matchPackageNames": [
-        "falkordb/falkordb",
         "qdrant/qdrant"
       ],
       "enabled": false
     },
     {
-      "description": "No updates at all for the retired skgraph and skvector roles.",
+      "description": "No automatic updates for the skvector role (see the Qdrant rule above).",
       "matchFileNames": [
-        "v1/ansible/optional/skgraph/**",
         "v1/ansible/optional/skvector/**"
       ],
       "enabled": false

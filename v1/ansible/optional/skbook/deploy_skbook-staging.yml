@@ -14,8 +14,8 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ---
-# skbook (BookStack + MariaDB) swarm deploy (staging), adapted from optional/skgraph
-# and optional/skmem-pg. Deploy runs on ONE selected manager only (hosts:
+# skbook (BookStack + MariaDB) swarm deploy (staging), adapted from
+# optional/skmem-pg. Deploy runs on ONE selected manager only (hosts:
 # selected_manager_group), never the whole manager group, so a first deploy
 # does not run "docker stack deploy" from more than one manager at once.
 - import_playbook: ../../shared/meta/skstack-header.yml

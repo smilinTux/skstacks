@@ -17,7 +17,7 @@
 # skfence: single-node Traefik reverse proxy / load balancer, with a
 # docker-socket-proxy for safe Swarm API access, a traefik-certs-dumper
 # sidecar that exports the ACME certs to PEM, and a small error-pages
-# service. Adapted from optional/skmon and optional/skgraph SOP.
+# service. Adapted from optional/skmon SOP.
 #
 # TLS has two instance-selectable modes (see src/config/skfence/skfence.env.j2
 # and traefik.yml.j2):

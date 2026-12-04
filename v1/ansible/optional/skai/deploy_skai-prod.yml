@@ -208,7 +208,7 @@
     - name: Fail closed on local data paths without a placement pin
       # A path outside /var/data is local disk on one node: without a
       # node.hostname constraint swarm may reschedule onto an empty directory
-      # (an empty database). Same rule as skgraph/skvector.
+      # (an empty database). Same rule as skvector.
       assert:
         that:
           - (ska_db_placement | select('search', 'node.hostname') | list | length > 0) or (ska_db_path.startswith('/var/data/') and ska_dump_path.startswith('/var/data/'))

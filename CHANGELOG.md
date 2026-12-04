@@ -16,6 +16,29 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.39 - 2026-12-03
 
+### skgraph retired; skcorpus's FalkorDB graph is bring-your-own
+
+- The `skgraph` role (FalkorDB) is removed: `v1/ansible/optional/skgraph/`, its render vars,
+  its local-data baselines and its catalog row and section. No production instance runs it, and
+  agent memory keeps its graph in Postgres (skmem-pg, Apache AGE). The skvector half of the old
+  local-data test lives on as `v1/tests/test_skvector_local_data.py`. The falkordb entry is dropped
+  from `skpatch_patched_images.yml` and from the Renovate rules.
+- skcorpus no longer joins or creates `skgraph-<env>` by default, and `FALKORDB_HOST` now defaults
+  to empty (no graph reader; a corpus with `graph:` answers 503 on its graph endpoints, vector
+  search is unchanged). The FalkorDB reader stays: set `FALKORDB_HOST` (plus port, user and
+  password) and `CONNECT_NETWORKS` to use a FalkorDB the instance runs (skcorpus README, "Bring your
+  own FalkorDB"). An instance that already sets both renders exactly as before.
+- skvector (Qdrant) is not retired: its README and catalog entry now say it is maintained for
+  existing consumers and is not the agent memory vector store.
+- `v1/ansible/shared/networks` regenerated: 172.16.101.0/24, 172.16.173.0/24 and 172.16.174.0/24
+  (the old `skgraph-<env>` subnets) are listed as free.
+- **Instance action**: if a `skgraph-<env>` stack still runs, remove it (back up its data dir first
+  if you want it). Remove a `skgraph-<env>` network only after `docker network inspect
+  skgraph-<env>` shows no containers attached, and before any later role takes one of those three
+  subnets. Drop the skgraph vault files and any skgraph backup entry. A skcorpus instance that used
+  the graph must set `skcorpus.FALKORDB_HOST` and `skcorpus.CONNECT_NETWORKS` itself, pointing at a
+  FalkorDB and a network it owns; one that never used a graph needs nothing.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth

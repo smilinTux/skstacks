@@ -14,7 +14,7 @@ instance contract.
 - **Core** (`v1/ansible/core/`, one per cluster): skfence, skfenceha (HA
   alternative to skfence), skha, sksec.
 - **Optional** (`v1/ansible/optional/`, deploy the ones you want): skboard,
-  skbook, skdash, skdesk, skform, skgallery, skgit, skgraph, skgym, skhub, skmail,
+  skbook, skdash, skdesk, skform, skgallery, skgit, skgym, skhub, skmail,
   skmem-pg, skmesh, skmon, skorch, skpdf, skpeek, skport, skpulse, skreg,
   skseek, sksso, skstor, sksync, skvector, skwhoami, skbackup.
 
@@ -40,7 +40,7 @@ An instance repo pins this framework as `framework/` and supplies:
 Example:
 
     ansible-playbook -i envs/dev/inventory.ini \
-      framework/v1/ansible/optional/skgraph/deploy_skgraph-dev.yml \
+      framework/v1/ansible/optional/skvector/deploy_skvector-dev.yml \
       -e target_manager_group=swarm_managers \
       --vault-password-file ~/.vault_pass_env/.<instance>_dev_vault_pass
 
