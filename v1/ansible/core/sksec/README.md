@@ -113,11 +113,118 @@ still behaves like the old mode after a deploy, restart that node's Traefik task
 
 ### AppSec (WAF)
 
-The plugin can also pass each request to a CrowdSec AppSec component
-(`crowdsecAppsecEnabled`). sksec runs no AppSec acquisition today, so it is
-rendered off. Turning it on needs an AppSec listener in the crowdsec service
-(acquisition `source: appsec`, port 7422, the `crowdsecurity/appsec-*`
-collections) and the plugin's `crowdsecAppsec*` settings; it is not wired.
+Off by default. `sksec.APPSEC_ENABLED: true` (plugin mode only; the play
+refuses it with `BOUNCER_MODE: forwardauth`) adds CrowdSec's AppSec component,
+a web application firewall, behind the same `crowdsec-bouncer@file`
+middleware. No router or chain changes.
+
+What it does:
+
+- crowdsec gets a second acquisition in `acquis.yaml`: `source: appsec`,
+  `listen_addr: 0.0.0.0:7422`, `appsec_configs` from `APPSEC_CONFIGS`
+  (default `[crowdsecurity/appsec-default]`). It listens inside the container
+  only. Traefik reaches it by service name over the overlay network it already
+  uses for the LAPI (the host part of `CROWDSEC_AGENT_HOST`, port 7422). The
+  compose file does not change: the port is never published on a host, and
+  crowdsec stays exactly one task with a stop-first update.
+- `COLLECTIONS` in `sksec.env` gains `crowdsecurity/appsec-virtual-patching`,
+  installed at container start like every other collection. With
+  `APPSEC_GENERIC_RULES: true` it also gains
+  `crowdsecurity/appsec-generic-rules` (more generic attack patterns, more
+  prone to false positives, so off by default). An entry the instance already
+  lists is not repeated.
+- The plugin middleware sets `crowdsecAppsecEnabled: true` and
+  `crowdsecAppsecHost: <crowdsec service>:7422`, and authenticates with the
+  same bouncer key it reads for the LAPI (no new secret).
+
+What it blocks: each request the bouncer lets through (no LAPI ban on the
+client) is sent to AppSec before it reaches the service. A rule match answers
+403 for that request. `crowdsecurity/appsec-default` runs the virtual-patching
+rules (`crowdsecurity/vpatch-*`: known CVE exploit paths and probes such as
+`/.env` or `.git/config`) and, when installed, the generic rules in band (they
+block). Its out-of-band rules only raise alerts. The
+`crowdsecurity/appsec-vpatch` scenario from the same collection turns AppSec
+blocks into an ordinary LAPI ban: two different rules matched from one address
+within about a minute bans that address, like any other CrowdSec decision
+(`ALLOWLIST_CIDRS` still applies to the ban).
+
+Fail-open: the plugin's own defaults for the AppSec failure options are all
+true (fail closed). sksec sets them to false, matching
+`BOUNCER_UPDATE_MAX_FAILURE: -1`:
+
+- `crowdsecAppsecUnreachableBlock: false`: AppSec down or slow (a crowdsec
+  restart, which is stop-first) lets the request through. Each such request can
+  wait up to `CROWDSEC_TIMEOUT` seconds (the plugin's `httpTimeoutSeconds`,
+  shared with the LAPI pulls, default 10) before it passes.
+- `crowdsecAppsecFailureBlock: false`: an unexpected AppSec answer (for
+  example a 401 before crowdsec has registered the bouncer key, or a 500)
+  lets the request through.
+- `crowdsecAppsecUnreadableBodyBlock: false`: an HTTP/2 or HTTP/3 upload
+  with no `Content-Length` cannot be read ahead without stalling it, so it is
+  checked on its headers alone instead of refused.
+
+A request body that cannot be read from the client (the client went away)
+still ends that request with 400 or 499; that is not a block.
+
+Request bodies (`APPSEC_BODY_LIMIT`): the plugin never buffers a whole body.
+It reads at most `crowdsecAppsecBodyLimit` bytes of it into memory, sends that
+prefix to AppSec, then hands the service the prefix followed by the rest of
+the body, streamed as before. Unset, sksec writes no value and the plugin's
+default of 10 MiB (10485760) applies. That bounds Traefik's extra memory to
+10 MiB per in-flight upload and lets the rules see form posts and API bodies
+whole. Large uploads (Nextcloud chunks, Immich media) cost one 10 MiB copy to
+crowdsec per request, not the file. Set `APPSEC_BODY_LIMIT` to a smaller
+number of bytes on a busy upload estate, or to `0` to send no bodies at all
+(headers, path and query are still checked; body rules then never match).
+
+Enable it:
+
+1. Set `sksec.APPSEC_ENABLED: true` in the sksec vault (optionally
+   `APPSEC_GENERIC_RULES`, `APPSEC_BODY_LIMIT`, `APPSEC_CONFIGS`).
+2. Redeploy sksec only. The middleware is written first (on skfenceha the
+   play rolls Traefik as for any middleware change), then the stack deploy
+   restarts crowdsec because `COLLECTIONS` changed. Until crowdsec is back
+   with the AppSec listener, the plugin cannot reach it and lets requests
+   through (fail-open above). crowdsec downloads the new collections from
+   the CrowdSec hub at start, so the node must reach the hub, as for any
+   `COLLECTIONS` change. AppSec loads its rules into the crowdsec process:
+   check its memory against `CROWDSEC_MEMORY_LIMIT` after the first start.
+
+Verify (replace `prod` with the env, run `cscli` as in "Manual cscli
+commands"):
+
+1. AppSec is listening: `docker service logs --since 10m sksec-prod_crowdsec 2>&1 | grep -i appsec`
+   shows the appsec datasource starting on 7422 and no error loading
+   `crowdsecurity/appsec-default`, and after some traffic `cscli metrics`
+   has AppSec sections with request counts.
+2. The collection is installed: `cscli collections list` shows
+   `crowdsecurity/appsec-virtual-patching` enabled (and the generic rules when
+   asked for).
+3. A virtual-patching rule blocks: from OUTSIDE the cluster,
+   `curl -s -o /dev/null -w '%{http_code}\n' https://<a protected site>/.env`
+   prints `403` (rule `crowdsecurity/vpatch-env-access`), and
+   `cscli alerts list` shows it. One rule once does not ban the address (the
+   scenario needs two different rules), but do not run other exploit probes
+   from the same address within that minute, or test from an address you can
+   lose for a while.
+4. The out-of-band test rule (does not block): `curl -I https://<a protected
+   site>/crowdsec-test-NtktlJHV4TfBSK3wvlhiOBnl` gets the site's normal answer
+   and `cscli alerts list` shows `crowdsecurity/appsec-generic-test`. That
+   rule is in the virtual-patching collection; `appsec-default` runs it out of
+   band.
+5. Normal traffic still passes: log in to a few sites and upload a large file
+   to one (Nextcloud or similar). The Traefik log shows no
+   `appsecQuery:unreachable` errors once crowdsec is up.
+
+Roll back: set `sksec.APPSEC_ENABLED: false` (or remove it) and redeploy
+sksec. The middleware goes back to `crowdsecAppsecEnabled: false` first, then
+crowdsec restarts without the appsec acquisition. The installed AppSec
+collections stay in crowdsec's hub but do nothing without the acquisition;
+remove them if wanted with `cscli collections remove
+crowdsecurity/appsec-virtual-patching` (and `crowdsecurity/appsec-generic-rules`).
+Turning only `APPSEC_GENERIC_RULES` off later does not uninstall the generic
+rules (`appsec-default` keeps loading them while installed): remove that
+collection with `cscli` the same way, then restart crowdsec.
 
 `dynamic/sksec.yml` is written from the deploy node onto the shared
 filesystem. A Traefik file provider on another node watching that directory
@@ -375,6 +482,10 @@ sksec:
   BOUNCER_LOG_LEVEL: INFO        # plugin: DEBUG | INFO | WARN | ERROR (in Traefik's log)
   BOUNCER_CLIENT_TRUSTED_IPS: [] # plugin: clients that bypass the bouncer entirely
   BOUNCER_ROLL_TRAEFIK: true     # plugin, skfenceha: roll Traefik when the middleware changed (see "Deploy order")
+  APPSEC_ENABLED: false          # plugin only: CrowdSec AppSec (WAF) on 7422 inside the overlay; see "AppSec (WAF)"
+  APPSEC_GENERIC_RULES: false    # AppSec: also crowdsecurity/appsec-generic-rules (more false positives)
+  APPSEC_BODY_LIMIT: ""          # AppSec: body bytes sent to AppSec; unset = plugin default 10 MiB, 0 = none
+  APPSEC_CONFIGS: []             # AppSec: appsec_configs; empty = [crowdsecurity/appsec-default]
   BOUNCER_IMAGE: ""              # forwardauth: default docker.io/fbonalair/traefik-crowdsec-bouncer:0.5.0
   BOUNCER_REPLICAS: 1            # >1: that many bouncers, one per node (see "Bouncer resilience")
   BOUNCER_HEALTHCHECK: false     # true: explicit, tunable healthcheck on the bouncer

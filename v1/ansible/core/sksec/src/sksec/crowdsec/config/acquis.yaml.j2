@@ -18,3 +18,19 @@ filenames:
 poll_without_inotify: true
 labels:
   type: traefik
+{% if sksec.APPSEC_ENABLED | default(false) | bool %}
+---
+# sksec.APPSEC_ENABLED: the CrowdSec AppSec (WAF) component. The Traefik
+# bouncer plugin (crowdsecAppsecEnabled in the Traefik dynamic sksec.yml)
+# sends each request here before passing it on. It listens on every
+# interface INSIDE the container: Traefik reaches it over the overlay network
+# it already uses for the LAPI. The port is never published on a host.
+source: appsec
+listen_addr: 0.0.0.0:7422
+appsec_configs:
+{% for c in sksec.APPSEC_CONFIGS | default(['crowdsecurity/appsec-default'], true) %}
+  - {{ c | string | tojson }}
+{% endfor %}
+labels:
+  type: appsec
+{% endif %}
