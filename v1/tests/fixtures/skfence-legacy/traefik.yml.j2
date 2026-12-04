@@ -86,6 +86,7 @@ entryPoints:
 {% endfor %}
 {% endif %}
     http:
+      aliasHeadersStrategy: {{ skfence.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower }}
       redirections:
         entryPoint:
           to: websecure
@@ -110,6 +111,7 @@ entryPoints:
 {% endfor %}
 {% endif %}
     http:
+      aliasHeadersStrategy: {{ skfence.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower }}
       encodedCharacters:
         allowEncodedSlash: true
         allowEncodedBackSlash: true
@@ -131,6 +133,8 @@ entryPoints:
 {% endif %}
   metrics:
     address: ":8082"
+    http:
+      aliasHeadersStrategy: {{ skfence.ALIAS_HEADERS_STRATEGY | default('delete', true) | string | lower }}
 
 global:
   checknewversion: false

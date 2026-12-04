@@ -57,7 +57,8 @@ Each entry says what an instance must do, if anything.
 - Tests: `v1/tests/test_traefik_alias_headers_strategy.py` (every static HTTP entrypoint carries the
   knob value, every static config in the tree is covered, existing `http:` keys survive, the
   validation through `ansible-playbook`, the default Traefik image is v3.7.12 or later);
-  `test_skfence_timeouts.py` ignores the new lines in its byte-identical comparison.
+  `test_skfence_timeouts.py` ignores the new lines in its byte-identical comparison, and the
+  frozen `v1/tests/fixtures/skfence-legacy/traefik.yml.j2` carries them (an intended change).
 - **Instance action**: none required; the next skfence/skfenceha deploy restarts Traefik onto
   the new static config. Set `ALIAS_HEADERS_STRATEGY: keep` only if an app behind the edge
   relies on underscore or dotted header names. An instance pinning `TRAEFIK_IMAGE` below
