@@ -61,7 +61,7 @@ elif cmd == "up":
     if keyarg:
         assert keyarg.startswith("file:"), keyarg
         st["backend"] = "Running"
-        st["node"] = {{"TailscaleIPs": ["100.64.0.7", "fd7a:115c:a1e0::7"], "DNSName": "web-01.tailnet.example.test."}}
+        st["node"] = {{"TailscaleIPs": ["198.51.100.7", "2001:db8:100::7"], "DNSName": "web-01.tailnet.example.test."}}
     elif st.get("login_url_after_up"):
         st["backend"] = "NeedsLogin"
         st["auth_url"] = st["login_url_after_up"]
@@ -176,8 +176,8 @@ def test_facts_file_shape_and_mode(host):
     facts = json.loads(host.facts.read_text())
     assert facts == {
         "backend_state": "Running",
-        "ipv4": "100.64.0.7",
-        "ipv6": "fd7a:115c:a1e0::7",
+        "ipv4": "198.51.100.7",
+        "ipv6": "2001:db8:100::7",
         "dns_name": "web-01.tailnet.example.test",
         "login_server": DEFAULT_CONTROL,
     }
@@ -272,12 +272,12 @@ def test_url_mode_without_a_url_is_a_failure_not_a_login_line(tmp_path):
 
 def test_url_mode_after_the_human_signed_in_applies_settings(tmp_path):
     h = Host(tmp_path, login_mode="url")
-    h.set_state(backend="Running", node={"TailscaleIPs": ["100.64.0.9"], "DNSName": "web-01.t.example.test."},
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"], "DNSName": "web-01.t.example.test."},
                 prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
     res = h.run("apply")
     assert res.returncode == 0
     assert h.verbs() == []
-    assert json.loads(h.facts.read_text())["ipv4"] == "100.64.0.9"
+    assert json.loads(h.facts.read_text())["ipv4"] == "198.51.100.9"
     assert json.loads(h.facts.read_text())["ipv6"] == ""
 
 
@@ -290,7 +290,7 @@ def test_state_command(host):
 
 def test_login_server_change_is_refused_without_relogin(tmp_path):
     h = Host(tmp_path, login_server="https://headscale.example.test")
-    h.set_state(backend="Running", node={"TailscaleIPs": ["100.64.0.9"]},
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
                 prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
     res = h.run("apply")
     assert res.returncode == 1 and "RELOGIN" in res.stderr
@@ -300,7 +300,7 @@ def test_login_server_change_is_refused_without_relogin(tmp_path):
 
 def test_login_server_change_with_relogin_logs_out_and_in(tmp_path):
     h = Host(tmp_path, login_server="https://headscale.example.test", relogin=True)
-    h.set_state(backend="Running", node={"TailscaleIPs": ["100.64.0.9"]},
+    h.set_state(backend="Running", node={"TailscaleIPs": ["198.51.100.9"]},
                 prefs={"ControlURL": DEFAULT_CONTROL, "Hostname": "web-01"})
     assert h.run("state").stdout.strip() == "login-needed"
     h.put_key()

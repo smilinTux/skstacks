@@ -82,8 +82,8 @@ mode.
 {
   "backend_state": "Running",
   "dns_name": "web-01.tailnet.example.com",
-  "ipv4": "100.64.0.7",
-  "ipv6": "fd7a:115c:a1e0::7",
+  "ipv4": "198.51.100.7",
+  "ipv6": "2001:db8:100::7",
   "login_server": "https://controlplane.tailscale.com"
 }
 ```
