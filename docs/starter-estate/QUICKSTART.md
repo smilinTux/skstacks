@@ -37,7 +37,8 @@ backup (see the limits below).
 - Size: the tool warns below 4 CPUs, 4 GiB of RAM or 20 GiB of free disk, and refuses below
   2 CPUs, 3 GiB or 10 GiB. These are guard rails, not measured needs (see "Footprint").
 - Free ports 80, 443 and 8082, and outbound HTTPS to Docker Hub, ghcr.io, download.docker.com,
-  github.com, api.cloudflare.com, Let's Encrypt and, with Tailscale, Tailscale's servers.
+  github.com, pypi.org, files.pythonhosted.org, galaxy.ansible.com, api.cloudflare.com,
+  Let's Encrypt and, with Tailscale, Tailscale's servers.
 - A correct clock (the tool checks that it is synchronised).
 - With Tailscale, a container (LXC) needs `/dev/net/tun`; a full virtual machine is simpler.
 - Git, `python3-venv` and `python3-yaml`:
@@ -106,15 +107,38 @@ with `sudo`. In this page `sk-estate` means `sudo tools/sk-estate`; run it by th
 ### 1. Put your secrets in files
 
 Secrets never go on a command line, in chat or in the answers file. Each one lives in a file
-only root can read. At a root shell, type the value hidden (nothing shows as you type), and
-it lands in the file:
+only root can read. Do not paste the blocks below all at once: a pasted `sudo -i` or `read`
+swallows the lines after it. Run each block on its own, and type or paste one line at a time.
+The `read` lines take the value hidden (nothing shows as you type) and keep it out of your
+shell history.
+
+First, on its own, become root:
 
 ```
 sudo -i
+```
+
+Then, one line at a time:
+
+```
 umask 077
+```
+
+```
 read -rs -p "Cloudflare API token: " T; printf %s "$T" > /root/cf-api-token; unset T; echo
+```
+
+```
 read -rs -p "Cloudflare ACME token: " T; printf %s "$T" > /root/cf-acme-token; unset T; echo
+```
+
+```
 read -rs -p "Tailscale auth key: " T; printf %s "$T" > /root/ts-auth-key; unset T; echo
+```
+
+When done, leave the root shell:
+
+```
 exit
 ```
 
@@ -134,10 +158,21 @@ sudo nano /root/answers.yml
 
 The keys you will change: `domain` (your zone, for example `example.com`), `cluster_name`,
 `profile` (`tunnel`, `tailnet` or `direct`), `acme_email`, `sso.admin_email`, and the
-`*_file` paths pointing at the files from step 1. For `tunnel` without Tailscale, set
-`enabled: false` under `tailscale:` and remove its `auth_key_file` line. For `direct`, set `public_address.ipv4` to your address
-or `auto`. An inline secret in this file is refused. Leave `sample_app: true` to get the
-`hello` app.
+`*_file` paths pointing at the files from step 1, so that they read:
+
+```yaml
+cloudflare:
+  api_token_file: /root/cf-api-token
+  acme_token_file: /root/cf-acme-token
+tailscale:
+  auth_key_file: /root/ts-auth-key
+```
+
+The example file ships with Tailscale on. If you do not use Tailscale (`tunnel` or `direct`),
+set `enabled: false` under `tailscale:` and delete its `auth_key_file` line: a key file for
+a disabled Tailscale, or a missing file, exits 65. For `direct`, set `public_address.ipv4` to
+your address or `auto`. An inline secret in this file is refused. Leave `sample_app: true`
+to get the `hello` app.
 
 You can skip the file: `sudo tools/sk-estate init` on a terminal asks the main questions and
 reads the secrets hidden.
@@ -155,7 +190,7 @@ submodule. It builds the tool's own Python environment there. It generates the f
 password, the database password and the other secrets, and it never shows them. It does not
 touch the rest of the machine.
 
-Time: a minute or two, mostly downloading Python packages. Safe to run again with the same
+It downloads Python packages (timing not yet measured). Safe to run again with the same
 answers. Different answers need `--update`.
 
 Important: it writes the vault password to `/etc/sk-estate/<cluster_name>.vault-pass`. Copy
@@ -173,8 +208,8 @@ sk-estate preflight
 Read only. It checks the OS, size, free ports, clock, network access, address clashes with
 Docker's ranges, and, asking Cloudflare read-only questions, that both tokens work, that the
 zone exists and that none of the names the estate will use already have a record. Each check
-ends `pass`, `warn` or `fail`; a `fail` stops you and the line says what to fix. Time:
-seconds to a minute.
+ends `pass`, `warn` or `fail`; a `fail` stops you and the line says what to fix (not yet
+measured: how long it takes).
 
 ### 5. See the plan: `up` (dry run)
 
@@ -197,8 +232,8 @@ Docker, Swarm, the data folders, Tailscale, the host firewall, the edge (Traefik
 (CrowdSec), the gate (Authentik), the first admin, the edge again with the shield on, the
 door (the tunnel and DNS records), your apps and a final check.
 
-Time: it pulls several container images and starts a database, so expect it to be by far the
-longest step. Lab timings are not recorded yet (see "Footprint"). It prints progress as it
+Time: it pulls several container images and starts a database, so expect it to be the
+longest step. Not yet measured (see "Footprint"). It prints progress as it
 goes and writes each stage's full output to `.sk-estate/runs/<time>-up/<step>.log`.
 
 Things to know while it runs:
@@ -209,8 +244,9 @@ Things to know while it runs:
   stops with exit 75 and prints a link: open it in a browser, approve the machine, then run
   `sk-estate up --execute` again.
 - **The firewall and your SSH session.** The firewall stage refuses to run if the rules
-  would cut the connection you are using. If you are on the machine's own console, not SSH,
-  and it cannot tell, add `--console` to that run.
+  would cut the connection you are using. `--console` only changes anything when
+  `ssh.tailnet_only` is set and no SSH session can be found (you are on the machine's own
+  console): it tells the tool you can still reach the machine. Do not add it otherwise.
 - **One run at a time.** A second run exits 75.
 
 ### 7. Check it: `doctor`
@@ -223,10 +259,13 @@ It tries to prove the estate is closed and healthy, from inside and from outside
 at full strength, images pinned, certificates valid, the login gate really stopping
 strangers, private names refused, nothing listening that should not, the firewall loaded,
 secrets with the right permissions. Exit 0 means no check failed. Warnings are allowed;
-read them. One warning always appears: backups (see the limits).
+read them. A backups warning always appears (see the limits). In `direct` expect three: backups, the
+ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
+from the internet unless `ssh.tailnet_only` is set).
 
 If you do not want it to contact Cloudflare or your public names, add `--no-outside`.
-Time: a few minutes, because one check waits for the shield to pick up a test ban.
+One check waits for the shield to pick up a test ban, so it is not instant (timing not yet
+measured).
 
 ### 8. Sign in
 
@@ -249,7 +288,8 @@ login; without it, behind the login).
 
 ## Add your own app
 
-An app is one small file, `apps/<name>.yml` in the instance. The tool writes it for you:
+An app is one small file, `/srv/estate/apps/<name>.yml` (the instance is owned by root, mode
+0700, so use `sudo` to read or edit anything in it). The tool writes it for you:
 
 ```
 sk-estate app add notes --image ghcr.io/example/notes:1.4.2@sha256:<digest> --port 8080 --visibility sso --health /healthz
@@ -265,13 +305,14 @@ sk-estate up --execute
 - `--hostname LABEL` changes the name (one label). `--force` replaces an existing file.
 - For a process already running on the machine rather than a container, use `--kind host`
   and no `--image`. The command prints the address your process must listen on. Listen
-  on that address, not on `0.0.0.0`.
+  on that address, not on `127.0.0.1` (the edge cannot reach it) and not on `0.0.0.0` (it
+  would bypass the gate unless the host firewall closes it).
 
 `app add` only writes the file. `up --execute` deploys it, creates its DNS record and adds
 it to the tunnel. It skips everything already done, so this is quick.
 
-**Secrets for your app.** The app file can list the names of secrets it needs. Open
-`apps/notes.yml` and add:
+**Secrets for your app.** The app file can list the names of secrets it needs. Open it with
+`sudo nano /srv/estate/apps/notes.yml` and add:
 
 ```
 secrets: [DB_PASSWORD]
@@ -295,7 +336,7 @@ refused.
 
 ## Change a setting
 
-Edit `/srv/estate/estate.yml` (plain text, no secrets in it) and run `sk-estate up --execute`.
+Edit it with `sudo nano /srv/estate/estate.yml` (plain text, no secrets in it) and run `sk-estate up --execute`.
 Changing the profile works the same way: the door stage switches over. Do not edit the
 generated inventory or role files in the instance, they are rewritten.
 
@@ -310,7 +351,8 @@ sk-estate doctor --no-outside
 
 `--check ID` repeats to run only some checks. The full list of check ids is in
 [tools/README.md](../../tools/README.md#doctor). In the `direct` profile one check
-(`shield.ban_enforced`) is skipped unless you pass `--ban-public-address`, which bans the
+(`shield.ban_enforced`) only warns, "needs `--ban-public-address`", until you run it with that
+flag (`sk-estate doctor --check shield.ban_enforced --ban-public-address`). The test bans the
 machine's own public address for a few minutes: only do it when that is acceptable.
 
 ## Tear down
@@ -334,8 +376,9 @@ the Tailscale key when you are done.
 
 ## When a step fails
 
-Every command ends with an exit code and, on a failure, a line starting `next:` that says what
-to do. Start there.
+Every command ends with an exit code. On a failure it names what to do: a line starting
+`next:` (most commands), or lines starting `fix <check id>:` (a failed `preflight` or `doctor`).
+Start there. A usage error (exit 64) prints its message on stderr, not stdout.
 
 | Exit | Meaning | What to do |
 |---|---|---|

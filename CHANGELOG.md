@@ -301,7 +301,8 @@ Each entry says what an instance must do, if anything.
   quickstart. The footprint section is a marked placeholder until the lab numbers are in.
 - `tools/test_sk_estate_docs.py` parses every `sk-estate` command shown in the quickstart and the
   runbook and fails when one names a command or flag the real parser does not have. No role,
-  template or render output changes.
+  template or render output changes. The `framework-tests` path filter now also runs on changes
+  under `docs/starter-estate/` and to `AGENTS.md`, so the docs test runs on docs-only PRs.
 - **Instance action**: none; documentation only.
 
 ## skstacks-v2.26.39 - 2026-12-03

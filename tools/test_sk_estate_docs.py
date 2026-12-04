@@ -10,6 +10,7 @@ fails here.
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import re
 import shlex
@@ -23,7 +24,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import sk_estate  # noqa: E402
-from sk_estate import cli  # noqa: E402
+from sk_estate import answers, cli, doctor, framework, preflight, settings, up  # noqa: E402
+from sk_estate.steps import STEP_IDS  # noqa: E402
 
 QUICKSTART = ROOT / "docs" / "starter-estate" / "QUICKSTART.md"
 AGENTS = ROOT / "AGENTS.md"
@@ -264,12 +266,26 @@ def test_a_renamed_flag_in_the_tool_fails_the_docs(monkeypatch, quickstart):
 
 # ---- what the runbook says about --json and exit codes matches the tool --------
 
-def test_runbook_exit_codes_match_the_tool(runbook):
-    codes = {sk_estate.EXIT_OK, sk_estate.EXIT_FAILED, sk_estate.EXIT_USAGE, sk_estate.EXIT_DATA,
+def _exit_code_rows(text: str, heading: str | None = None) -> set[int]:
+    if heading:
+        start = text.index(heading)
+        nxt = re.search(r"^## ", text[start + len(heading):], re.M)
+        text = text[start:start + len(heading) + nxt.start()] if nxt else text[start:]
+    return {int(m.group(1)) for m in re.finditer(r"^\| (\d+) \|", text, re.M)}
+
+
+ALL_CODES = {sk_estate.EXIT_OK, sk_estate.EXIT_FAILED, sk_estate.EXIT_USAGE, sk_estate.EXIT_DATA,
              sk_estate.EXIT_UNSUPPORTED, sk_estate.EXIT_INTERNAL, sk_estate.EXIT_TRY_LATER,
              sk_estate.EXIT_NOT_ROOT, sk_estate.EXIT_NO_INSTANCE}
-    rows = {int(m.group(1)) for m in re.finditer(r"^\| (\d+) \|", runbook, re.M)}
-    assert rows == codes
+
+
+def test_runbook_exit_codes_match_the_tool(runbook):
+    assert _exit_code_rows(runbook) == ALL_CODES
+
+
+def test_quickstart_exit_codes_match_the_tool(quickstart):
+    # success needs no row in "When a step fails"
+    assert _exit_code_rows(quickstart, "## When a step fails") == ALL_CODES - {sk_estate.EXIT_OK}
 
 
 def test_runbook_json_fields_are_the_fields_the_tool_prints(runbook, capsys):
@@ -292,28 +308,165 @@ def test_the_runbook_section_exists_and_is_linked():
     assert (ROOT / "docs" / "starter-estate" / "QUICKSTART.md").is_file()
 
 
+# ---- free-form ids: --check, --from, --only, --visibility ----------------------
+
+FLAG_VALUE = re.compile(r"--(check|from|only|visibility)[ =]+([A-Za-z][\w.\-]*)")
+
+
+def flag_values(text: str) -> list[tuple[str, str]]:
+    """(flag, value) for every id-like value in the docs. ALL-CAPS words (STEP, ID, V) are placeholders."""
+    return [(m.group(1), m.group(2)) for m in FLAG_VALUE.finditer(text) if not m.group(2).isupper()]
+
+
+def check_ids(text: str) -> list[str]:
+    valid = {
+        "check": set(doctor.CHECKS) | set(preflight.CHECKS),
+        "from": set(STEP_IDS),
+        "only": set(STEP_IDS),
+        "visibility": set(framework.load_app_schema(ROOT).VISIBILITIES),
+    }
+    return [f"--{flag} {value}: not a real id" for flag, value in flag_values(text) if value not in valid[flag]]
+
+
+def test_ids_in_the_docs_are_real(quickstart, runbook):
+    assert check_ids(quickstart) == []
+    assert check_ids(runbook) == []
+
+
+def test_the_id_extraction_is_not_vacuous(quickstart, runbook):
+    seen = {flag for flag, _ in flag_values(quickstart + runbook)}
+    assert {"check", "from", "visibility"} <= seen, seen
+    assert len(invocations(quickstart)) >= 10 and len(invocations(runbook)) >= 6
+    assert len(runbook_section(AGENTS.read_text())) > 2000
+
+
+@pytest.mark.parametrize("text, fragment", [
+    ("`sk-estate doctor --check no.such.check`", "--check no.such.check"),
+    ("`sk-estate up --execute --from nosuchstep`", "--from nosuchstep"),
+    ("`sk-estate up --execute --only gate.adm`", "--only gate.adm"),
+    ("`sk-estate app add a --image x --port 1 --visibility secret`", "--visibility secret"),
+])
+def test_bogus_ids_are_caught(text, fragment):
+    assert any(fragment in p for p in check_ids(text))
+
+
+def test_real_ids_are_accepted():
+    assert check_ids("`doctor --check gate.closed`, `--check cf.zone`, `--from edge`, `--only gate.admin`, "
+                     "`--visibility private-sso`, `--check ID`") == []
+
+
+def test_runbook_security_steps_equal_the_tools(runbook):
+    bullet = re.search(r"\*\*Do not skip security steps\.\*\*(.*?)(?=\n- \*\*|\Z)", runbook, re.S)
+    assert bullet, "the runbook lost its 'Do not skip security steps' item"
+    named = {w for w in re.findall(r"`([\w.]+)`", bullet.group(1)) if w in STEP_IDS}
+    assert named == set(up.SECURITY_STEPS)
+
+
+def test_documented_env_secret_names_match_the_tool(quickstart, runbook):
+    mentioned = set(re.findall(r"\bSK_ESTATE_[A-Z_]+\b", quickstart + runbook))
+    assert mentioned, "no SK_ESTATE_* name extracted"
+    allowed = set(answers.ENV_SECRETS.values()) | {"SK_ESTATE_INSTANCE", "SK_ESTATE_FRAMEWORK_ROOT"}
+    assert mentioned <= allowed, mentioned - allowed
+    assert set(answers.ENV_SECRETS.values()) <= set(re.findall(r"\bSK_ESTATE_[A-Z_]+\b", quickstart))
+
+
+# the --json extras the runbook names, and where the tool builds them
+EXTRAS = {
+    "status.py": ("profile", "hosts", "services", "login", "backups"),
+    "apps_cmd.py": ("apps", "problems", "app", "warnings"),
+    "up.py": ("execute", "changes", "run_dir", "warnings"),
+}
+
+
+@pytest.mark.parametrize("module", sorted(EXTRAS))
+def test_runbook_json_extras_exist_in_the_source(module, runbook):
+    src = (HERE / "sk_estate" / module).read_text()
+    for key in EXTRAS[module]:
+        assert f'"{key}"' in src, f"{module} no longer builds {key!r}"
+        assert f"`{key}`" in runbook, f"the runbook no longer names {key!r}"
+
+
 # ---- hygiene the docs must keep -------------------------------------------------
 
-DOCS = {"quickstart": QUICKSTART, "agents": AGENTS, "catalog": ROOT / "docs" / "v1-service-catalog.md"}
+DOC_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
+TAILNET_NETS = [ipaddress.ip_network(n) for n in settings.TAILNET_CIDRS]
+IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\d)")
+IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
 
 
-@pytest.mark.parametrize("name", sorted(DOCS))
-def test_no_em_or_en_dashes_in_the_docs_this_card_owns(name):
-    text = DOCS[name].read_text()
-    if name == "catalog":
-        # the catalog predates this card; only the starter roles' own sections are held to it here
-        text = "\n".join(re.findall(r"(?ms)^### (?:skapp|skdoor|skhostfw|sktailnet)\n.*?(?=^### |^---$)", text))
-    assert not re.search("[\\u2013\\u2014]", text)
+def ip_tokens(text: str) -> list[ipaddress._BaseAddress]:
+    out = []
+    for tok in IPV4.findall(text) + IPV6.findall(text):
+        try:
+            out.append(ipaddress.ip_address(tok))
+        except ValueError:
+            pass
+    return out
 
 
-def test_no_tailnet_literals_or_real_addresses_in_the_new_docs(quickstart, runbook):
-    text = quickstart + runbook
-    # the shared tailnet range (RFC 6598) and Tailscale's IPv6 prefix are never written out
-    assert not re.search(r"\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+", text)
-    assert "fd7a:115c:a1e0" not in text
-    # the only addresses allowed are the documentation ranges
-    for ip in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text):
-        assert ip == "0.0.0.0" or ip.startswith(("192.0.2.", "198.51.100.", "203.0.113.")), ip
+def tailnet_hits(text: str) -> list[str]:
+    return [str(ip) for ip in ip_tokens(text) if any(ip.version == n.version and ip in n for n in TAILNET_NETS)]
+
+
+def stray_addresses(text: str) -> list[str]:
+    """Addresses that are not 0.0.0.0, loopback, a documentation address, nor a tailnet one (those are reported apart)."""
+    return [str(ip) for ip in ip_tokens(text)
+            if str(ip) != "0.0.0.0" and not ip.is_loopback and not any(ip.version == n.version and ip in n for n in DOC_NETS)]
+
+
+def section(text: str, pattern: str) -> str:
+    m = re.search(pattern, text, re.S | re.M)
+    assert m, f"nothing matched {pattern!r}: the doc text this test guards moved"
+    assert m.group(0).strip()
+    return m.group(0)
+
+
+def new_pointers() -> dict[str, str]:
+    """The prose this card adds outside the quickstart and the runbook."""
+    catalog = (ROOT / "docs" / "v1-service-catalog.md").read_text()
+    readme = (ROOT / "README.md").read_text()
+    v1readme = (ROOT / "v1" / "README.md").read_text()
+    glance = [ln for ln in catalog.splitlines()
+              if re.match(r"\| \[(skapp|skdoor|skhostfw|sktailnet)\]\(#", ln)]
+    assert len(glance) == 4, glance
+    return {
+        "catalog glance rows": "\n".join(glance),
+        "catalog skfence note": section(catalog, r"^\*\*Starter Estate wiring\*\*.*?(?=^\*\*Dashboard default\*\*)"),
+        "catalog sksso note": section(catalog, r"^\*\*Single node and the starter kit\*\*.*?(?=^### )"),
+        "README pointer": section(readme, r"^## Starter Estate: one machine.*?(?=^---$)"),
+        "v1 README pointer": section(v1readme, r"^\*\*Single machine\?\*\*.*?(?=^See the catalog)"),
+    }
+
+
+def catalog_role_sections() -> str:
+    text = (ROOT / "docs" / "v1-service-catalog.md").read_text()
+    found = re.findall(r"(?ms)^### (?:skapp|skdoor|skhostfw|sktailnet)\n.*?(?=^### |^---$)", text)
+    assert len(found) == 4, "a starter role's catalog section moved"
+    return "\n".join(found)
+
+
+def test_no_em_or_en_dashes_in_what_this_card_wrote(quickstart):
+    pieces = {"quickstart": quickstart, "runbook": runbook_section(AGENTS.read_text()),
+              "catalog roles": catalog_role_sections(), **new_pointers()}
+    for name, text in pieces.items():
+        assert not re.search("[\\u2013\\u2014]", text), name
+    assert not re.search("[\\u2013\\u2014]", (ROOT / "tools" / "test_sk_estate_docs.py").read_text())
+
+
+def test_no_tailnet_addresses_and_only_documentation_addresses(quickstart):
+    strict = {"quickstart": quickstart, "runbook": runbook_section(AGENTS.read_text()), **new_pointers()}
+    for name, text in strict.items():
+        assert tailnet_hits(text) == [], name
+        assert stray_addresses(text) == [], name
+    assert tailnet_hits(catalog_role_sections()) == []
+
+
+def test_the_address_scan_can_fail():
+    inside4 = str(next(ipaddress.ip_network(settings.TAILNET_CIDRS[0]).hosts()))
+    inside6 = str(next(ipaddress.ip_network(settings.TAILNET_CIDRS[1]).hosts()))
+    assert tailnet_hits(f"reach {inside4} and {inside6}.") == [inside4, inside6]
+    assert stray_addresses("use 192.0.2.7, 0.0.0.0 and 10.1.2.3") == ["10.1.2.3"]
+    assert stray_addresses("version 1.4.2 at 12:30 on 2026.11.2") == []
 
 
 def test_the_quickstart_keeps_its_placeholder_and_honest_sections(quickstart):

@@ -82,6 +82,9 @@ environment variables, memory or an earlier session.
 - **How you are connected to the machine** (SSH over the public address, over the tailnet, or a
   console), before the firewall step, and whether `ssh.tailnet_only` is wanted.
 - **That the machine is disposable or at least not running other Docker workloads.**
+- **Who writes the answers file:** you do, from `templates/config-repo/starter/answers.yml.example`
+  copied to `/root/answers.yml`, filled with the human's choices and file paths only, never
+  secret values.
 - **For an app:** an exact image version (digest preferred), the container port and the
   visibility. Never default an app to `public` for the human.
 
@@ -167,13 +170,14 @@ counts), `checks` (for `preflight` and `doctor`: `id`, `status`, `title`, `detai
 `planned`, `skipped`, `done`, `changed`, `failed` or `pending`, plus `changed`, `verified`,
 `detail`, `next_action`), `needs_human`, `next_action` and, on a failure, `error`. `status`
 adds `profile`, `hosts`, `services`, `login` and `backups`; `app list` adds `apps` and
-`problems`; `up` adds `execute`, `changes` and `run_dir`.
+`problems`; `app add` adds `app` and `warnings`; `up` adds `execute`, `changes`, `run_dir` and
+`warnings`.
 
 | Exit | What to do |
 |---|---|
 | 0 | Success. For `doctor`, no check failed, but read every `warn`. |
 | 1 | Something failed. Read the first `fail` check or `failed` step and its `next_action`, fix the cause if it is yours to fix, then run the same command again. |
-| 64 | You called it wrongly. Fix the command. Never "fix" it by putting a secret inline. |
+| 64 | You called it wrongly. A usage error from the argument parser prints its message on stderr and may leave stdout empty even with `--json`, so read stderr. Fix the command. Never "fix" it by putting a secret inline. |
 | 65 | Bad data in `estate.yml`, an app file or the answers. Fix the named file; for changed answers on an existing instance use `init --update` only with the human's agreement. |
 | 69 | The host is unsupported or a prerequisite is missing. Install `git python3-venv python3-yaml` if that is the cause; otherwise tell the human. |
 | 70 | Internal error. Stop, read the log under `.sk-estate/runs/`, report it. |
