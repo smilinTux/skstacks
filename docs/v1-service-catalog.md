@@ -2,7 +2,7 @@
 
 v1 is the Docker Swarm + Ansible framework the current production clusters run
 on (see `v1/README.md` for the instance contract: inventory, vault layout,
-`/var/data` requirement). It grew from a handful of services to **31** across
+`/var/data` requirement). It grew from a handful of services to **40** across
 four tiers of work landing in quick succession, so this catalog is the single
 place to see what exists, what it needs, and how to deploy it.
 
@@ -54,6 +54,7 @@ tag yet.
 | [skgym](#skgym) | optional | openGym gym and body-weight tracker (passkeys, PWA) | openGym `1.4.5` api + web (upstream, digest-pinned) | skfence or skfenceha | `skgym[-env].<cluster>.<domain>` | `skgym-<env>/{data,backup}` | `SESSION_SECRET` | `INVITE_ONLY` (false), `SSO_MIDDLEWARE` (none), `DATA_NODE` (floating), `BACKUP_ENABLED` (true) | pending |
 | [skhome](#skhome) | optional | HomeCenter home/property/vehicle/health manager | HomeCenter `3.3.0` app (upstream, digest-pinned) | skfence or skfenceha; sksso for default `AUTH_MODE: sso` | `skhome[-env].<cluster>.<domain>` | `skhome-<env>/{data,backup}` | `AUTH_SECRET` | `AUTH_MODE` (sso), `DATA_NODE` (floating), `BACKUP_ENABLED` (true), `first_install_wait_seconds` (120) | pending |
 | [skhub](#skhub) | optional | Nextcloud file sync/collaboration | Nextcloud `31.0.14`, MariaDB `10.11.7` | skstor (only if `storage_backend: skstor`) | `skhub[-env].<cluster>.<domain>` | `skhub-<env>/{data,html,config}` | `nextcloud_admin_user/_password`, `mysql_*`, `CLUSTERNAME`, `DOMAIN` | `storage_backend` (local), `enable_collabora`/`enable_talk_hpb` (false) | pending |
+| [skinvoice](#skinvoice) | optional | Invoice Ninja invoicing, quotes, client portal and online payments for a service business (Elastic License 2.0, source-available) | Invoice Ninja `5.14.1` (official `invoiceninja-debian`), nginx `1.30.8`, MariaDB `12.3.3`, Redis `8.10.3` (all digest-pinned) | skfence or skfenceha; sksso for the portal tile, `SSO_MIDDLEWARE` or native OIDC | `skinvoice[-env].<cluster>.<domain>` (portal, payments, webhooks, API on a public router that never carries SSO) | `skinvoice-<env>/{public,storage,db,redis,backup}` | `APP_KEY`, `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `SSO_MIDDLEWARE` (none), `OIDC_*` (off), `MAIL_*` (off: mail is logged), `DATA_NODE` (floating), `BACKUP_ENABLED` (true) | pending |
 | [skmail](#skmail) | optional | Full SMTP/IMAP mail server | docker-mailserver `16.0.1` | skfence/skfenceha (for ACME cert) | host ports 25/587/465/143/993 | `skmail-<env>/docker-data/dms/{maildata,mailstate}` | `CLUSTERNAME`, `DOMAIN` | `DMS_VERSION` (16.0.1), Rspamd/ClamAV/Fail2ban (all on) | v2.19.0 |
 | [skmem-pg](#skmem-pg) | optional | Postgres 17 + pgvector + pg_search + AGE | Postgres 17 custom image `pg17-bm25-age` | none | internal only, no Traefik | `runtime/skmem-pg-<env>/postgres` | `skmem_pg_password` | `skmem_pg_default_agent`/`skmem_pg_graph` | v2.14.0 |
 | [skmesh](#skmesh) | optional | Netbird self-hosted WireGuard mesh VPN | netbird `0.83.2` (mgmt/signal/relay), dashboard `v2.98.0` | sksso (OIDC app) | `skmesh.<cluster>.<domain>` (path-routed) | `skmesh-<env>/database-dump` | `NETBIRD_*` secrets, `POSTGRES_PASSWORD`, `SSO_HOST_IP` | `DEPLOY_COTURN` (false) | v2.19.0 |
@@ -118,6 +119,8 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skstream.API_MIDDLEWARES` | `skstream[-env]-api` (everything except `/web`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
 | `sksso.API_MIDDLEWARES` | `sksso[-env]-server-api` (`/application/o/`, `/api/v3/`, `/-/`, `/.well-known/`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
 | `skhub.API_MIDDLEWARES` | `skhub-api` (OCS, `/remote.php/`, `/public.php/`, `/status.php`, `/.well-known/`, login flow v2, apps' `/api/`) | derived from the secure router's chain (`skhub,skhub-dav` kept) |
+| `skinvoice.TRAEFIK_MIDDLEWARES` | `skinvoice[-env]` (the admin web app; `SSO_MIDDLEWARE` is appended) | `default-no-error-pages@file` |
+| `skinvoice.PUBLIC_MIDDLEWARES` | `skinvoice[-env]-public` (`/client/`, `/payment_webhook/`, `/payments/`, `/api/`, static files; never SSO) | derived; forward auth is refused |
 | `skpulse.BYPASS_TRAEFIK_MIDDLEWARES`, `skpulse.METRICS_TRAEFIK_MIDDLEWARES` | `skpulse[-env]-public` (push, status pages, badges), `-metrics` | `TRAEFIK_MIDDLEWARES` with error pages removed |
 | `skrac.AGENT_TRAEFIK_MIDDLEWARES` | `skrac[-env]-agent` (MeshAgent paths) | `TRAEFIK_MIDDLEWARES` with error pages removed |
 
@@ -777,6 +780,49 @@ Nextcloud only reads `OBJECTSTORE_S3_*` on first install, so switching it on
 a running instance is **not supported**. See the
 [README](../v1/ansible/optional/skhub/README.md) for the full storage-backend
 matrix.
+
+### skinvoice
+
+[Invoice Ninja](https://github.com/invoiceninja/invoiceninja) v5: clients,
+quotes, invoices, recurring invoices with auto-bill, expenses, time, a
+client portal and online payments through Stripe, PayPal, GoCardless,
+Mollie and about twenty other gateways. Official `invoiceninja-debian`
+image (php-fpm, two queue workers, the scheduler, Chrome for PDFs), an
+nginx web service, MariaDB, Redis and a nightly backup sidecar, all
+digest-pinned. **License**: Elastic License 2.0, source-available: free to
+self-host for your own business with every feature, but not to offer to
+third parties as a hosted or managed service; removing the "Powered by
+Invoice Ninja" branding from client pages and PDFs is a paid white-label
+license (USD 40 per year). Not to be confused with skpayment, the Stripe
+subscription gateway for the estate's own apps.
+
+**Prerequisites**: skfence or skfenceha (Traefik). sksso only for the
+portal tile, `SSO_MIDDLEWARE` or native OIDC sign-in.
+
+**Minimal vault snippet**:
+
+```yaml
+skinvoice:
+  APP_KEY: "base64:<openssl rand -base64 32>"
+  DB_PASSWORD: "<openssl rand -hex 24>"
+  DB_ROOT_PASSWORD: "<openssl rand -hex 24>"
+  ADMIN_EMAIL: "you@example.com"
+  ADMIN_PASSWORD: "<at least 12 characters>"
+  MAIL_HOST: "smtp.example.com"   # optional; without it mail is only logged
+```
+
+**Deploy**: `deploy_skinvoice-<env>.yml`, standard invocation. The first
+start migrates, seeds and creates the admin before it answers (minutes).
+
+**Health check**: `curl -s https://skinvoice.<cluster>.<domain>/health`.
+
+**Gotchas**: never change `APP_KEY` (it encrypts the gateway credentials).
+The client portal, payment pages, gateway webhooks and `/api/` (which the
+admin web app and the mobile apps use) are on `skinvoice[-env]-public` and
+never behind forward auth; the deploy refuses it. Use native OIDC
+(`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`) for single sign-on.
+See the [README](../v1/ansible/optional/skinvoice/README.md) and
+[SOP](../v1/ansible/optional/skinvoice/SOP.md).
 
 ### skmail
 

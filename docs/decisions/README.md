@@ -72,7 +72,7 @@ appears), **retired** (the role was removed; the record says why).
 
 | Slot | Service | Pick | Runner-up | Status | Record |
 |---|---|---|---|---|---|
-| Invoicing and client billing | skinvoice | Invoice Ninja | InvoiceShelf | chosen, role pending | [skinvoice](./skinvoice.md) |
+| Invoicing and client billing | skinvoice | Invoice Ninja | InvoiceShelf | built | [skinvoice](./skinvoice.md) |
 | Business intelligence dashboards | skinsight | Metabase | Apache Superset | evaluated, not built | [skinsight](./skinsight.md) |
 | Subscription payments gateway | skpayment | in-house (Stripe) | Lago | built | [skpayment](./skpayment.md) |
 

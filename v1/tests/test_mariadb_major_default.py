@@ -12,6 +12,7 @@ from image_pins import is_pinned
 ANSIBLE = pathlib.Path(__file__).resolve().parents[1] / "ansible/optional"
 SKBOOK = ANSIBLE / "skbook/src/config/skbook"
 SKHUB = ANSIBLE / "skhub/src/config/skhub"
+SKINVOICE = ANSIBLE / "skinvoice/src/config/skinvoice"
 
 
 def _render(path, **ctx):
@@ -91,3 +92,31 @@ def test_db_memory_limit_is_a_knob():
     assert db() == "2G"
     assert db(DB_MEMORY_LIMIT="") == "2G"
     assert db(DB_MEMORY_LIMIT="3G") == "3G"
+
+
+def _skinvoice_services(**skinvoice):
+    base = {"CLUSTERNAME": "c", "DOMAIN": "example.com"}
+    out = _render(SKINVOICE / "skinvoice.yml.j2", app="skinvoice", env="prod", skinvoice=dict(base, **skinvoice))
+    return yaml.safe_load(out)["services"]
+
+
+def test_skinvoice_db_and_backup_default_to_12_3_pinned():
+    svc = _skinvoice_services()
+    assert is_pinned(svc["db"]["image"], "mariadb", "12.3.")
+    assert svc["backup"]["image"] == svc["db"]["image"]
+
+
+def test_skinvoice_image_pin_keeps_an_older_major_for_db_and_backup():
+    svc = _skinvoice_services(MARIADB_IMAGE="mariadb:10.11")
+    assert svc["db"]["image"] == svc["backup"]["image"] == "mariadb:10.11"
+
+
+def test_skinvoice_env_enables_auto_upgrade():
+    skinvoice = {"DB_ROOT_PASSWORD": "r", "DB_PASSWORD": "p"}
+    assert "MARIADB_AUTO_UPGRADE=1" in _render(SKINVOICE / "skinvoice-db.env.j2", app="skinvoice", env="prod", skinvoice=skinvoice)
+
+
+def test_skinvoice_db_stop_grace_period_default_and_knob():
+    assert _skinvoice_services()["db"]["stop_grace_period"] == "120s"
+    assert _skinvoice_services(DB_STOP_GRACE_PERIOD="")["db"]["stop_grace_period"] == "120s"
+    assert _skinvoice_services(DB_STOP_GRACE_PERIOD="300s")["db"]["stop_grace_period"] == "300s"

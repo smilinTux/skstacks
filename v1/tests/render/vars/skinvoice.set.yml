@@ -1,0 +1,57 @@
+# The "set" pass: every optional knob set, fake values only.
+skinvoice:
+  CLOUDFLARED: true
+  HOSTNAME: invoices.example.test
+  IMAGE: "registry.example.test/invoiceninja-debian:5.14.1@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  WEB_IMAGE: "registry.example.test/nginx:1.30.8-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  MARIADB_IMAGE: "registry.example.test/mariadb:12.3.3@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+  REDIS_IMAGE: "registry.example.test/redis:8.10.3-alpine@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+  DATA_NODE: render-node-1
+  DATA_PATH: /srv/skinvoice-render
+  PLACEMENT_CONSTRAINTS: ["node.role == worker", "node.labels.skinvoice == true"]
+  WEB_REPLICAS: 2
+  TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"
+  SSO_MIDDLEWARE: "authentik@file"
+  PUBLIC_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"
+  PUBLIC_PATHS_EXTRA: ["/webcron"]
+  TLS_OPTIONS: "modern@file"
+  DB_DATABASE: invoices
+  DB_USER: invoices
+  REQUIRE_HTTPS: false
+  TRUSTED_PROXIES: "172.16.0.0/12"
+  UPLOAD_MAX_SIZE: "50M"
+  MAIL_HOST: smtp.example.test
+  MAIL_PORT: 465
+  MAIL_USERNAME: billing@example.test
+  MAIL_PASSWORD: example-mail-password-not-a-secret
+  MAIL_ENCRYPTION: ssl
+  MAIL_FROM_ADDRESS: billing@example.test
+  MAIL_FROM_NAME: "Example Services LLC"
+  OIDC_ISSUER: "https://sso.example.test/application/o/skinvoice"
+  OIDC_CLIENT_ID: skinvoice
+  OIDC_CLIENT_SECRET: example-oidc-client-secret-not-a-secret
+  OIDC_SCOPES: "openid profile email"
+  OIDC_PROVIDER_LABEL: "Example SSO"
+  OIDC_AUTO: true
+  BACKUP_ENABLED: true
+  BACKUP_TIME: "04:15"
+  BACKUP_TZ: "Europe/Zurich"
+  BACKUP_KEEP_DAYS: 30
+  APP_CPUS: "4.00"
+  APP_MEMORY_LIMIT: "3072M"
+  APP_MEMORY_RESERVATION: "768M"
+  WEB_CPUS: "1.00"
+  WEB_MEMORY_LIMIT: "128M"
+  DB_CPUS: "2.00"
+  DB_MEMORY_LIMIT: "2048M"
+  DB_STOP_GRACE_PERIOD: "300s"
+  HEALTH_CHECK_START_PERIOD: "900s"
+  AUTHENTIK_TILE: true
+  AUTHENTIK_TILE_SLUG: skinvoice
+  AUTHENTIK_TILE_NAME: "Invoices"
+  AUTHENTIK_TILE_GROUP: billing
+  AUTHENTIK_TILE_ICON: "fa://fa-file-invoice-dollar"
+  AUTHENTIK_TILE_OPEN_IN_NEW_TAB: false
+  AUTHENTIK_TILE_DESCRIPTION: "Invoices, quotes and client payments"
+  extra_env:
+    NORDIGEN_SECRET_ID: example-nordigen-id

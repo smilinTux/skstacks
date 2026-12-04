@@ -1,0 +1,59 @@
+# skinvoice nginx site ({{ env }}): the stock Laravel nginx site from the
+# Laravel deployment docs, with the buffer, gzip and .mjs settings Invoice
+# Ninja's own images use. Serves public/ (and public/storage, a link into
+# storage/app/public) and passes PHP to the app service. Rendered by the
+# deploy; no secrets.
+client_max_body_size {{ skinvoice.UPLOAD_MAX_SIZE | default('20M', true) }};
+client_body_buffer_size 10M;
+server_tokens off;
+fastcgi_buffers 32 16K;
+gzip on;
+gzip_comp_level 2;
+gzip_min_length 1M;
+gzip_proxied any;
+gzip_types *;
+# The Flutter web app loads main.dart.mjs as a module, which a browser
+# refuses unless it has a JavaScript type.
+types { text/javascript mjs; }
+
+server {
+    listen 8080 default_server;
+    server_name _;
+    root /var/www/html/public;
+
+    add_header X-Frame-Options "SAMEORIGIN";
+    add_header X-Content-Type-Options "nosniff";
+
+    index index.php;
+    charset utf-8;
+
+    # Swarm's DNS, re-resolved: nginx starts even while the app task is
+    # still being scheduled, and follows it when it moves.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $skinvoice_app app:9000;
+
+    location = /nginx-health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location = /favicon.ico { access_log off; log_not_found off; }
+    location = /robots.txt  { access_log off; log_not_found off; }
+
+    error_page 404 /index.php;
+
+    location ~ \.php$ {
+        fastcgi_pass $skinvoice_app;
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        include fastcgi_params;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}

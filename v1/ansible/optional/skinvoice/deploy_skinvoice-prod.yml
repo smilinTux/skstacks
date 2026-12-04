@@ -1,0 +1,491 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+---
+# skinvoice: Invoice Ninja v5 (invoices, quotes, client portal, online
+# payments; upstream github.com/invoiceninja/invoiceninja, Elastic License 2.0,
+# source-available, see README.md "License") behind skfence/skfenceha.
+# Services, all pinned by digest: `app` (the official invoiceninja-debian
+# image: php-fpm, two queue workers and the scheduler under supervisord, plus
+# Chrome for PDFs; exactly ONE replica), `web` (nginx serving public/ and
+# passing PHP to app:9000), `db` (MariaDB), `redis` (queue, cache, sessions)
+# and `backup` (nightly database dump plus a storage archive). Opt-in:
+# nothing renders unless this playbook runs. See README.md and SOP.md.
+- import_playbook: ../../shared/meta/skstack-header.yml
+
+# Step 1: Select manager node with failover
+# Run on all hosts to ensure it executes even with -l limit
+- hosts: all
+  gather_facts: false
+  connection: local
+  run_once: true
+  tasks:
+    - name: Select manager node from manager group
+      import_tasks: ../../shared/tasks/select_manager_node.yml
+      vars:
+        target_group: "{{ target_manager_group | default('swarm_managers') }}"
+
+# Step 2: Deploy to selected manager
+- hosts: selected_manager_group
+  become: true
+  vars:
+    app: skinvoice
+    env: prod
+    service_name: skinvoice
+    service_type: optional
+    # Invoice Ninja 5.14.1 (invoiceninja/invoiceninja-debian, linux/amd64 and
+    # arm64), nginx 1.30 stable, MariaDB 12.3 LTS, Redis 8.10. The compose
+    # template writes the same literals so v1/scripts/list_images.py sees the
+    # pins; test_skinvoice_render.py keeps the two equal.
+    ski_default_app_image: "invoiceninja/invoiceninja-debian:5.14.1@sha256:e1b63474b7d95268eb82430b78d759ca5872e8cf626d15cbb76e5d078c577f7f"
+    ski_default_web_image: "nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
+    ski_default_db_image: "mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed"
+    ski_default_redis_image: "redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3"
+    # What a client, a payment gateway or an app must reach without an SSO
+    # session (README.md "What stays public"). Path() entries match exactly,
+    # PathPrefix() entries end in "/".
+    ski_public_exact: ["/client", "/vendors", "/set_password", "/error", "/health", "/favicon.ico", "/favicon.png"]
+    ski_public_prefixes:
+      - /client/
+      - /vendor/
+      - /api/
+      - /payment_webhook/
+      - /payment_notification_webhook/
+      - /payments/
+      - /livewire/
+      - /documents/
+      - /storage/
+      - /build/
+      - /images/
+      - /css/
+      - /js/
+      - /gateway-card-images/
+      - /checkout/
+      - /mollie/
+      - /gocardless/
+      - /stripe/
+      - /square/
+      - /nordigen/
+      - /yodlee/
+      - /.well-known/
+      - /auth/
+      - /app/
+  pre_tasks:
+    - name: Select vault file based on domain and cluster
+      import_tasks: ../../shared/tasks/select_vault_file.yml
+
+    - name: Load vault file
+      include_vars: "{{ vault_file_path }}"
+      when: vault_file_path is defined
+
+    - name: Collect the skinvoice secrets the vault does not set
+      # Only key NAMES are collected, never a value. No literal default
+      # exists for any of them: a framework default would be the same public
+      # value on every instance that forgot to set it.
+      set_fact:
+        ski_missing: >-
+          {{ ['APP_KEY', 'DB_PASSWORD', 'DB_ROOT_PASSWORD', 'ADMIN_EMAIL', 'ADMIN_PASSWORD']
+             | reject('in', ((skinvoice | default({}, true)) if (skinvoice | default({}, true)) is mapping else {})
+                            | dict2items | selectattr('value') | map(attribute='key') | list)
+             | map('regex_replace', '^', 'skinvoice.') | list }}
+      tags: [config]
+
+    - name: Fail closed when a required skinvoice secret is missing
+      assert:
+        that:
+          - ski_missing | length == 0
+        fail_msg: >-
+          ERROR: {{ ski_missing | join(', ') }} must be set in the skinvoice
+          vault block (no defaults exist for secrets). APP_KEY: `echo
+          "base64:$(openssl rand -base64 32)"`; DB_PASSWORD, DB_ROOT_PASSWORD:
+          `openssl rand -hex 24`; ADMIN_EMAIL and ADMIN_PASSWORD (at least 12
+          characters) become the first Invoice Ninja admin on the first
+          deploy. See README.md "Configuration (vault)".
+        quiet: true
+      tags: [config]
+
+    - name: Validate the APP_KEY, the initial admin and the OIDC block
+      # The messages name the key, never the value.
+      assert:
+        that:
+          - skinvoice.APP_KEY | string is match('^base64:[A-Za-z0-9+/]{43}=$')
+          - skinvoice.ADMIN_EMAIL | string is match('^[^@\s]+@[^@\s]+$')
+          - skinvoice.ADMIN_PASSWORD | string | length >= 12
+          - >-
+            [skinvoice.OIDC_ISSUER | default('', true), skinvoice.OIDC_CLIENT_ID | default('', true),
+             skinvoice.OIDC_CLIENT_SECRET | default('', true)] | select | list | length in [0, 3]
+        fail_msg: >-
+          ERROR: the skinvoice vault block is invalid. skinvoice.APP_KEY must be a
+          Laravel key, "base64:" followed by 32 random bytes in base64 (`echo
+          "base64:$(openssl rand -base64 32)"`); skinvoice.ADMIN_EMAIL must be an
+          email address; skinvoice.ADMIN_PASSWORD must be at least 12
+          characters; OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are set
+          together or not at all.
+        quiet: true
+      tags: [config]
+
+    - name: Validate skinvoice.BACKUP_TIME (HH:MM, 24-hour)
+      assert:
+        that:
+          - (skinvoice.BACKUP_TIME | default('02:30', true) | string) is match('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        fail_msg: >-
+          ERROR: skinvoice.BACKUP_TIME must be 24-hour 'HH:MM', e.g. '02:30'.
+        quiet: true
+      tags: [config]
+
+    - name: Check skinvoice.BACKUP_TZ is a known IANA time zone (control node /usr/share/zoneinfo)
+      stat:
+        path: "/usr/share/zoneinfo/{{ skinvoice.BACKUP_TZ | default('UTC', true) }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: _ski_backup_tz_check
+      tags: [config]
+
+    - name: Validate skinvoice.BACKUP_TZ is a known IANA time zone
+      assert:
+        that:
+          - _ski_backup_tz_check.stat.exists
+        fail_msg: >-
+          ERROR: skinvoice.BACKUP_TZ '{{ skinvoice.BACKUP_TZ | default('UTC', true) }}'
+          is not a known IANA time zone (checked /usr/share/zoneinfo on the
+          control node).
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the skinvoice settings
+      set_fact:
+        ski_base_domain: "{{ skinvoice.DOMAIN | default(domain) if skinvoice.CLOUDFLARED | default(false) | bool else (skinvoice.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skinvoice.DOMAIN | default(domain)) }}"
+        ski_app_image: "{{ skinvoice.IMAGE | default(ski_default_app_image, true) }}"
+        ski_web_image: "{{ skinvoice.WEB_IMAGE | default(ski_default_web_image, true) }}"
+        ski_db_image: "{{ skinvoice.MARIADB_IMAGE | default(ski_default_db_image, true) }}"
+        ski_redis_image: "{{ skinvoice.REDIS_IMAGE | default(ski_default_redis_image, true) }}"
+        ski_data_path: "{{ skinvoice.DATA_PATH | default('/var/data/' + app + '-' + env, true) | regex_replace('/+$', '') }}"
+        ski_data_node: "{{ skinvoice.DATA_NODE | default('', true) | string }}"
+        ski_backup_enabled: "{{ skinvoice.BACKUP_ENABLED | default(true) | bool }}"
+        # default-no-error-pages@file: skfenceha's error-pages middleware would
+        # replace Invoice Ninja's JSON errors (422 validation, 401, 403) and
+        # Livewire responses with an HTML page.
+        ski_middlewares: "{{ skinvoice.TRAEFIK_MIDDLEWARES | default('default-no-error-pages@file', true) | string }}"
+        # Default none: Invoice Ninja has its own login (and native OIDC, see
+        # OIDC_*). Set to put the admin web app behind forward auth; the
+        # public router never carries it.
+        ski_sso_middleware: "{{ skinvoice.SSO_MIDDLEWARE | default('', true) | string }}"
+        ski_tls_options: "{{ skinvoice.TLS_OPTIONS | default('none', true) }}"
+        ski_router: "skinvoice{{ '' if env == 'prod' else '-' + env }}"
+        ski_public_paths_extra: "{{ skinvoice.PUBLIC_PATHS_EXTRA | default([], true) }}"
+      tags: [config]
+
+    - name: Resolve the public host and the public router's chain
+      # The public router gets the admin chain with each error-pages-bearing
+      # chain swapped for its no-error-pages form (same swap as the other
+      # roles' -api routers, docs/v1-service-catalog.md "API routers"), and
+      # never the SSO middleware. PUBLIC_MIDDLEWARES replaces it whole.
+      vars:
+        _swap:
+          default@file: default-no-error-pages@file
+          default-no-crowdsec@file: default-no-error-pages@file
+          upload-chain@file: large-upload-buffering@file,default-security-headers@file
+          upload-chain-no-crowdsec@file: large-upload-buffering@file,default-security-headers@file
+          error-pages@file: ""
+          error-pages-all@file: ""
+      set_fact:
+        ski_host: "{{ skinvoice.HOSTNAME | default('skinvoice' + ('' if env == 'prod' else '-' + env) + '.' + ski_base_domain, true) }}"
+        ski_data_backup_path: "{{ ski_data_path }}/backup"
+        ski_public_rule: >-
+          {%- set _r = [] -%}
+          {%- for _p in ski_public_exact -%}{%- set _ = _r.append('Path(`' ~ _p ~ '`)') -%}{%- endfor -%}
+          {%- for _p in ski_public_prefixes + ski_public_paths_extra -%}{%- set _ = _r.append('PathPrefix(`' ~ _p ~ '`)') -%}{%- endfor -%}
+          {{ _r | join(' || ') }}
+        ski_public_middlewares: >-
+          {%- set _out = [] -%}
+          {%- for _m in ski_middlewares.split(',') -%}
+          {%- set _s = _swap.get(_m | trim, _m | trim) -%}
+          {%- if _s -%}{%- set _ = _out.append(_s) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ skinvoice.PUBLIC_MIDDLEWARES | default((_out | join(',')).split(',') | unique | join(','), true) | string | trim }}
+      tags: [config]
+
+    - name: Validate the image pins and the public host
+      assert:
+        that:
+          - "'@sha256:' in ski_app_image"
+          - "'@sha256:' in ski_web_image"
+          - "'@sha256:' in ski_db_image"
+          - "'@sha256:' in ski_redis_image"
+          - ski_host is match('^[A-Za-z0-9][A-Za-z0-9.-]*$')
+          - (skinvoice.WEB_REPLICAS | default(1) | int) >= 1
+          - ski_public_paths_extra | reject('match', '^/[A-Za-z0-9._~/-]*$') | list | length == 0
+        fail_msg: >-
+          ERROR: skinvoice.IMAGE, WEB_IMAGE, MARIADB_IMAGE and REDIS_IMAGE must be
+          pinned by digest (@sha256:), HOSTNAME (or CLUSTERNAME/DOMAIN) must be a
+          plain host name, WEB_REPLICAS at least 1 and every
+          PUBLIC_PATHS_EXTRA entry a path starting with "/". IMAGE is {{ ski_app_image }},
+          WEB_IMAGE is {{ ski_web_image }}, MARIADB_IMAGE is {{ ski_db_image }},
+          REDIS_IMAGE is {{ ski_redis_image }}, host is {{ ski_host }}.
+        quiet: true
+      tags: [config]
+
+    - name: Collect contradictory routing settings
+      # Only middleware names are collected, never a vault value.
+      set_fact:
+        ski_route_conflicts: >-
+          {{ (['TRAEFIK_MIDDLEWARES carries forward auth (' ~ ski_middlewares ~ '): it would put the client portal, the payment webhooks and the API behind SSO; set SSO_MIDDLEWARE instead, it guards the admin web app only']
+                if ('authentik' in ski_middlewares | lower) or (ski_sso_middleware | length > 0 and ski_sso_middleware in ski_middlewares.split(',')) else [])
+             + (['PUBLIC_MIDDLEWARES carries forward auth (' ~ ski_public_middlewares ~ '): clients, payment gateways and the apps cannot sign in to SSO']
+                if ('authentik' in ski_public_middlewares | lower) or (ski_sso_middleware | length > 0 and ski_sso_middleware in ski_public_middlewares.split(',')) else []) }}
+      tags: [config]
+
+    - name: Refuse contradictory routing settings
+      assert:
+        that:
+          - ski_route_conflicts | length == 0
+        fail_msg: >-
+          ERROR: the skinvoice vault block contradicts itself: {{ ski_route_conflicts | join('; ') }}.
+          See README.md "What stays public".
+        quiet: true
+      tags: [config]
+
+    - name: Fail closed on a local data path without a pinned data node
+      # A path outside /var/data is local disk on one node: without DATA_NODE
+      # swarm may reschedule the app or the database onto an empty directory
+      # (every invoice gone, a fresh admin seeded). Same rule as skgym.
+      assert:
+        that:
+          - (ski_data_node | length > 0) or ski_data_path.startswith('/var/data/')
+        fail_msg: >-
+          skinvoice.DATA_PATH points at local disk ({{ ski_data_path }}) but
+          skinvoice.DATA_NODE is empty. Set DATA_NODE to the node holding the data.
+        quiet: true
+      tags: [config]
+
+    - name: Resolve the portal tile access (who sees the tile)
+      # docs/design/sso-app-access-provisioning.md 4.8: one resolution, before
+      # anything renders. Default mode admin-only (skadmin); skinvoice.SSO_*
+      # overrides it. forward_auth is true when SSO_MIDDLEWARE puts Authentik
+      # in front of the admin web app, so the resolver can refuse a mode the
+      # catch-all forward-auth provider would not enforce.
+      include_tasks: ../../shared/tasks/sso_access_resolve.yml
+      vars:
+        sso_access_slug: "{{ skinvoice.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+        sso_access_cfg: "{{ skinvoice }}"
+        sso_access_legacy_groups: "{{ [skinvoice.AUTHENTIK_TILE_GROUP | default('', true)] }}"
+        sso_access_forward_auth: "{{ 'authentik' in ski_sso_middleware }}"
+      tags:
+        - config
+        - authentik
+
+    - name: Define network variables from vault (idempotent network creation)
+      # Subnets reserved for skinvoice: 172.16.109.0/24 (prod), .110
+      # (staging), .111 (dev); cloud-public-<env> is shared. Override with the
+      # flat per-env skinvoice_<env>_networks (catalog naming convention).
+      set_fact:
+        app_networks: "{{ skinvoice_prod_networks | default([
+          { 'name': 'skinvoice-prod', 'subnet': '172.16.109.0/24', 'driver': 'overlay', 'attachable': true },
+          { 'name': 'cloud-public-prod', 'subnet': '172.16.200.0/24', 'driver': 'overlay', 'attachable': true }
+        ]) }}"
+      tags: [networks, config]
+
+  tasks:
+    - name: Deploying {{ app }}
+      debug:
+        msg: Running SKStacks deploy {{ app }} scripts...
+
+    - name: Create the {{ app }} directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /var/data/{{ app }}-{{ env }}
+        - /var/data/{{ app }}-{{ env }}/bin
+        - /var/data/config/{{ app }}-{{ env }}
+        - /var/data/config/{{ app }}-{{ env }}/nginx
+
+    - name: Create the {{ app }} data directories on shared storage (not recursive)
+      # public/ and storage/ are chowned to www-data by the image's own init
+      # script on every start; db/ and redis/ by their images. backup/ holds
+      # every invoice and client record: root only.
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ ski_data_path }}", mode: '0755' }
+        - { path: "{{ ski_data_path }}/public", mode: '0755' }
+        - { path: "{{ ski_data_path }}/storage", mode: '0755' }
+        - { path: "{{ ski_data_path }}/db", mode: '0755' }
+        - { path: "{{ ski_data_path }}/redis", mode: '0755' }
+        - { path: "{{ ski_data_backup_path }}", mode: '0700' }
+      when: item.path.startswith('/var/data/')
+
+    - name: Create the {{ app }} local data directories on the data node (not recursive)
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ ski_data_path }}", mode: '0755' }
+        - { path: "{{ ski_data_path }}/public", mode: '0755' }
+        - { path: "{{ ski_data_path }}/storage", mode: '0755' }
+        - { path: "{{ ski_data_path }}/db", mode: '0755' }
+        - { path: "{{ ski_data_path }}/redis", mode: '0755' }
+        - { path: "{{ ski_data_backup_path }}", mode: '0700' }
+      when: not item.path.startswith('/var/data/')
+      # Ansible templates delegate_to before it evaluates when, so it must
+      # render with DATA_NODE unset too (the guard above requires DATA_NODE
+      # whenever this task actually runs).
+      delegate_to: "{{ skinvoice.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Install the backup script
+      # Copied verbatim (bash, run by the backup sidecar in the MariaDB
+      # image): no Jinja in it.
+      copy:
+        src: "{{ playbook_dir }}/src/{{ app }}/skinvoice-backup"
+        dest: "/var/data/{{ app }}-{{ env }}/bin/skinvoice-backup"
+        owner: root
+        group: root
+        mode: '0755'
+      register: ski_backup_script
+      tags: [templates]
+
+    - name: Process the skinvoice env files (root only)
+      # APP_KEY, the database passwords, the first admin, SMTP and OIDC
+      # secrets: 0600, read by the docker daemon (env_file), never mounted.
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item }}.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ item }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop:
+        - skinvoice.env
+        - skinvoice-db.env
+        - skinvoice-backup.env
+      register: ski_env_files
+      tags: [templates]
+
+    - name: Process the nginx site config
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/nginx.conf.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/nginx/default.conf"
+        owner: root
+        group: root
+        mode: '0644'
+      register: ski_nginx_conf
+      tags: [templates]
+
+    - name: Process {{ app }} shell env
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.sh.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env"
+        owner: root
+        group: root
+        mode: '0640'
+      tags: [templates]
+
+    - name: Process {{ app }} Docker Compose template
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0644'
+      tags: [compose]
+
+    - name: Create docker-compose.yml symlink
+      file:
+        src: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        dest: "/var/data/config/{{ app }}-{{ env }}/docker-compose.yml"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [compose]
+
+    - name: Process deploy script template
+      template:
+        src: "{{ playbook_dir }}/src/{{ app }}/deploy.j2"
+        dest: "/var/data/{{ app }}-{{ env }}/deploy"
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [deploy-script]
+
+    - name: Create {{ app }} control script symlink
+      file:
+        src: "/var/data/{{ app }}-{{ env }}/deploy"
+        dest: "/var/data/deploy_{{ app }}-{{ env }}"
+        force: yes
+        owner: root
+        group: root
+        state: link
+      tags: [deploy-script]
+
+    - name: Ensure overlay networks exist from app_networks variable
+      include_tasks: ../../shared/tasks/create_networks.yml
+      tags: [networks]
+
+    - name: Pre-pull the stack images (a registry refusal must not take a running service down)
+      include_tasks:
+        file: ../../shared/tasks/prepull_images.yml
+        apply:
+          tags:
+            - deploy
+            - prepull
+      tags:
+        - deploy
+        - prepull
+
+    - name: Deploy {{ app }} stack
+      # The env files, the nginx config and the backup script are env_file /
+      # bind mounts: a changed file alone does not change the service spec, so
+      # the deploy script restarts the services that read them when the play
+      # changed one.
+      shell: |
+        cd /var/data/{{ app }}-{{ env }}
+        RESTART_APP={{ '1' if (ski_env_files.results | default([]) | selectattr('item', 'equalto', 'skinvoice.env') | selectattr('changed') | list | length > 0) else '0' }} RESTART_DB={{ '1' if (ski_env_files.results | default([]) | selectattr('item', 'equalto', 'skinvoice-db.env') | selectattr('changed') | list | length > 0) else '0' }} RESTART_WEB={{ '1' if ski_nginx_conf is changed else '0' }} RESTART_BACKUP={{ '1' if (ski_backup_script is changed or (ski_env_files.results | default([]) | selectattr('item', 'equalto', 'skinvoice-backup.env') | selectattr('changed') | list | length > 0)) else '0' }} ./deploy
+      register: deploy_output
+      tags: [deploy]
+
+    - name: Show deploy output
+      debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Create or update the skinvoice portal tile in Authentik
+      # On by default (AUTHENTIK_TILE: true); opt out per instance with
+      # AUTHENTIK_TILE: false. A bookmark tile for the admin web app, bound to
+      # the groups sso_access resolved, with no provider. See
+      # shared/tasks/authentik_portal_tile.yml.
+      include_tasks: ../../shared/tasks/authentik_portal_tile.yml
+      vars:
+        portal_tile:
+          enabled: "{{ skinvoice.AUTHENTIK_TILE | default(true) | bool }}"
+          slug: "{{ skinvoice.AUTHENTIK_TILE_SLUG | default(app, true) }}"
+          name: "{{ skinvoice.AUTHENTIK_TILE_NAME | default('SKInvoice (Invoice Ninja)', true) }}"
+          launch_url: "https://{{ ski_host }}"
+          access: "{{ sso_access }}"
+          icon: "{{ skinvoice.AUTHENTIK_TILE_ICON | default('fa://fa-file-invoice-dollar', true) }}"
+          open_in_new_tab: "{{ skinvoice.AUTHENTIK_TILE_OPEN_IN_NEW_TAB | default(true) | bool }}"
+          description: "{{ skinvoice.AUTHENTIK_TILE_DESCRIPTION | default('', true) }}"
+      tags:
+        - config
+        - authentik

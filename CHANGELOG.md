@@ -95,6 +95,35 @@ Each entry says what an instance must do, if anything.
   first deploy or an unchanged config rolls nothing.
 - **Instance action**: none. The next sknet deploy that changes the Akvorado config does the roll.
 
+### skinvoice: new optional role, Invoice Ninja v5 invoicing, quotes, client portal and payments
+
+- New role `v1/ansible/optional/skinvoice/`: Invoice Ninja **5.14.1** (official
+  `invoiceninja/invoiceninja-debian`, php-fpm with two queue workers, the scheduler and Chrome
+  for PDFs), nginx `1.30.8-alpine`, MariaDB `12.3.3` (with the shared tc.log guard), Redis
+  `8.10.3-alpine` and a nightly backup sidecar (verified `mariadb-dump` plus a storage
+  archive, retention only after a good run), every image pinned by tag and digest. State is
+  bind-mounted under `/var/data/skinvoice-<env>/`. Networks `172.16.109.0/24` (prod),
+  `.110` (staging), `.111` (dev).
+- `APP_KEY`, `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` come from
+  the vault and the deploy fails closed, naming the key, when one is missing or malformed.
+  Secrets are written only to root-only env files.
+- Two routers: `skinvoice[-env]` (the admin web app; `TRAEFIK_MIDDLEWARES`, optional
+  `SSO_MIDDLEWARE`) and `skinvoice[-env]-public` (client portal, payment pages, gateway
+  webhooks, `/api/`, static files), which never carries forward auth or error pages; the
+  deploy refuses forward auth there. Native OIDC sign-in (`OIDC_*`) is supported; optional
+  SMTP (`MAIL_*`); Authentik portal tile.
+- License: Invoice Ninja is Elastic License 2.0 (source-available). Free to self-host for your
+  own business with every feature; not to be offered to third parties as a hosted or managed
+  service; white-label (removing its branding from client pages and PDFs) is a paid license,
+  USD 40 per year. Decision record: `docs/decisions/skinvoice.md`.
+- Tests: `v1/tests/test_skinvoice_render.py` (real Ansible render, every env, every guard,
+  every public path against the router rules), `v1/tests/test_skinvoice_backup.py`, and
+  skinvoice added to the MariaDB tc.log, MariaDB major and error-pages guards.
+  **Instance action**: none for an instance that does not deploy it. To adopt: add a
+  `skinvoice` vault block (README "Configuration (vault)"), deploy
+  `deploy_skinvoice-<env>.yml`, sign in with `ADMIN_EMAIL`, then set up the company, a
+  payment gateway and email in the app. Read the license section first.
+
 ## skstacks-v2.26.38 - 2026-11-29
 
 ### skrac: MeshCentral 1.3.1 to 1.3.2 (security fixes)

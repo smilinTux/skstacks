@@ -1,0 +1,307 @@
+# Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+version: '3.8'
+
+# skinvoice: Invoice Ninja v5, upstream images pinned by digest (README.md).
+#   app     invoiceninja-debian: php-fpm on :9000, two queue workers and the
+#           Laravel scheduler under supervisord, Chrome for PDFs (snappdf).
+#           Exactly one replica: the scheduler and the first-run migrations
+#           must never run twice.
+#   web     nginx: serves public/ (and public/storage) and passes PHP to
+#           app:9000. The only service on the Traefik network.
+#   db      MariaDB, datadir bind-mounted from DATA_PATH/db.
+#   redis   queue, cache and sessions (AOF on, so queued mail survives a
+#           restart), from DATA_PATH/redis.
+#   backup  nightly database dump plus an archive of storage/ into
+#           DATA_PATH/backup (src/skinvoice/skinvoice-backup).
+{% set data = ski_data_path | default('/var/data/' ~ app ~ '-' ~ env, true) %}
+{% set data_node = ski_data_node | default('', true) %}
+{% set constraints = (skinvoice.PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true)) + (['node.hostname == ' + data_node] if data_node else []) %}
+{% set router = ski_router | default('skinvoice', true) %}
+{% set host = ski_host | default('skinvoice.' ~ cluster_name ~ '.' ~ domain, true) %}
+{% set tls_options = ski_tls_options | default('none', true) %}
+{% set public_rule = ski_public_rule | default('PathPrefix(`/client/`) || PathPrefix(`/api/`) || PathPrefix(`/payment_webhook/`)', true) %}
+
+networks:
+  cloud-public-{{ env }}:
+    external: true
+  skinvoice-{{ env }}:
+    external: true
+
+services:
+  app:
+    # Default = ski_default_app_image in the playbook (a test keeps them equal).
+    image: {{ skinvoice.IMAGE | default('invoiceninja/invoiceninja-debian:5.14.1@sha256:e1b63474b7d95268eb82430b78d759ca5872e8cf626d15cbb76e5d078c577f7f', true) }}
+    env_file:
+      - /var/data/config/skinvoice-{{ env }}/skinvoice.env
+    volumes:
+      - {{ data }}/public:/var/www/html/public
+      - {{ data }}/storage:/var/www/html/storage
+    # The image's init script migrates, seeds and creates the first admin
+    # before supervisord starts: a long start_period keeps a slow first run
+    # from being killed half way. /health is the image's own probe.
+    healthcheck:
+      test: ["CMD-SHELL", "REMOTE_ADDR=127.0.0.1 REQUEST_URI=/health REQUEST_METHOD=GET SCRIPT_FILENAME=/var/www/html/public/index.php cgi-fcgi -bind -connect 127.0.0.1:9000 | grep -q 'API is healthy'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: {{ skinvoice.HEALTH_CHECK_START_PERIOD | default('600s', true) }}
+    # Room for a queue worker to finish the job it holds (a PDF, a mail).
+    stop_grace_period: 120s
+    networks:
+      - skinvoice-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 1
+      # stop-first: two app tasks would run the scheduler (recurring invoices,
+      # reminders) twice.
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skinvoice.APP_CPUS | default("2.00", true) }}'
+          memory: {{ skinvoice.APP_MEMORY_LIMIT | default("2048M", true) }}
+        reservations:
+          memory: {{ skinvoice.APP_MEMORY_RESERVATION | default("512M", true) }}
+      labels:
+        - "com.skt.app=skinvoice"
+        - "com.skt.env={{ env }}"
+
+  web:
+    image: {{ skinvoice.WEB_IMAGE | default('nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3', true) }}
+    volumes:
+      - /var/data/config/skinvoice-{{ env }}/nginx:/etc/nginx/conf.d:ro
+      - {{ data }}/public:/var/www/html/public:ro
+      - {{ data }}/storage:/var/www/html/storage:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/nginx-health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - skinvoice-{{ env }}
+      - cloud-public-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: {{ skinvoice.WEB_REPLICAS | default(1) | int }}
+      restart_policy:
+        condition: any
+        delay: 10s
+      # Same placement as app: both read the same public/ and storage/.
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skinvoice.WEB_CPUS | default("0.50", true) }}'
+          memory: {{ skinvoice.WEB_MEMORY_LIMIT | default("64M", true) }}
+        reservations:
+          memory: 16M
+      labels:
+        - "com.skt.app=skinvoice"
+        - "com.skt.env={{ env }}"
+        - "traefik.enable=true"
+        - "traefik.swarm.network=cloud-public-{{ env }}"
+        # Admin web app (and anything not listed below). SSO_MIDDLEWARE, when
+        # set, guards this router only.
+        - "traefik.http.routers.{{ router }}.rule=Host(`{{ host }}`)"
+        - "traefik.http.routers.{{ router }}.entrypoints=websecure"
+        - "traefik.http.routers.{{ router }}.tls=true"
+        - "traefik.http.routers.{{ router }}.tls.certresolver=main"
+{% if tls_options != 'none' %}
+        - "traefik.http.routers.{{ router }}.tls.options={{ tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ router }}.middlewares={{ ski_middlewares | default('default-no-error-pages@file', true) }}{{ (',' ~ ski_sso_middleware) if ski_sso_middleware | default('', true) else '' }}"
+        - "traefik.http.routers.{{ router }}.service={{ router }}"
+        # Client portal, invitation and payment pages, gateway callbacks and
+        # webhooks, the API (admin app, mobile and desktop apps), and the
+        # static files those pages load. Never behind SSO (clients and payment
+        # gateways have no SSO account), never behind error-pages (JSON errors,
+        # Livewire, gateway callbacks). README.md "What stays public".
+        - "traefik.http.routers.{{ router }}-public.rule=Host(`{{ host }}`) && ({{ public_rule }})"
+        - "traefik.http.routers.{{ router }}-public.priority=1000"
+        - "traefik.http.routers.{{ router }}-public.entrypoints=websecure"
+        - "traefik.http.routers.{{ router }}-public.tls=true"
+        - "traefik.http.routers.{{ router }}-public.tls.certresolver=main"
+{% if tls_options != 'none' %}
+        - "traefik.http.routers.{{ router }}-public.tls.options={{ tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ router }}-public.middlewares={{ ski_public_middlewares | default('default-no-error-pages@file', true) }}"
+        - "traefik.http.routers.{{ router }}-public.service={{ router }}"
+        - "traefik.http.services.{{ router }}.loadbalancer.server.port=8080"
+        - "traefik.http.services.{{ router }}.loadbalancer.healthcheck.path=/nginx-health"
+        - "traefik.http.services.{{ router }}.loadbalancer.healthcheck.interval=30s"
+        - "traefik.http.services.{{ router }}.loadbalancer.healthcheck.timeout=10s"
+
+  db:
+    # MariaDB 12.x keeps a tc.log (mmap transaction coordinator log). On a clean
+    # shutdown it overwrites the first magic byte with 'A' and then deletes the
+    # file; the 'A' is there so that a delete that fails is not mistaken for a
+    # crashed log. On an NFS datadir that delete does not always land, and the
+    # next start then aborts with "Bad magic header in tc log" (crashloop, found
+    # by the v2.26.20 gate). The wrapper moves aside only a log carrying that
+    # closed marker (41 23 05 74). A real crashed log (fe 23 05 74) is left for
+    # MariaDB's own recovery. $$ so docker stack deploy does not interpolate.
+    # Same wrapper as skhub's and skbook's db (kept identical, see
+    # test_mariadb_tclog_guard.py), including the MYSQL_HOST unset from #438.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        unset MYSQL_HOST;
+        f=/var/lib/mysql/tc.log;
+        if [ -f "$$f" ] && [ "$$(head -c 4 "$$f" | od -An -tx1 | tr -d ' \n')" = 41230574 ]; then
+        mv "$$f" "$$f.closed-$$(date +%Y%m%dT%H%M%S)" &&
+        echo "skstacks: moved aside a tc.log MariaDB had closed but not deleted";
+        fi;
+        exec docker-entrypoint.sh "$$@"
+      - docker-entrypoint.sh
+    # Room for a slow shutdown on a busy NFS datadir.
+    stop_grace_period: {{ skinvoice.DB_STOP_GRACE_PERIOD | default('120s', true) }}
+    image: {{ skinvoice.MARIADB_IMAGE | default('mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed', true) }}
+    env_file:
+      - /var/data/config/skinvoice-{{ env }}/skinvoice-db.env
+    # --tmpdir keeps sort space off the (possibly NFS) datadir.
+    command:
+      - --tmpdir=/tmp
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - {{ data }}/db:/var/lib/mysql
+    # The image's own probe, with the healthcheck user it creates on first
+    # init (and on MARIADB_AUTO_UPGRADE for an older datadir): no password on
+    # a command line.
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    networks:
+      - skinvoice-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skinvoice.DB_CPUS | default("1.00", true) }}'
+          memory: {{ skinvoice.DB_MEMORY_LIMIT | default("1024M", true) }}
+        reservations:
+          memory: 256M
+      labels:
+        - "com.skt.app=skinvoice"
+        - "com.skt.env={{ env }}"
+
+  redis:
+    image: {{ skinvoice.REDIS_IMAGE | default('redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3', true) }}
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - {{ data }}/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - skinvoice-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 4m
+        max-file: "2"
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: any
+        delay: 10s
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+        reservations:
+          memory: 16M
+      labels:
+        - "com.skt.app=skinvoice"
+        - "com.skt.env={{ env }}"
+{% if ski_backup_enabled | default(true) | bool %}
+
+  backup:
+    # Same image as db: mariadb-dump of the same major, bash, GNU date.
+    image: {{ skinvoice.MARIADB_IMAGE | default('mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed', true) }}
+    entrypoint: ["/bin/bash", "/usr/local/bin/skinvoice-backup"]
+    command: ["loop"]
+    env_file:
+      - /var/data/config/skinvoice-{{ env }}/skinvoice-backup.env
+    volumes:
+      - {{ data }}/storage:/storage:ro
+      - {{ data }}/backup:/backup
+      - /var/data/skinvoice-{{ env }}/bin/skinvoice-backup:/usr/local/bin/skinvoice-backup:ro
+    networks:
+      - skinvoice-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 4m
+        max-file: "2"
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: any
+        delay: 10s
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+        reservations:
+          memory: 32M
+      labels:
+        - "com.skt.app=skinvoice"
+        - "com.skt.env={{ env }}"
+{% endif %}
