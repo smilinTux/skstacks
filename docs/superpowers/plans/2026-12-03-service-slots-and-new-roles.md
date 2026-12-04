@@ -14,12 +14,12 @@
 
 - Public repo: no estate names, hostnames, domains, private IPs, people or home paths. Placeholders `example.com`, `site-a`, `192.0.2.x`.
 - No em dash (U+2014) or en dash (U+2013) in any file, commit or PR body.
-- Branch from fresh `origin/main` with `wt switch -c <branch> -b origin/main --no-cd` run in `~/work/smilintux-org/skstacks`; never touch that main checkout's working tree (it has someone else's uncommitted edits).
+- Branch from fresh `origin/main` with `wt switch -c <branch> -b origin/main --no-cd` run in the main checkout; never touch that checkout's working tree (other sessions may have uncommitted edits there).
 - Commit and push as soon as a fast check passes, before the full suite. Never end with uncommitted work.
 - Every image pinned by tag plus digest; no `:latest`.
 - Subnets (prod/staging/dev): skpass 172.16.72/73/74, skcinema 75/76/77, sktunes 84/85/86, skjump 87/88/89, skstats 93/94/95, skinvoice 109/110/111 (all `.0/24`). Regenerate `v1/ansible/shared/networks` with `python v1/scripts/networks_registry.py`.
 - Local test ports: skpass 18101, skcinema 18102, sktunes 18103, skjump 18104, skstats 18105, skinvoice 18106, bound to `127.0.0.1` only. Contender spin-ups use 18200 to 18299 (task N uses 182N0 to 182N9).
-- Screenshots: `$SHOT URL OUT.webp [--wait MS] [--full]` where `SHOT="/tmp/claude-1000/-home-cbrd21-work-smilinTux-SKStacks/de41c3d1-cb73-4f66-8885-3fd6966a4302/scratchpad/shotvenv/bin/python -I /tmp/claude-1000/-home-cbrd21-work-smilinTux-SKStacks/de41c3d1-cb73-4f66-8885-3fd6966a4302/scratchpad/shot.py"`. For flows that need a login, write a Playwright script using `executable_path="/usr/bin/chromium"` with the same venv, then shrink with `magick in.png -resize '1280x>' -strip -quality 80 out.webp`. Each image at most 250 KB, at most 4 per record. Never screenshot a production instance.
+- Screenshots: `$SHOT URL OUT.webp [--wait MS] [--full]` where `$SHOT` runs a small Playwright helper (system Chromium, output shrunk with ImageMagick) kept in the session scratchpad, outside the repo. For flows that need a login, write a Playwright script using `executable_path="/usr/bin/chromium"` with the same venv, then shrink with `magick in.png -resize '1280x>' -strip -quality 80 out.webp`. Each image at most 250 KB, at most 4 per record. Never screenshot a production instance.
 - Clean up: `docker compose down -v` every local stack, remove temp dirs, leave no containers running.
 - `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` on commits; PR bodies end with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - Every behavior change: a bullet in the topmost CHANGELOG section (`## Unreleased (v2.26.39)` today) with `**Instance action**: ...`.
@@ -55,7 +55,7 @@
 
 - [ ] Test first: in the skcorpus render test, assert the rendered compose has no `skgraph-` network when `CONNECT_NETWORKS` is unset, and still renders when the instance sets `FALKORDB_HOST`.
 - [ ] Run it, see it fail; make the change; run `python -m pytest -q v1/tests` and the render gate; commit, push, PR.
-- [ ] Instance follow-ups (separate PRs, private repos): nor `skstack01-prod` drops `docs/runbooks/skgraph.md`, the skgraph vault example, the backups list entry and README rows; nam `namstack01-prod` drops its README rows and skgraph references. Instance action documented: `docker network rm skgraph-<env>` only after confirming nothing is attached (not done by this work).
+- [ ] Instance follow-ups (separate PRs, private repos): each instance repo drops its skgraph runbook, vault example, backups list entry and README rows. Instance action documented: `docker network rm skgraph-<env>` only after confirming nothing is attached (not done by this work).
 
 ### Task 3: Rename the v2 Home Assistant pack to skhaus
 
