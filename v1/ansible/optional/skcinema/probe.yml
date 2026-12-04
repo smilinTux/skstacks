@@ -1,0 +1,21 @@
+# skstacks-deploy probe declaration. Format documented at the framework root, tools dir, deploy-tool docs.
+services: [jellyfin, backup]
+
+mode: swarm
+
+# Jellyfin migrates its database on the first start of a new release (12.0
+# says so outright: no rollback without a full restore). Never auto-restore
+# an older image; restore the newest backup archive by hand instead.
+schema_changing: true
+
+# Checked against "<base_url><path>" (base_url comes from the instance's
+# skstacks-deploy.yml: services.skcinema.base_url).
+http_checks:
+  - name: health
+    path: /health
+    method: GET
+    expect_status: 200
+  - name: public-system-info
+    path: /System/Info/Public
+    method: GET
+    expect_status: 200

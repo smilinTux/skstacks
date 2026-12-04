@@ -16,6 +16,28 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.39 - 2026-12-03
 
+### skcinema: new optional role, Jellyfin media server beside skstream
+
+- New `v1/ansible/optional/skcinema`: Jellyfin `12.4` (official image, pinned by tag and digest),
+  one replica, config and cache under `/var/data/skcinema-<env>/` (both can move to local disk
+  with `DATA_NODE`), media libraries from `MEDIA_LIBRARIES` mounted read-only at
+  `/media/<name>` (skfetch's dataset, skstream's rclone mount with `propagation: rslave`, any
+  path), software transcoding only, a `backup` sidecar writing a verified tar.gz of `/config`
+  with a consistent copy of the SQLite database and `BACKUP_KEEP_DAYS` retention. skstream
+  (Plex) is unchanged.
+- Native Jellyfin apps keep working: the main router never carries forward auth once the
+  first-run wizard is done, and the play refuses Authentik in `TRAEFIK_MIDDLEWARES`.
+  `WEB_SSO: true` adds a `/web`-only router behind `SSO_MIDDLEWARE`. Until
+  `system.xml` says the wizard is done, the whole host sits behind `SSO_MIDDLEWARE`
+  (`FIRST_RUN_ACCESS: sso`), so nobody else can claim the admin account first.
+- Overlay subnets `skcinema-prod` 172.16.75.0/24, `-staging` .76, `-dev` .77 (registry
+  regenerated). Portal tile `skcinema` (`fa-film`). Decision record
+  `docs/decisions/skcinema.md` (Jellyfin vs Emby, Plex, Kodi).
+- **Instance action**: none unless you want it. To run it, add a `skcinema` vault block with
+  `MEDIA_LIBRARIES`, deploy `deploy_skcinema-<env>.yml`, finish the wizard behind Authentik,
+  set Known proxies to the `cloud-public-<env>` subnet, then rerun the deploy. Instances
+  without Authentik forward auth set `FIRST_RUN_ACCESS: open` and finish the wizard at once.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth

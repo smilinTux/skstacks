@@ -1,0 +1,157 @@
+version: '3.8'
+
+# skcinema: Jellyfin, the official image pinned by tag and digest (README.md).
+#   jellyfin  the media server: web UI, API and streaming on :8096. Exactly
+#             one replica: its SQLite database lives in /config.
+#   backup    tar.gz of /config (database, settings, metadata; never the
+#             media, never /cache) on a schedule into BACKUP_PATH, for
+#             skbackup to pick up. Same image, so no extra pull.
+# Transcoding is software only: a swarm service cannot be given /dev/dri
+# (see README.md "Transcoding").
+{% set hc_interval = skcinema.HEALTH_CHECK_INTERVAL | default('30s', true) %}
+{% set hc_timeout = skcinema.HEALTH_CHECK_TIMEOUT | default('10s', true) %}
+{% set hc_retries = skcinema.HEALTH_CHECK_RETRIES | default(3, true) | int %}
+{% set hc_start = skcinema.HEALTH_CHECK_START_PERIOD | default('60s', true) %}
+{% set constraints = (skcinema.PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true)) + (['node.hostname == ' + skc_data_node] if skc_data_node else []) %}
+{% set main_middlewares = skc_middlewares ~ (',' ~ skc_sso_middleware if skc_gate | bool else '') %}
+
+networks:
+  cloud-public-{{ env }}:
+    external: true
+  skcinema-{{ env }}:
+    external: true
+
+services:
+  jellyfin:
+    # Default = skc_default_image in the playbook (a test keeps them equal).
+    image: {{ skcinema.IMAGE | default('jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771', true) }}
+    user: "{{ skc_run_as }}"
+    env_file:
+      - /var/data/config/skcinema-{{ env }}/skcinema.env
+    volumes:
+      - type: bind
+        source: {{ skc_config_path }}
+        target: /config
+      - type: bind
+        source: {{ skc_cache_path }}
+        target: /cache
+{% for lib in skc_libraries %}
+      # media library "{{ lib.name }}", read-only: Jellyfin never writes media
+      - type: bind
+        source: {{ lib.source }}
+        target: /media/{{ lib.name }}
+        read_only: true
+{% if lib.propagation | default('', true) %}
+        bind:
+          propagation: {{ lib.propagation }}
+{% endif %}
+{% endfor %}
+    healthcheck:
+      test: ["CMD", "curl", "--noproxy", "localhost", "-fsS", "http://localhost:8096/health"]
+      interval: {{ hc_interval }}
+      timeout: {{ hc_timeout }}
+      retries: {{ hc_retries }}
+      start_period: {{ hc_start }}
+    networks:
+      - skcinema-{{ env }}
+      - cloud-public-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '{{ skcinema.CPUS | default("4.00", true) }}'
+          memory: {{ skcinema.MEMORY_LIMIT | default("4G", true) }}
+        reservations:
+          memory: {{ skcinema.MEMORY_RESERVATION | default("512M", true) }}
+      # stop-first (the default): two tasks on one SQLite database corrupt it.
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skcinema"
+        - "com.skt.env={{ env }}"
+        - "traefik.enable=true"
+        - "traefik.swarm.network=cloud-public-{{ env }}"
+        # The main router carries the API every native Jellyfin app uses
+        # (Jellyfin accounts, no SSO redirect). It gets SSO_MIDDLEWARE only
+        # while the first-run wizard is not done (the first-run gate).
+        - "traefik.http.routers.{{ skc_router }}.rule=Host(`{{ skc_host }}`)"
+        - "traefik.http.routers.{{ skc_router }}.entrypoints=websecure"
+        - "traefik.http.routers.{{ skc_router }}.tls=true"
+        - "traefik.http.routers.{{ skc_router }}.tls.certresolver=main"
+{% if skc_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skc_router }}.tls.options={{ skc_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skc_router }}.middlewares={{ main_middlewares }}"
+        - "traefik.http.routers.{{ skc_router }}.service={{ skc_router }}"
+{% if skc_web_sso | bool and not skc_gate | bool %}
+        # WEB_SSO: the browser UI (/web) also needs an SSO session. Longer
+        # rule, so Traefik prefers it over the main router for /web.
+        - "traefik.http.routers.{{ skc_router }}-web.rule=Host(`{{ skc_host }}`) && PathPrefix(`/web`)"
+        - "traefik.http.routers.{{ skc_router }}-web.entrypoints=websecure"
+        - "traefik.http.routers.{{ skc_router }}-web.tls=true"
+        - "traefik.http.routers.{{ skc_router }}-web.tls.certresolver=main"
+{% if skc_tls_options != 'none' %}
+        - "traefik.http.routers.{{ skc_router }}-web.tls.options={{ skc_tls_options }}"
+{% endif %}
+        - "traefik.http.routers.{{ skc_router }}-web.middlewares={{ skc_middlewares }},{{ skc_sso_middleware }}"
+        - "traefik.http.routers.{{ skc_router }}-web.service={{ skc_router }}"
+{% endif %}
+        - "traefik.http.services.{{ skc_router }}.loadbalancer.server.port=8096"
+        - "traefik.http.services.{{ skc_router }}.loadbalancer.healthcheck.path=/health"
+        - "traefik.http.services.{{ skc_router }}.loadbalancer.healthcheck.interval=30s"
+        - "traefik.http.services.{{ skc_router }}.loadbalancer.healthcheck.timeout=10s"
+
+{% if skcinema.BACKUP_ENABLED | default(true) | bool %}
+  backup:
+    image: {{ skcinema.IMAGE | default('jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771', true) }}
+    entrypoint: ["/bin/sh", "/usr/local/bin/skcinema-backup"]
+    command: ["loop"]
+    environment:
+      BACKUP_FREQUENCY: "{{ skcinema.BACKUP_FREQUENCY | default(86400, true) | int }}"
+      BACKUP_KEEP_DAYS: "{{ skcinema.BACKUP_KEEP_DAYS | default(7, true) | int }}"
+      BACKUP_START_DELAY: "{{ skcinema.BACKUP_START_DELAY | default(300) | int }}"
+      BACKUP_METADATA: "{{ '1' if skcinema.BACKUP_METADATA | default(true) | bool else '0' }}"
+    volumes:
+      - {{ skc_config_path }}:/config:ro
+      - {{ skc_backup_path }}:/backup
+      - /var/data/skcinema-{{ env }}/bin/skcinema-backup:/usr/local/bin/skcinema-backup:ro
+    # The image's HEALTHCHECK probes Jellyfin on :8096, which this container
+    # does not run.
+    healthcheck:
+      disable: true
+    networks:
+      - skcinema-{{ env }}
+    logging:
+      driver: json-file
+      options:
+        max-size: 4m
+        max-file: "2"
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints: {{ constraints | tojson }}
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 256M
+        reservations:
+          memory: 16M
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "com.skt.app=skcinema"
+        - "com.skt.env={{ env }}"
+{% endif %}

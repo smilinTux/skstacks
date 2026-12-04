@@ -44,6 +44,7 @@ tag yet.
 | [skboard](#skboard) | optional | Vikunja task board (sqlite) | Vikunja `2.8.0` | none | `skboard[-env].<cluster>.<domain>` | `skboard-<env>/data` | `JWT_SECRET`, `CLUSTERNAME`, `DOMAIN` | mailer (off) | v2.19.0 |
 | [skbom](#skbom) | optional | OWASP Dependency-Track (SBOM store + CVE matching), the image-patching half of the skpatch program | Dependency-Track `4.14.7` apiserver + frontend, Postgres `17.7` (all digest-pinned) | skfence or skfenceha; sksso for the portal tile or `OIDC_ENABLED` | `skbom[-env].<cluster>.<domain>` | `skbom-<env>/apiserver-data`, `runtime/skbom-<env>/postgres`, `skbom-<env>/database-dump` | `DB_PASSWORD` | `OIDC_ENABLED` (false), `PLACEMENT_CONSTRAINTS` (`node.labels.skbom == true`, not a bare worker), `DATA_NODE` (floating) | pending |
 | [skbook](#skbook) | optional | BookStack wiki + MariaDB | BookStack `v26.09-ls285`, MariaDB `10.11` | none | `skbook[-env].<cluster>.<domain>` | `skbook-<env>/bookstack/config`, `runtime/skbook-<env>/db` | `MYSQL_ROOT_PASSWORD`, `DB_USERNAME`/`DB_PASSWORD`, `APP_KEY` | `ENABLE_SSO` (false) | v2.19.0 |
+| [skcinema](#skcinema) | optional | Jellyfin open source media server (native TV, phone and desktop apps), beside skstream's Plex | Jellyfin `12.4` (official image, tag and digest pinned) | skfence or skfenceha; sksso for the first-run gate and `WEB_SSO`; media from skfetch, skstream or any path | `skcinema[-env].<cluster>.<domain>` (API never behind forward auth) | `skcinema-<env>/{config,cache,backup}` (config and cache can move to local disk with `DATA_NODE`) | `MEDIA_LIBRARIES` (no secret) | `WEB_SSO` (false), `FIRST_RUN_ACCESS` (sso), `DATA_NODE` (floating), `BACKUP_ENABLED` (true), `RUN_AS` (1000:1000) | pending |
 | [skdash](#skdash) | optional | Dashy service dashboard, Traefik-API discovery | Dashy `4.7.10` | none | `skdash[-env].<cluster>.<domain>` | `skdash-<env>/config` | `CLUSTERNAME`, `DOMAIN`; `discovery.traefik_api_url`/`_token` if discovery on | `discovery.enabled` (true) | pending |
 | [skdesk](#skdesk) | optional | RustDesk relay (hbbs/hbbr) | rustdesk-server (digest-pinned) | none | host ports 21115-21119 (host networking) | `skdesk-<env>/data` | `PLACEMENT_HOSTNAME` | `ENCRYPTED_ONLY` (true) | v2.19.0 |
 | [skflow](#skflow) | optional | Windmill workflow engine shared by tenant stacks (flows, schedules, webhooks, approvals) | Windmill `1.882.0` + Postgres `17.12` (digest-pinned) | skfence or skfenceha; sksso for `SSO_MIDDLEWARE` | `skflow[-env].<cluster>.<domain>` | `runtime/skflow-<env>/{postgres,logs,worker-cache}`, `skflow-<env>/database-dump` | `DB_PASSWORD` (or `DATABASE_URL`) | `SSO_MIDDLEWARE` (none), `NATIVE_WORKER_REPLICAS` (0), `DATA_NODE` (floating) | pending |
@@ -464,6 +465,47 @@ real keys are `DB_USERNAME`/`DB_PASSWORD`. An earlier internal pass used
 `DB_USER`/`DB_PASS` and broke DB connectivity entirely (fixed; see
 CHANGELOG). See its [README](../v1/ansible/optional/skbook/README.md) before
 enabling SSO.
+
+### skcinema
+
+[Jellyfin](https://github.com/jellyfin/jellyfin) (GPL-2.0): films, series,
+music and home videos for Jellyfin accounts on TVs, phones, desktops and
+browsers. One `jellyfin` service (one replica, SQLite in `/config`) and a
+`backup` sidecar that writes a verified tar.gz of `/config` (never media).
+Media libraries are instance-set host paths mounted read-only at
+`/media/<name>`. Software transcoding only. Added beside skstream (Plex), not
+instead of it; why: [decision record](./decisions/skcinema.md).
+
+**Prerequisites**: skfence or skfenceha (Traefik). sksso (Authentik) forward
+auth for the first deploy (the wizard stays behind it until it is done) and for
+`WEB_SSO`; without it set `FIRST_RUN_ACCESS: open` and finish the wizard at
+once. The library directories must already exist.
+
+**Minimal vault snippet**:
+
+```yaml
+skcinema:
+  CLUSTERNAME: "<cluster>"
+  DOMAIN: "example.com"
+  MEDIA_LIBRARIES:
+    - name: movies
+      source: /var/data/skfetch-prod/media/movies
+```
+
+**Deploy**: `deploy_skcinema-<env>.yml`, standard invocation. First deploy:
+finish the Jellyfin wizard behind Authentik, set Known proxies to the
+`cloud-public-<env>` subnet, then rerun the same deploy, which opens the host
+to native apps.
+
+**Health check**: `curl -s https://skcinema.<cluster>.<domain>/health`.
+
+**Gotchas**: never put Authentik in `TRAEFIK_MIDDLEWARES` (the play refuses
+it): native apps sign in to the API with Jellyfin accounts and cannot follow
+an SSO redirect. Use `WEB_SSO` for the browser UI and the LDAP plugin for
+Authentik accounts. SQLite on NFS is slow under load: move `CONFIG_PATH` and
+`CACHE_PATH` to local disk with `DATA_NODE`. See the
+[README](../v1/ansible/optional/skcinema/README.md) and
+[SOP](../v1/ansible/optional/skcinema/SOP.md).
 
 ### skdash
 

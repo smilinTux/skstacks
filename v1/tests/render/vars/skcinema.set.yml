@@ -1,0 +1,43 @@
+# The "set" pass: every optional knob set, fake values only.
+skcinema:
+  CLOUDFLARED: true
+  HOSTNAME: cinema.example.test
+  IMAGE: "registry.example.test/jellyfin:12.4@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  MEDIA_LIBRARIES:
+    - name: movies
+      source: /var/data/skfetch-prod/media/movies
+    - name: debrid
+      source: /var/data/skstream-prod/zurg/mnt
+      propagation: rslave
+    - name: home-videos
+      source: /srv/media/home-videos
+  DATA_NODE: render-node-1
+  CONFIG_PATH: /var/lib/skcinema-render/config
+  CACHE_PATH: /var/lib/skcinema-render/cache
+  BACKUP_PATH: /var/data/skcinema-render/backup
+  PLACEMENT_CONSTRAINTS: ["node.role == worker", "node.labels.skcinema == true"]
+  RUN_AS: "1001:1001"
+  TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"
+  SSO_MIDDLEWARE: "authentik@file"
+  WEB_SSO: true
+  FIRST_RUN_ACCESS: sso
+  TLS_OPTIONS: "none"
+  PUBLISHED_SERVER_URL: "https://cinema.example.test"
+  TZ: "Europe/Zurich"
+  HEALTH_CHECK_INTERVAL: "15s"
+  HEALTH_CHECK_TIMEOUT: "5s"
+  HEALTH_CHECK_RETRIES: 5
+  HEALTH_CHECK_START_PERIOD: "120s"
+  CPUS: "2.00"
+  MEMORY_LIMIT: "2G"
+  MEMORY_RESERVATION: "256M"
+  BACKUP_ENABLED: true
+  BACKUP_FREQUENCY: 43200
+  BACKUP_KEEP_DAYS: 14
+  BACKUP_START_DELAY: 10
+  BACKUP_METADATA: false
+  AUTHENTIK_TILE: true
+  AUTHENTIK_TILE_NAME: "Cinema"
+  SSO_ACCESS: app-groups
+  extra_env:
+    JELLYFIN_FFMPEG__probesize: "50000000"
