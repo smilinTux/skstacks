@@ -6,7 +6,7 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
-### sk-estate: `up --execute` on a starter install (four blockers)
+### sk-estate: `up --execute` on a starter install (four fixes)
 
 - **sksec vault.** `sk-estate init` wrote the sksec vault with only `ALLOWLIST_CIDRS` (plus
   `BOUNCER_TRUSTED_PROXIES` on the tunnel profile), so `deploy_sksec-prod.yml` failed with
@@ -31,10 +31,11 @@ Each entry says what an instance must do, if anything.
 - **Doctor tailnet probe.** `private.reachable_tailnet` probed `/` on the Traefik dashboard
   host, but skfence's dashboard routers match only `/api`, `/dashboard` and `/dashboard/`, so it
   answered 404 on a healthy path. It now probes `/dashboard/` and, as before, passes on a
-  redirect to the SSO host.
+  redirect to the SSO host. `private.refused_from_tunnel` likewise probes the dashboard
+  host at `/dashboard/`, since `/` answers 404 whether or not the dashboard is exposed.
 - Only `tools/sk_estate` and its tests change: no role, template or playbook. An existing
-  estate that does not run `sk-estate` is unaffected, and one that does gets the missing keys
-  only where its vault lacked them.
+  estate that does not run `sk-estate` is unaffected, and one that does: `init` regenerates
+  the sksec vault with the new keys, and `overrides.sksec` in `estate.yml` still wins.
 - Tests: `tools/test_sk_estate_sksec_vault.py` (every sksec template rendered strictly against
   the vault each profile produces), `tools/test_sk_estate_cf_status.py` (real `cf_api.py` output),
   `tools/test_sk_estate_outpost_script.py` (the outpost script against a fake Authentik model: empty, already set, missing)

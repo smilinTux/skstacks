@@ -32,8 +32,8 @@ class FakeOutpost:
                     return FakeOutpost.row if FakeOutpost.row and FakeOutpost.row.name == name else None
             return Q
 
-    def __init__(self, name, config):
-        self.name, self._config = name, config
+    def __init__(self, name, config, managed="goauthentik.io/outposts/embedded"):
+        self.name, self._config, self.managed = name, config, managed
 
     def save(self):
         FakeOutpost.saved += 1
@@ -79,3 +79,12 @@ def test_query_never_writes(ak, capsys):
     assert ak(mode="query", capsys=capsys) == "outpost: empty"
     FakeOutpost.row._config = {"authentik_host": HOST}
     assert ak(mode="query", capsys=capsys) == "outpost: set" and FakeOutpost.saved == 0
+
+
+@pytest.mark.parametrize("mode", ["set", "query"])
+def test_an_outpost_that_is_not_the_embedded_one_is_refused_and_never_written(ak, capsys, mode):
+    FakeOutpost.row = FakeOutpost("authentik Embedded Outpost", {}, managed=None)
+    assert ak(mode=mode, capsys=capsys).startswith("outpost: refused")
+    assert FakeOutpost.row._config == {} and FakeOutpost.saved == 0
+    FakeOutpost.row = FakeOutpost("authentik Embedded Outpost", {}, managed="other/managed")
+    assert ak(mode=mode, capsys=capsys).startswith("outpost: refused") and FakeOutpost.saved == 0

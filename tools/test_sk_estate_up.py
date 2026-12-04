@@ -1267,3 +1267,20 @@ def test_gate_admin_uses_a_configured_outpost_name(env):
     env.edit_estate(overrides={"sksso": {"FORWARD_AUTH_OUTPOST": "my outpost"}})
     env.up()
     assert '"outpost": "my outpost"' in " ".join(outpost_calls(env, "set")[0][0])
+
+
+def test_gate_admin_reapplies_when_the_outpost_host_is_lost_after_a_run(env):
+    env.up()
+    assert env.world.outpost_host == "https://sso.example.com/" and len(outpost_calls(env, "set")) == 1
+    env.world.outpost_host = ""                       # someone (or an Authentik reset) emptied it
+    code, obj, _ = env.up()
+    assert code == 0 and env.world.outpost_host == "https://sso.example.com/"
+    assert len(outpost_calls(env, "set")) == 2        # verify saw the empty host, so gate.admin ran again
+    assert env.steps(obj)["gate.admin"]["status"] == "changed"
+
+
+def test_an_outpost_that_is_not_the_embedded_one_stops_gate_admin_clearly(env):
+    env.world.outpost_reply = "refused (outpost 'authentik Embedded Outpost' is not the embedded outpost)"
+    code, obj, _ = env.up()
+    ga = env.steps(obj)["gate.admin"]
+    assert code == 1 and ga["status"] == "failed" and "not the embedded outpost" in ga["detail"]

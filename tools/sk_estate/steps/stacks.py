@@ -315,6 +315,9 @@ def _ak(ctx: Context, mode: str) -> tuple[str, str]:
     return _ak_run(ctx, admin_script(), "SKESTATE_ADMIN", cfg, "admin", ("ok", "member", "absent", "refused", "waiting"))
 
 
+OUTPOST_WROTE = "ok (set)"  # what outpost_host.py prints when it wrote authentik_host (not "ok (already set: ...)")
+
+
 def outpost_name(ctx: Context) -> str:
     return str((ctx.settings["overrides"].get("sksso") or {}).get("FORWARD_AUTH_OUTPOST") or "authentik Embedded Outpost")
 
@@ -322,7 +325,7 @@ def outpost_name(ctx: Context) -> str:
 def _ak_outpost(ctx: Context, mode: str) -> tuple[str, str]:
     """Set (mode "set") or read (mode "query") the embedded outpost's authentik_host, only ever filling an empty one."""
     cfg = {"mode": mode, "outpost": outpost_name(ctx), "host": f"https://{settings_mod.sso_host(ctx.settings)}/"}
-    return _ak_run(ctx, outpost_script(), "SKESTATE_OUTPOST", cfg, "outpost", ("ok", "set", "empty", "waiting"))
+    return _ak_run(ctx, outpost_script(), "SKESTATE_OUTPOST", cfg, "outpost", ("ok", "set", "empty", "refused", "waiting"))
 
 
 class GateAdmin(Step):
@@ -357,7 +360,7 @@ class GateAdmin(Step):
             raise _fail(f"the embedded outpost's authentik_host could not be set ({outpost_name(ctx)!r}): {host_detail}",
                         "wait for the sksso server to finish starting (`docker service logs sksso-prod_server`), then "
                         "`sk-estate up --execute --from gate.admin`")
-        if host_detail.endswith("(set)"):
+        if host_detail == OUTPOST_WROTE:
             changed = True
             msg += f"; outpost authentik_host set to https://{settings_mod.sso_host(ctx.settings)}/"
         return Outcome(changed, msg)

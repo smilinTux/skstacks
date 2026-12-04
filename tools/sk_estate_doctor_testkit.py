@@ -139,7 +139,10 @@ class DoctorWorld(upkit.FakeWorld):
         host = next(x.split(": ", 1)[1] for x in a if x.startswith("Host: "))
         xff = next((x.split(": ", 1)[1] for x in a if x.startswith("X-Forwarded-For: ")), None)
         self.probes.append((host, xff))
-        if host in self.probe_override:
+        path = a[-1][len("https://skfence-prod_traefik:443"):]
+        if host.startswith("traefik.") and path not in ("/api", "/dashboard", "/dashboard/"):
+            code = 404  # skfence's dashboard routers match only these paths, exposed or not
+        elif host in self.probe_override:
             code = self.probe_override[host]
         elif host in self.private_hosts:
             code = 404

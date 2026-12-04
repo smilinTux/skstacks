@@ -87,6 +87,7 @@ class FakeWorld(Runner):
     ak_traceback: bool = False
     outpost_host: str = ""                              # the embedded outpost's authentik_host in the fake Authentik
     outpost_present: bool = True                        # False: the outpost is not in Authentik yet
+    outpost_reply: str = ""                             # a fixed `outpost:` line, when set
     outpost_traceback: bool = False                     # the outpost script fails inside `ak shell`
     swarm_pool: list = field(default_factory=lambda: ["10.0.0.0/8"])
     deploy_log: list = field(default_factory=list)      # every playbook run that succeeded: (role, app, vault vars)
@@ -274,7 +275,9 @@ class FakeWorld(Runner):
         if self.outpost_traceback:
             return Proc(1, "Traceback (most recent call last):\nOperationalError: boom\n")
         cfg = json.loads(next(x for x in a if x.startswith("SKESTATE_OUTPOST=")).split("=", 1)[1])
-        if not self.outpost_present:
+        if self.outpost_reply:
+            line = self.outpost_reply
+        elif not self.outpost_present:
             line = f"waiting (outpost {cfg['outpost']!r} is not in Authentik yet)"
         elif cfg["mode"] == "query":
             line = "set" if self.outpost_host else "empty"
