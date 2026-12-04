@@ -4,7 +4,17 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.39)
+## Unreleased (v2.26.40)
+
+### CI: the skred secret scan reads only the commit under test
+
+- `gitleaks detect` defaults to `git log --all`, and the scan job fetches every branch
+  (`fetch-depth: 0`). So a finding on any open branch failed the scan of every other PR,
+  even one that only changed a CHANGELOG heading. The gitleaks adapter now passes
+  `--log-opts=HEAD`: each PR's own history is scanned in that PR, and main's on push.
+- Instances: nothing to do.
+
+## skstacks-v2.26.39 - 2026-12-03
 
 ### skstats: new optional role, Umami cookieless web analytics
 
