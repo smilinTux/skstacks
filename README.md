@@ -49,6 +49,9 @@ for the full model (it predates v1's publication but applies the same way).
 - **3 platforms**: Docker Swarm · Kubernetes · **RKE2** (Rancher, CIS-hardened)
 - **4 CI/CD targets**: Forgejo Actions · GitHub Actions · GitLab CI · **ArgoCD GitOps**
 - Sanitized public templates — no real secrets, all `CHANGEME_*` placeholders
+- **Post-quantum TLS by default**: the Traefik edge (skfence, skfenceha) negotiates hybrid
+  X25519 + ML-KEM-768 (FIPS 203) key exchange, with a self-report script to verify it.
+  Scope and the legs that stay classical: [docs/PQC.md](./docs/PQC.md)
 
 ---
 
