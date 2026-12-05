@@ -6,6 +6,19 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### skhub: optional switch to turn off demo files for new accounts
+
+- New `skhub.DEMO_FILES` (default `true`). `false` sets `skeletondirectory` and
+  `templatedirectory` to an empty string on deploy, only when they are not already empty,
+  so new accounts start without the manual, sample photos and `Templates` folder. `true`
+  does not touch either setting; nothing is ever removed from existing accounts.
+- Instances whose `skhub` dict is in an encrypted vault can set the inventory-level
+  `skhub_demo_files: false` instead (a plain group_vars `skhub:` dict would replace the
+  vault's). `skhub.DEMO_FILES` wins when both are set. README "Demo files for new accounts".
+- **Instance action**: none. An estate that emptied both settings by hand with `occ` must
+  set `DEMO_FILES: false` (or `skhub_demo_files: false`) to keep that documented; the
+  default does not undo it either way.
+
 ### skai: the default SSO host follows CLOUDFLARED
 
 - `skai.OIDC_SSO_HOST` defaulted to `sso[-<env>].<cluster>.<domain>` even with
