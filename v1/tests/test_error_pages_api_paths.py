@@ -61,7 +61,7 @@ PLAYBOOK_FACTS = {
                     ska_certs_path="", ska_extra_ca="", ska_auth_mode="", ska_manager_path="", ska_agent_publish=""),
     "skpayment": dict(skp_router="skpayment", skp_host="skpayment.render.example.test", skp_middlewares="default@file",
                       skp_tls_options="none", skp_webhook_path="/webhook/stripe", skp_webhook_priority=1000,
-                      skp_webhook_middlewares="default-no-error-pages@file", skp_webhook_ip_allowlist=False,
+                      skp_webhook_middlewares="default-no-crowdsec-no-error-pages@file", skp_webhook_ip_allowlist=False,
                       skp_data_path="", skp_data_node=""),
     "skrac": dict(skr_router="skrac", skr_host="skrac.render.example.test", skr_middlewares="default-no-crowdsec@file",
                   skr_agent_middlewares="default-no-crowdsec@file", skr_sso_middleware="", skr_tls_options="none",
@@ -354,11 +354,11 @@ def test_derived_chain_keeps_crowdsec_and_custom_middlewares_and_drops_only_erro
     sso = ",authentik@file" if app in SSO_DEFAULT_APPS else ""
     got = _api_chain(app, **{knob: "crowdsec-bouncer@file,my-mw@file,default@file"})
     assert got == "crowdsec-bouncer@file,my-mw@file,default-no-error-pages@file" + sso
+    # a deliberate CrowdSec opt-out stays one on the API router: raw status, no bouncer
     got = _api_chain(app, **{knob: "default-no-crowdsec@file"})
-    assert got == "default-no-error-pages@file" + sso
-    # a chain that has both default forms must not name the swap target twice
+    assert got == "default-no-crowdsec-no-error-pages@file" + sso
     got = _api_chain(app, **{knob: "default@file,default-no-crowdsec@file"})
-    assert got == "default-no-error-pages@file" + sso
+    assert got == "default-no-error-pages@file,default-no-crowdsec-no-error-pages@file" + sso
 
 
 def test_upload_chains_keep_their_buffering_and_headers_but_lose_error_pages():
@@ -370,9 +370,9 @@ def test_upload_chains_keep_their_buffering_and_headers_but_lose_error_pages():
 
 
 def test_skpdf_keeps_its_own_upload_buffering_middleware():
-    assert _api_chain("skpdf") == "default-no-error-pages@file,skpdf-upload,authentik@file"
+    assert _api_chain("skpdf") == "default-no-crowdsec-no-error-pages@file,skpdf-upload,authentik@file"
     rs = routers(render("skpdf", "dev"))
-    assert rs["skpdf-dev-api"]["middlewares"] == "default-no-error-pages@file,skpdf-dev-upload,authentik@file"
+    assert rs["skpdf-dev-api"]["middlewares"] == "default-no-crowdsec-no-error-pages@file,skpdf-dev-upload,authentik@file"
 
 
 @pytest.mark.parametrize("app", ["skorch", "skport", "skpdf", "skseek", "skpeek", "skboard", "skgallery", "skflow",
@@ -417,7 +417,7 @@ def test_vault_chain_apps_render_no_api_router_when_the_instance_sets_no_chain()
 def test_skflow_api_router_exists_with_and_without_sso_and_never_carries_forward_auth():
     rs = routers(render("skflow"))
     assert rs["skflow-api"]["rule"].endswith("(PathPrefix(`/api/`))")
-    assert rs["skflow-api"]["middlewares"] == "default-no-error-pages@file"
+    assert rs["skflow-api"]["middlewares"] == "default-no-crowdsec-no-error-pages@file"
     rs = routers(render("skflow", sf_sso_middleware="authentik@file", sf_middlewares="crowdsec-bouncer@file,default@file"))
     assert rs["skflow-api"]["middlewares"] == "crowdsec-bouncer@file,default-no-error-pages@file"
     assert "authentik" not in rs["skflow-api"]["middlewares"]
@@ -434,17 +434,17 @@ def test_skaegis_api_router_keeps_the_sso_middleware():
 
 def test_skpulse_machine_routers_default_to_the_chain_without_error_pages_and_the_knobs_still_win():
     rs = routers(render("skpulse"))
-    assert rs["skpulse-public"]["middlewares"] == "default-no-error-pages@file"
+    assert rs["skpulse-public"]["middlewares"] == "default-no-crowdsec-no-error-pages@file"
     assert has_error_pages(rs["skpulse"]["middlewares"].split(",authentik")[0])  # the dashboard keeps its error pages
     rs = routers(render("skpulse", BYPASS_TRAEFIK_MIDDLEWARES="default-no-crowdsec@file"))
     assert rs["skpulse-public"]["middlewares"] == "default-no-crowdsec@file"
     rs = routers(render("skpulse", METRICS_BYPASS_SSO=True))
-    assert rs["skpulse-metrics"]["middlewares"] == "default-no-error-pages@file"
+    assert rs["skpulse-metrics"]["middlewares"] == "default-no-crowdsec-no-error-pages@file"
 
 
 def test_skrac_agent_router_defaults_to_the_chain_without_error_pages_and_the_knob_wins():
     text = render("skrac")
-    assert routers(text)["skrac-agent"]["middlewares"] == "default-no-error-pages@file"
+    assert routers(text)["skrac-agent"]["middlewares"] == "default-no-crowdsec-no-error-pages@file"
     assert has_error_pages(routers(text)["skrac"]["middlewares"])
     text = render("skrac", AGENT_TRAEFIK_MIDDLEWARES="default-no-crowdsec@file")
     assert routers(text)["skrac-agent"]["middlewares"] == "default-no-crowdsec@file"
@@ -467,7 +467,7 @@ def test_api_only_apps_default_to_a_chain_without_error_pages():
 
 def test_skhub_api_router_keeps_the_nextcloud_dav_redirects_and_the_instance_chain():
     rs = routers(render("skhub", router_middlewares=["default-no-crowdsec@file"]))
-    assert rs["skhub-api"]["middlewares"] == "skhub,skhub-dav,default-no-error-pages@file"
+    assert rs["skhub-api"]["middlewares"] == "skhub,skhub-dav,default-no-crowdsec-no-error-pages@file"
     assert rs["skhub-secure"]["middlewares"] == "skhub,skhub-dav,default-no-crowdsec@file"
     rs = routers(render("skhub", router_middlewares=["crowdsec-bouncer@file", "default@file"],
                         router_middlewares_pre=["my-pre@file"]))

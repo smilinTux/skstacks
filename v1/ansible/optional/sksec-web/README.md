@@ -223,7 +223,7 @@ UI's own settings/session state backed up anyway can point `skbackup` at
 
 `TRAEFIK_MIDDLEWARES` is the router's whole middleware chain, default
 `default-no-error-pages@file` (skfenceha: rate limit, security headers,
-gzip) **not** the usual `default@file`: the dashboard's own API routes
+gzip, plus CrowdSec when the edge has `CROWDSEC_ENABLED`) **not** the usual `default@file`: the dashboard's own API routes
 return JSON errors its UI needs to read, same reasoning as skhome.
 `TLS_OPTIONS` defaults to `none`, which omits the label (Traefik default options, identical to intermediate; skstacks #463).
 

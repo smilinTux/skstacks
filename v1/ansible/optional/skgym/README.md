@@ -145,13 +145,13 @@ First admin, then close sign-up:
 
 `TRAEFIK_MIDDLEWARES` is the router's whole middleware chain, default
 `default-no-error-pages@file` (skfenceha: rate limit, security headers,
-gzip). Not the usual `default-no-crowdsec@file` or `default@file`: those
+gzip, plus CrowdSec when the edge has `CROWDSEC_ENABLED`). Not the usual `default-no-crowdsec@file` or `default@file`: those
 include skfenceha's `error-pages` middleware, which replaces every 400 and
 402-599 response body with an HTML page, so openGym's JSON errors (403
 `invite` after sign-up closes, 409 `name-taken`, 400 password policy) never
 reach the app and it cannot say what went wrong (found on skstack06). openGym
-is a public login form: on an instance running sksec, set
-`TRAEFIK_MIDDLEWARES: "crowdsec-bouncer@file,default-no-error-pages@file"`.
+is a public login form: on an instance running sksec, the chain's bouncer covers it
+(`CROWDSEC_ENABLED: true` on the edge; listing `crowdsec-bouncer@file` yourself is no longer needed).
 skfence (single node) has no such chain: set its middlewares explicitly
 (e.g. `rate-limit@file,default-security-headers@file,gzip@file`). openGym adds its own
 `Access-Control-Allow-Origin` for the phone app: do not add a CORS

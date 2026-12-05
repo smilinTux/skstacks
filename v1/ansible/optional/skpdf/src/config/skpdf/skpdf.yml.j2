@@ -77,7 +77,7 @@ services:
     paths through the main chain with each error-pages-bearing chain swapped for its
     no-error-pages form (rate limit and security headers stay; the upload chains keep their
     buffering). skpdf.API_MIDDLEWARES replaces the derived chain. #}
-{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-error-pages@file', 'upload-chain@file': 'large-upload-buffering@file,default-security-headers@file', 'upload-chain-no-crowdsec@file': 'large-upload-buffering@file,default-security-headers@file', 'skai-chain@file': 'skai-headers@file,gzip@file', 'error-pages@file': '', 'error-pages-all@file': ''} %}
+{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-crowdsec-no-error-pages@file', 'upload-chain@file': 'large-upload-buffering@file,default-security-headers@file', 'upload-chain-no-crowdsec@file': 'large-upload-buffering@file,default-security-headers@file', 'skai-chain@file': 'skai-headers@file,gzip@file', 'error-pages@file': '', 'error-pages-all@file': ''} %}
 {% set _api_mw = [] %}
 {# The API router derives from the resolved chain, so it keeps SSO_MIDDLEWARE (skseek /api/config must never skip sign-in). #}
 {% for _m in skpdf_middlewares.split(',') %}

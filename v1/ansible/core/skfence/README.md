@@ -20,8 +20,23 @@ skfence:
 
 **CrowdSec (opt-in)**: `CROWDSEC_ENABLED: true` puts `crowdsec-bouncer@file` first
 in the `default@file` chain, the same switch skfenceha has. Deploy sksec first: the
-middleware is defined by sksec's `dynamic/sksec.yml`, and the bouncer fails closed, so
-every router on `default@file` then depends on it. `dashboard-chain` never gets it.
+middleware is defined by sksec's `dynamic/sksec.yml`, so every router on `default@file` then
+depends on it (a missing middleware disables the router). What the bouncer does when the CrowdSec
+LAPI is unreachable is set by sksec: in plugin mode (the default) a failed pull keeps the last list
+and `BOUNCER_UPDATE_MAX_FAILURE: -1` never refuses traffic (fail open); only forwardauth mode, or a
+positive `BOUNCER_UPDATE_MAX_FAILURE`, fails closed. `default-no-error-pages` (rendered with
+`SHARED_CHAINS_ENABLED`) gets it too, in the same place, so the routes that keep raw status codes
+are still refused to a banned client; `default-no-crowdsec`, `default-no-crowdsec-no-error-pages`
+(raw status codes and no bouncer, for apps that deliberately skip CrowdSec) and `dashboard-chain`
+never get it. Roll the edge out before the apps: an app's `-api` router that names
+`default-no-crowdsec-no-error-pages@file` before the edge defines it is disabled.
+
+**SSO API and CrowdSec**: the SSO login, OAuth and API router (`sksso-server-api`) always gets the
+bouncer through the default chains (`default-no-error-pages@file`), whatever opt-out the main router
+has. Two sksso settings replace that chain and can leave the bouncer out: `sksso.API_MIDDLEWARES`
+and a `sksso.router_middlewares` with no default chain in it. The bouncer is not forced there (a
+middleware the edge does not define would disable the router), so the sksso deploy prints a warning
+when CrowdSec is enabled and the rendered chain has no bouncer.
 Default `false` renders the chain exactly as before.
 
 **CrowdSec bouncer plugin**: `CROWDSEC_PLUGIN_ENABLED` (default `true`) installs the
@@ -132,7 +147,7 @@ with a frozen copy of the old ones, with the one intended change above applied t
 | `DASHBOARD_CLIENT_CIDRS` | `[]` | Non-empty: the `dashboard`, `dashboard-redirect-http` and `dashboard-redirect-https` rules get `&& (ClientIP(...) \|\| ...)`, so only those client addresses match (for example the tailnet ranges). `ClientIP` reads the connection's remote address, never `X-Forwarded-For`. |
 | `PRIVATE_CLIENT_CIDRS` | `[]` | Non-empty: renders `private-allowlist@file`, an `ipAllowList` with no IP strategy (remote address only), for routers that must only answer those clients. |
 | `DROP_FORWARDED_HEADERS` | `[]` | Header names removed on the `websecure` entrypoint, before any router or router middleware (forward-auth included) sees the request (`drop-forwarded-headers@file`). Use it with `TRUSTED_PROXIES` behind a tunnel or CDN. |
-| `SHARED_CHAINS_ENABLED` | `false` | Renders the chains other roles' labels name, as skfenceha does: `default-no-crowdsec`, `default-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain`. Without them, routers that name one (sksso's API router names `default-no-error-pages@file`) are disabled by Traefik. Rate limiting stays on in every chain. |
+| `SHARED_CHAINS_ENABLED` | `false` | Renders the chains other roles' labels name, as skfenceha does: `default-no-crowdsec`, `default-no-error-pages`, `default-no-crowdsec-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain`. Without them, routers that name one (sksso's API router names `default-no-error-pages@file`) are disabled by Traefik. Rate limiting stays on in every chain. |
 | `SECURITY_HEADERS` | unset | A map of Traefik `headers` options that replaces `default-security-headers` entirely (no per-key merge). Unset keeps skfence's options, including its Content Security Policy. |
 | `EXTRA_NETWORKS` | `[]` | `[{name, subnet}]`: extra overlay networks, created with the others (attachable overlays, never deleted) and joined by the `traefik` service only, for example a tunnel connector's own network. A name may not be one of skfence's three networks. |
 | `SKAPP_ROUTES_ENABLED` | `false` | Reserves the `skapp-` prefix: an `EXTRA_DYNAMIC_FILES` dest named `skapp-*.yml` is refused, because skapp renders host app routes under that name. Off: `EXTRA_DYNAMIC_FILES` checks are unchanged. |

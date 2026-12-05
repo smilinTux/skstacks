@@ -147,6 +147,16 @@ instance can run only one of skfence or skfenceha at a time but the
 framework default for each is tracked independently. Pin a digest to stage
 a tactical version ahead of or instead of a full framework release.
 
+**CrowdSec on the shared chains**: with `CROWDSEC_ENABLED: true`, `crowdsec-bouncer@file` is in
+`default` and `default-no-error-pages` (after the optional `ipwhitelist`, before the rate limit), so
+routes that keep raw status codes still refuse banned clients. `default-no-crowdsec` and
+`default-no-crowdsec-no-error-pages` (raw status codes, no bouncer) never carry it: they are the
+explicit opt-outs, and every app's `-api` router follows its main router's choice. The SSO login,
+OAuth and API router (`sksso-server-api`) always gets the bouncer through the default chains, unless
+`sksso.API_MIDDLEWARES` or a `sksso.router_middlewares` with no default chain replaces it, in which
+case the sksso deploy warns. Deploy the edge before the apps, or an app's `-api` router that names a
+chain the edge does not define yet is disabled.
+
 **CrowdSec bouncer plugin (`CROWDSEC_PLUGIN_ENABLED`, default `true`)**:
 installs the vendored CrowdSec bouncer Traefik plugin under
 `/var/data/config/skfenceha-<env>/plugins-local/` (checksum-verified,

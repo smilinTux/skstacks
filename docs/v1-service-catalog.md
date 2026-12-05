@@ -96,8 +96,8 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skboard.TRAEFIK_MIDDLEWARES` | `skboard[-env]` | `default-no-crowdsec@file` |
 | `skflow.TRAEFIK_MIDDLEWARES` | `skflow[-env]` (and `-api`, `-outpost` with SSO) | `default-no-crowdsec@file` |
 | `skgit.TRAEFIK_MIDDLEWARES` | `skgit[-env]` | `default-no-crowdsec@file` |
-| `skgit.API_MIDDLEWARES` | `skgit[-env]-api` (`/api/`, git smart HTTP, LFS) | the main chain with `default@file` and `default-no-crowdsec@file` swapped for `default-no-error-pages@file` |
-| `skgit.RUNNER_RPC_MIDDLEWARES` | `skgit[-env]-runner-rpc` (only with the bouncer on the main router) | `default-no-error-pages@file` |
+| `skgit.API_MIDDLEWARES` | `skgit[-env]-api` (`/api/`, git smart HTTP, LFS) | the main chain with `default@file` swapped for `default-no-error-pages@file` and `default-no-crowdsec@file` for `default-no-crowdsec-no-error-pages@file` |
+| `skgit.RUNNER_RPC_MIDDLEWARES` | `skgit[-env]-runner-rpc` (only with the bouncer on the main router) | `default-no-crowdsec-no-error-pages@file` (a deliberate bypass: a slow LAPI must not starve runners) |
 | `skorch.TRAEFIK_MIDDLEWARES` | `skorch[-env]` | `default-no-crowdsec@file` |
 | `skpdf.TRAEFIK_MIDDLEWARES` | `skpdf[-env]` | `default-no-crowdsec@file,skpdf[-env]-upload` (then `SSO_MIDDLEWARE`) |
 | `skpeek.TRAEFIK_MIDDLEWARES` | `skpeek[-env]` | `default-no-crowdsec@file` (then `SSO_MIDDLEWARE`) |
@@ -117,7 +117,7 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 | `skflow.API_MIDDLEWARES` | `skflow[-env]-api` (`/api/`, or `SSO_EXEMPT_PREFIXES` with SSO) | derived |
 | `skaegis.API_MIDDLEWARES` | `skaegis[-env]-api` (`/api/`; the SSO middleware is appended) | derived |
 | `skpayment.API_MIDDLEWARES` | `skpayment[-env]-api` (`/checkout/`, `/portal/`, `/health`, `/status`) | derived |
-| `skpayment.WEBHOOK_MIDDLEWARES` | `skpayment[-env]-webhook` | `default-no-error-pages@file` (was `default-no-crowdsec@file`) |
+| `skpayment.WEBHOOK_MIDDLEWARES` | `skpayment[-env]-webhook` | `default-no-crowdsec-no-error-pages@file` (a deliberate bypass: Stripe's callers are never banned) |
 | `skbook.API_MIDDLEWARES` | `skbook[-env]-api` (`/api/`, `/status`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
 | `skstream.API_MIDDLEWARES` | `skstream[-env]-api` (everything except `/web`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
 | `sksso.API_MIDDLEWARES` | `sksso[-env]-server-api` (`/application/o/`, `/api/v3/`, `/-/`, `/.well-known/`), only when the instance sets `router_middlewares` | derived from `router_middlewares` |
@@ -133,12 +133,15 @@ ORIGINAL method there. API clients, webhook senders, WebDAV and S3 clients, git,
 then never see the app's real status or JSON error. Every app with machine traffic therefore has a second,
 higher-priority router (`-api`) for its machine paths. Its default chain is the main chain with each
 error-pages-bearing chain swapped for its no-error-pages form: `default@file` and `default-no-crowdsec@file`
-become `default-no-error-pages@file` (rate limit, security headers, gzip), the upload chains become
+become `default-no-error-pages@file` and `default-no-crowdsec-no-error-pages@file` (rate limit, security headers,
+gzip; the first also carries CrowdSec when the edge has `CROWDSEC_ENABLED`), the upload chains become
 `large-upload-buffering@file,default-security-headers@file`, and every other middleware in the chain
-(CrowdSec bouncer, SSO, an app's own limits) is kept. The `API_MIDDLEWARES` knob replaces it whole. Two caveats:
-`default-no-error-pages@file` carries neither `default@file`'s optional IP allowlist nor CrowdSec, so an instance
-whose main chain is `default@file` with `WHITELIST_IPS` or `CROWDSEC_ENABLED` and wants the same on the API router
-sets `API_MIDDLEWARES` explicitly; and an app whose chain comes from the instance vault (`router_middlewares`:
+(CrowdSec bouncer, SSO, an app's own limits) is kept. The `API_MIDDLEWARES` knob replaces it whole. Three caveats:
+`default-no-error-pages@file` carries CrowdSec (same switch and place as `default@file`) but not `default@file`'s
+optional IP allowlist, so an instance whose main chain is `default@file` with `WHITELIST_IPS` and wants the same on
+the API router sets `API_MIDDLEWARES` explicitly; an app whose main chain is `default-no-crowdsec@file` (a deliberate CrowdSec
+bypass) keeps the bypass on its `-api` router, because that swap lands on `default-no-crowdsec-no-error-pages@file`
+(sksso's machine router is the exception and always keeps the bouncer); and an app whose chain comes from the instance vault (`router_middlewares`:
 skbook, skstream, sksso, skhub) only gets the API router when that chain is set. skstor, skvector and skwhoami
 are API-only, so their default chain simply has no error pages. `v1/tests/test_error_pages_api_paths.py` asserts
 the real machine paths of each app and fails a new app that routes through error-pages without declaring its

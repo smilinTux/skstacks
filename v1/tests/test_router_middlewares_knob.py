@@ -230,7 +230,7 @@ RUNNER_RPC_LIVE = [
     "traefik.http.routers.skgit-runner-rpc.tls=true",
     "traefik.http.routers.skgit-runner-rpc.tls.certresolver=main",
     "traefik.http.routers.skgit-runner-rpc.priority=200",
-    "traefik.http.routers.skgit-runner-rpc.middlewares=default-no-error-pages@file",
+    "traefik.http.routers.skgit-runner-rpc.middlewares=default-no-crowdsec-no-error-pages@file",
     "traefik.http.routers.skgit-runner-rpc.service=skgit",
 ]
 
@@ -274,7 +274,7 @@ def test_skgit_api_router_skips_error_pages_by_default(env):
     """
     labels = _skgit_api_labels(render("skgit", env), env)
     mw = [l.split("=", 1)[1] for l in labels if ".middlewares=" in l]
-    assert mw == ["default-no-error-pages@file"]
+    assert mw == ["default-no-crowdsec-no-error-pages@file"]
     rule = next(l for l in labels if ".rule=" in l)
     for part in ("PathPrefix(`/api/`)", "info/refs", "git-upload-pack", "git-receive-pack", "info/lfs/"):
         assert part in rule
@@ -285,12 +285,12 @@ def test_skgit_api_router_skips_error_pages_by_default(env):
 
 def test_skgit_api_router_keeps_crowdsec_and_drops_only_error_pages():
     text = render("skgit", "prod", TRAEFIK_MIDDLEWARES="crowdsec-bouncer@file,default-no-crowdsec@file")
-    assert "traefik.http.routers.skgit-api.middlewares=crowdsec-bouncer@file,default-no-error-pages@file" in _skgit_api_labels(text)
+    assert "traefik.http.routers.skgit-api.middlewares=crowdsec-bouncer@file,default-no-crowdsec-no-error-pages@file" in _skgit_api_labels(text)
     text = render("skgit", "prod", TRAEFIK_MIDDLEWARES=OVERRIDE)
     assert "traefik.http.routers.skgit-api.middlewares=crowdsec-bouncer@file,default-no-error-pages@file" in _skgit_api_labels(text)
     # any custom middleware in the main chain is carried over unchanged
     text = render("skgit", "prod", TRAEFIK_MIDDLEWARES="my-mw@file, default-no-crowdsec@file")
-    assert "traefik.http.routers.skgit-api.middlewares=my-mw@file,default-no-error-pages@file" in _skgit_api_labels(text)
+    assert "traefik.http.routers.skgit-api.middlewares=my-mw@file,default-no-crowdsec-no-error-pages@file" in _skgit_api_labels(text)
 
 
 def test_skgit_api_middlewares_knob_overrides_the_derived_chain():
@@ -302,7 +302,7 @@ def test_skgit_api_middlewares_knob_overrides_the_derived_chain():
 def test_skgit_api_router_never_names_an_error_pages_chain():
     for over in ({}, {"TRAEFIK_MIDDLEWARES": OVERRIDE}, {"TRAEFIK_MIDDLEWARES": "crowdsec-bouncer@file,default-no-crowdsec@file"}):
         mw = next(l for l in _skgit_api_labels(render("skgit", "prod", **over)) if ".middlewares=" in l)
-        assert "error-pages@file" not in mw.replace("default-no-error-pages@file", "")
+        assert "error-pages@file" not in mw.replace("default-no-crowdsec-no-error-pages@file", "").replace("default-no-error-pages@file", "")
         assert "default@file" not in mw and "default-no-crowdsec@file" not in mw
 
 

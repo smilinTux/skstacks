@@ -215,7 +215,24 @@ http:
 
     # Preserves raw HTTP status codes (no error-pages interception) for
     # services like SKGit where intercepting 401/403 breaks auth flows.
+    # Keeps CrowdSec (same switch, name and place as `default`, so banned
+    # clients are refused here too). default-no-crowdsec is the explicit bypass.
     default-no-error-pages:
+      chain:
+        middlewares:
+{% if skfenceha.CROWDSEC_ENABLED | default(false) %}
+          - crowdsec-bouncer@file
+{% endif %}
+{% if skfenceha.RATE_LIMIT_ENABLED | default(true) %}
+          - rate-limit@file
+{% endif %}
+          - default-security-headers@file
+          - gzip@file
+
+    # Raw status codes AND no bouncer: what an app that deliberately skips
+    # CrowdSec on its main router (default-no-crowdsec) gets on its -api and
+    # machine routers. Always rendered, whether CrowdSec is on or off.
+    default-no-crowdsec-no-error-pages:
       chain:
         middlewares:
 {% if skfenceha.RATE_LIMIT_ENABLED | default(true) %}

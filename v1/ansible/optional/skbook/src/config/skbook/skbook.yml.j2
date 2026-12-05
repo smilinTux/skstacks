@@ -94,7 +94,7 @@ services:
     paths through the same chain with each error-pages-bearing chain swapped for its
     no-error-pages form; anything else in the chain (SSO, custom middlewares) is kept.
     skbook.API_MIDDLEWARES replaces the derived chain. #}
-{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-error-pages@file', 'upload-chain@file': 'large-upload-buffering@file,default-security-headers@file', 'upload-chain-no-crowdsec@file': 'large-upload-buffering@file,default-security-headers@file', 'skai-chain@file': 'skai-headers@file,gzip@file', 'error-pages@file': '', 'error-pages-all@file': ''} %}
+{% set _api_swap = {'default@file': 'default-no-error-pages@file', 'default-no-crowdsec@file': 'default-no-crowdsec-no-error-pages@file', 'upload-chain@file': 'large-upload-buffering@file,default-security-headers@file', 'upload-chain-no-crowdsec@file': 'large-upload-buffering@file,default-security-headers@file', 'skai-chain@file': 'skai-headers@file,gzip@file', 'error-pages@file': '', 'error-pages-all@file': ''} %}
 {% set _api_mw = [] %}
 {% for _m in (_skbook_middlewares | join(',')).split(',') %}
 {% set _s = _api_swap.get(_m | trim, _m | trim) %}

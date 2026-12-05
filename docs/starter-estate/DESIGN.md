@@ -277,7 +277,7 @@ map `skfence:`. SE-01 is the only card that edits skfence.
 | `DASHBOARD_CLIENT_CIDRS` | list | `[]` | Non-empty: the `dashboard`, `dashboard-redirect-http` and `dashboard-redirect-https` rules get `&& (ClientIP(...) \|\| ...)`. |
 | `PRIVATE_CLIENT_CIDRS` | list | `[]` | Non-empty: renders `private-allowlist` (`ipAllowList.sourceRange`, no `ipStrategy`). |
 | `DROP_FORWARDED_HEADERS` | list | `[]` | As skfenceha: `drop-forwarded-headers` middleware, attached to the `websecure` entrypoint's `http.middlewares`. |
-| `SHARED_CHAINS_ENABLED` | bool | `false` | Renders `default-no-crowdsec`, `default-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain` as skfenceha does (rate limit always on, as skfence's `default`). |
+| `SHARED_CHAINS_ENABLED` | bool | `false` | Renders `default-no-crowdsec`, `default-no-error-pages`, `default-no-crowdsec-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain` as skfenceha does (rate limit always on, as skfence's `default`). |
 | `SECURITY_HEADERS` | map | unset | As skfenceha: replaces the `default-security-headers` options entirely. Unset keeps skfence's current options, including its CSP. |
 | `EXTRA_NETWORKS` | list of `{name, subnet}` | `[]` | Each is appended to `app_networks` (created idempotently by `create_networks.yml`) and to the `traefik` service's networks as external. |
 | `SKAPP_ROUTES_ENABLED` | bool | `false` | Passes `[skapp-]` as `extra_dynamic_reserved_prefixes`, so an `EXTRA_DYNAMIC_FILES` dest named `skapp-*.yml` is refused. Off: rendering and checks unchanged. |
