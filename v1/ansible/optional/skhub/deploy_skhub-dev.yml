@@ -1350,6 +1350,42 @@
         - post-deploy
         - maintenance
 
+    # New accounts get Nextcloud's demo files (manual, sample photos, a
+    # Templates folder) copied from skeletondirectory and templatedirectory.
+    # DEMO_FILES: false sets both to an empty string so new accounts start
+    # empty. true (the default) changes nothing: whatever is set stays, and
+    # files already in existing accounts are never touched. An unset key
+    # means Nextcloud's own default (demo files on), so only an existing
+    # empty value counts as already done. The inventory-level
+    # skhub_demo_files is the fallback for instances whose skhub dict lives
+    # in an encrypted vault (a plain group_vars skhub dict would be replaced
+    # by the vault's, not merged). README "Demo files for new accounts".
+    - name: Turn off Nextcloud demo files for new accounts (DEMO_FILES false)
+      shell: |
+        CONTAINER_ID="{{ nextcloud_container.stdout | trim }}"
+        for KEY in skeletondirectory templatedirectory; do
+          CURRENT=$(docker exec "$CONTAINER_ID" php occ config:system:get "$KEY" 2>/dev/null)
+          RC=$?
+          if [ "$RC" -eq 0 ] && [ -z "$CURRENT" ]; then
+            echo "OK: $KEY already empty"
+          else
+            docker exec "$CONTAINER_ID" php occ config:system:set "$KEY" --value="" 2>&1 || exit 1
+            echo "CHANGED: $KEY set to empty"
+          fi
+        done
+      delegate_to: "{{ nextcloud_node.stdout | trim }}"
+      register: skhub_demo_files_result
+      changed_when: "'CHANGED:' in skhub_demo_files_result.stdout"
+      when: >-
+        not (skhub.DEMO_FILES | default(skhub_demo_files | default(true)) | bool)
+        and nextcloud_container is defined and nextcloud_container.stdout is defined
+        and (nextcloud_container.stdout | trim | length > 0)
+      # Best-effort: optional tuning step; a failure here must not block the deploy.
+      ignore_errors: yes
+      tags:
+        - post-deploy
+        - maintenance
+
     - name: Apply the vault mail settings to Nextcloud
       import_tasks: tasks/mail_config.yml
       tags:
