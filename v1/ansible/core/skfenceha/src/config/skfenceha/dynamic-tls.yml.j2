@@ -6,11 +6,24 @@
 # Generated from the Mozilla TLS Configuration Guidelines:
 # https://ssl-config.mozilla.org/
 
+{# Key exchange groups, post-quantum hybrid first (X25519 + ML-KEM-768, FIPS 203),
+    then classical curves for clients without ML-KEM. skfenceha.TLS_CURVE_PREFERENCES
+    replaces the list; [] leaves Traefik's own default. Every name must be one the
+    running Traefik knows (X25519MLKEM768 needs v3.5+, the SecP*MLKEM* names v3.7.10+),
+    or Traefik rejects the option. See docs/PQC.md. #}
+{% set _curves = skfenceha.TLS_CURVE_PREFERENCES if skfenceha.TLS_CURVE_PREFERENCES is defined
+      else ['X25519MLKEM768', 'X25519', 'CurveP256', 'CurveP384', 'CurveP521'] %}
 tls:
   options:
     # traefik.http.routers.myrouter.tls.options=default@file
     default:
       minVersion: VersionTLS12
+{% if _curves %}
+      curvePreferences:
+{% for c in _curves %}
+        - {{ c }}
+{% endfor %}
+{% endif %}
       cipherSuites:
         - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
         - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
@@ -28,6 +41,12 @@ tls:
     # traefik.http.routers.myrouter.tls.options=modern@file
     modern:
       minVersion: VersionTLS13
+{% if _curves %}
+      curvePreferences:
+{% for c in _curves %}
+        - {{ c }}
+{% endfor %}
+{% endif %}
       sniStrict: true
 
     # traefik.http.routers.myrouter.tls.options=intermediate@file
@@ -40,6 +59,12 @@ tls:
         - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
         - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
       minVersion: VersionTLS12
+{% if _curves %}
+      curvePreferences:
+{% for c in _curves %}
+        - {{ c }}
+{% endfor %}
+{% endif %}
       sniStrict: true
 
     # traefik.http.routers.myrouter.tls.options=old@file
@@ -64,4 +89,10 @@ tls:
         - TLS_RSA_WITH_AES_256_CBC_SHA
         - TLS_RSA_WITH_3DES_EDE_CBC_SHA
       minVersion: TLSv1
+{% if _curves %}
+      curvePreferences:
+{% for c in _curves %}
+        - {{ c }}
+{% endfor %}
+{% endif %}
       sniStrict: true
