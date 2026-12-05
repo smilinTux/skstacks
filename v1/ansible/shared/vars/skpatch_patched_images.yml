@@ -64,9 +64,6 @@ skpatch_patched_images:
   "ghcr.io/cbcoutinho/nextcloud-mcp-server:0.218.0@sha256:e9650d14dbdcf796ce1ef4de48f4505de89c84670bbf4722b3eeace00f57656c":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.cbcoutinho.nextcloud-mcp-server-0.218.0-skp83084555078b@sha256:af7aa60b249fd318651f582b381d22d16571a737d46f1bc5fc96868077c64367"
     # critical/high fixable: 5/49 upstream, 5/41 patched
-  "ghcr.io/docker-mailserver/docker-mailserver:17.0.0":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.docker-mailserver.docker-mailserver-17.0.0-skp872e9fbfe487@sha256:1453f1d9d05c92c9f1956e6ea6f74aba5e62b3ad9ea3a0e360c8a1ca19723a34"
-    # critical/high fixable: 0/31 upstream, 0/25 patched
   "ghcr.io/duartesantos8/opengym-api:1.4.5@sha256:397c83e9ac33a413bc8f21e66b2e55038100fc7f9da900d80be28b30fbb12ea8":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.duartesantos8.opengym-api-1.4.5-skp6f6db0c08ace@sha256:9e9662ca54979059f2a55980011c5b6c5cd2e141772a2d9ba72e4e28a093a228"
     # critical/high fixable: 0/7 upstream, 0/0 patched
@@ -98,8 +95,8 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.aio-talk-latest-skp0d09c80e48c0@sha256:be58c22a47f4132f7c980f604b9eeae9c0bf68f9f44a44b980cdedef5b5f94ad"
     # critical/high fixable: 3/85 upstream, 3/53 patched
   "ghcr.io/nextcloud-releases/whiteboard:v2.1.2@sha256:fd714528ae29beb9e9ad56589c031f7c6c688979b5e0cfbba7bb546cf75a0e43":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.whiteboard-v2.1.2-skp8cd1df6f17ea@sha256:6bc78c753abce1105c11528e61800b2b78fae2b7d978e589d5feacfc1c274433"
-    # critical/high fixable: 10/226 upstream, 2/68 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.whiteboard-v2.1.2-skp21f2ada61568@sha256:c67cf061c22231023626dbb5b2616dcdfc36d2a1c36f09aed87fef58cae089b4"
+    # critical/high fixable: 12/226 upstream, 2/68 patched
   "ghcr.io/open-webui/open-webui:v0.13.4@sha256:d5168bfbc28609eff5bea1b438dd864cf64d185cf6582c02244865e18385b901":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.open-webui.open-webui-v0.13.4-skp5334f1017c39@sha256:586146dec7a9e942b6a4b71211870fef18febcaaa2232ad2ec8cf507638856cf"
     # critical/high fixable: 11/207 upstream, 4/25 patched
@@ -143,8 +140,8 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.bookstack-v26.09-ls285-skp25c607d91456@sha256:47ae68e211f873987ca9b5f374d394e676e2c95b46d891c13a57a200df81e63e"
     # critical/high fixable: 127/202 upstream, 0/2 patched
   "lscr.io/linuxserver/lidarr@sha256:d5707cfe084da21a3864c7ef0edd9c0543b5e26c79c551f84dad5ef8683af8c7":
-    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.lidarr-latest-skp65eb1d1b410d@sha256:75e45aa39cce30e61a56727eb4e97b9635b255220c387a2bc901b47a0ea5a540"
-    # critical/high fixable: 14/266 upstream, 10/165 patched
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.lidarr-latest-skp848f9fdb88f9@sha256:e6532f6dc8577e4528e9d4897894c2047963490a58ecd7fd112f9d5c0cc2c889"
+    # critical/high fixable: 16/266 upstream, 10/165 patched
   "lscr.io/linuxserver/prowlarr@sha256:431d7efebcef466e56adaa40a7a2fa2b0e85159a037b8bf465eaadbf0cf5bedf":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.prowlarr-latest-skp7ca67ec71abc@sha256:a8876298ff3c209717494bbac24945efb70d79721c7a0097f73b2c5421ded8ff"
     # critical/high fixable: 10/179 upstream, 10/146 patched
@@ -160,6 +157,9 @@ skpatch_patched_images:
   "mrusse08/soularr@sha256:61ee506de5fb1447f3abd4a5a47e2537fad152ddf8c7e0392a36ef00b4f1c3d9":
     image: "ghcr.io/smilintux/skpatched:mrusse08.soularr-latest-skp768369f4f581@sha256:57017eea247a1615a48caa4970f38807a9ba1813ff348c2fab284c197ecf9585"
     # critical/high fixable: 16/679 upstream, 0/2 patched
+  "netbirdio/dashboard:v2.98.0@sha256:3e8a714e2966f96201b817657cf5b6e4304b947b88341fe99639214fb440ea9c":
+    image: "ghcr.io/smilintux/skpatched:netbirdio.dashboard-v2.98.0-skp9b5172ab73ee@sha256:67cc5500ac82fda37b07c215ef283e07f31e1d4e2c945fb13f55d66b578c39f0"
+    # critical/high fixable: 0/14 upstream, 0/0 patched
   "netbirdio/relay:0.83.2@sha256:1b27bbadef5ae7632c46c086c91a872dad7a024aaeb2e0ee7a99faeba23c859f":
     image: "ghcr.io/smilintux/skpatched:netbirdio.relay-0.83.2-skp5fde3607a2f8@sha256:e1ea3c93aa94945c52bfa648c00a0016bdc90a7cf0cc4b8e24598783f6639fe1"
     # critical/high fixable: 2/10 upstream, 2/7 patched
