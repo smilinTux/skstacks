@@ -54,6 +54,13 @@ restarted service never strands HTTP/2 clients on a 421. `DEFAULT_SNI_STRICT: tr
 gets Traefik's self-signed default cert, as before v2.26.29. Turn it on only where a
 wildcard or per-host certificate covers every router (skfenceha has the same knob).
 
+**Post-quantum TLS**: every TLS option sets `curvePreferences` with the hybrid
+`X25519MLKEM768` (X25519 + ML-KEM-768, FIPS 203) first, then X25519, P-256, P-384 and P-521
+for clients without ML-KEM. `TLS_CURVE_PREFERENCES` replaces the list; `[]` leaves Traefik's
+default. Names must be ones the running Traefik knows (v3.5+ for `X25519MLKEM768`, v3.7.10+
+for the `SecP*MLKEM*` hybrids). Verify with `scripts/pqc-tls-check.sh <host>`. What this
+covers and what stays classical: [docs/PQC.md](../../../../docs/PQC.md).
+
 **Timeouts**: `FORWARDING_TIMEOUTS` (a map) replaces Traefik's
 `serversTransport.forwardingTimeouts` entirely (no per-key merge); unset, it stays
 `responseHeaderTimeout: 30s`, `dialTimeout: 10s`, `idleConnTimeout: 90s`, the same default
