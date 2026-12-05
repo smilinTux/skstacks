@@ -1,13 +1,13 @@
-# SKStacks v2 — Stack Map & Design Decisions (2026-06-11)
+# SKStacks v2: Stack Map & Design Decisions (2026-06-11)
 
 A single map of everything: the validated best-of-breed stack, the AI-first
 installer (**skwire** + skbloom), and how all the components connect. Companion to
 `2026-06-11-skstacks-v2-stack-validation.md` (the best-of-breed audit) and
-`skbloom-design-proposal.md` / `skhome-skmedia-design.md` (the AI-installer + ports).
+`skbloom-design-proposal.md` / `skhaus-skmedia-design.md` (the AI-installer + ports).
 
 ---
 
-## 1. The layers — where everything sits
+## 1. The layers: where everything sits
 
 ```mermaid
 flowchart TD
@@ -18,7 +18,7 @@ flowchart TD
       BLOOM --> WIRE
     end
     WIRE -->|drives| OS
-    subgraph OS["skos — sovereign agent OS (ports/adapters, 4C)"]
+    subgraph OS["skos, sovereign agent OS (ports/adapters, 4C)"]
       direction LR
       CLOUD["cloud/\nskfence skmesh skdns skcicd skinfra skdweb"]
       COMMS["comms/\nskcomms skchat skvoice skbus"]
@@ -43,7 +43,7 @@ concierge in front.
 
 ---
 
-## 2. skwire — the universal bootstrapper
+## 2. skwire: the universal bootstrapper
 
 The engine under the one-click experience. Pure-stdlib, zero-dep, embeddable.
 
@@ -101,10 +101,10 @@ sequenceDiagram
 
 ---
 
-## 3. OOTB auto-wiring — mint-then-inject (the moat)
+## 3. OOTB auto-wiring: mint-then-inject (the moat)
 
 The thing nobody else does: generate every secret **first**, inject pre-boot, push
-cross-service config — so the stack wires itself with zero manual steps. And because
+cross-service config, so the stack wires itself with zero manual steps. And because
 skwire owns the graph, **rotating one key re-wires it everywhere in one call.**
 
 ```mermaid
@@ -119,7 +119,7 @@ flowchart TD
 
 ---
 
-## 4. Catalog / marketplace — open at every edge
+## 4. Catalog / marketplace: open at every edge
 
 ```mermaid
 flowchart LR
@@ -134,7 +134,7 @@ flowchart LR
 
 All offerings are **best-of-breed OSS** (each ships its license + repo). The loop:
 *install → use → AI helps you contribute upstream or fork your own.* Take the engine
-and roll your own — no lock-in.
+and roll your own: no lock-in.
 
 ---
 
@@ -158,11 +158,11 @@ flowchart TD
 |---|---|
 | **OpenBao default secret server** (not HashiCorp Vault) | LF/MPL-2.0, wire-compatible, free Namespaces; avoids BSL. |
 | **No-catch-22 secret bootstrap** | vault-file/capauth are server-less roots → bootstrap OpenBao with PGP-encrypted init (no plaintext); K8s-auth = no pre-shared secret. The factory default stays `vault-file`. |
-| **Gateway API + Traefik** (not ingress-nginx) | ingress-nginx EOL Mar-2026; consolidate on the skfence edge engine — one ingress stack. |
+| **Gateway API + Traefik** (not ingress-nginx) | ingress-nginx EOL Mar-2026; consolidate on the skfence edge engine, one ingress stack. |
 | **Two exposure ladders** | mesh: Tailscale(ease)→Netbird(sovereign); tunnel: cloudflared(ease)→Pangolin(sovereign); `lan` always-on baseline kills the bootstrap catch-22. |
 | **Loki stays the log store (Chef, 2026-11-11), Uptime-Kuma→Gatus, +Velero, +Tetragon/Kyverno** | license + footprint + closing real gaps (K8s backup, enforcement, admission). |
 | **skwire = mint-then-inject + signed plan handshake** | the OOTB-wiring moat; the plan_hash is the trust anchor for human↔AI and service↔service. |
-| **Catalog in its own repo** | adding an app is a PR to JSON — never touches the engine; easy governance. |
+| **Catalog in its own repo** | adding an app is a PR to JSON, never touches the engine; easy governance. |
 | **"if you need one, get two"** | redundancy advisor surfaces load-bearing services and offers an HA pair, in the install flow. |
 | **Closed-loop security + authorized self-red-team** | nightly scanners → AI-triage → PR (never auto-merge) → deploy; skred attacks own scope-locked envs to harden. |
 
@@ -170,9 +170,9 @@ flowchart TD
 
 ## 7. Status snapshot (2026-06-11)
 
-- **Platform/secrets/storage/observability/exposure** — built across `v2/` (~190 tests).
-- **skwire** — complete shippable product: engine + executor + rotation + catalog +
+- **Platform/secrets/storage/observability/exposure**: built across `v2/` (~190 tests).
+- **skwire**: complete shippable product: engine + executor + rotation + catalog +
   redundancy + chat window + vanity + docs + installer + CLI (74 tests, zero-dep).
 - **Live:** `skwire-catalog` repo (auto-pulled), `skwire.skworld.io` site.
 - **Next:** OpenBao redundancy/HA verification + skwire "deploy a pair", real per-app
-  Injectors, flesh skmedia/skhome packs, skos nomad-renderer fix, skred orchestrator.
+  Injectors, flesh skmedia/skhaus packs, skos nomad-renderer fix, skred orchestrator.

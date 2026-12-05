@@ -542,6 +542,25 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.39 - 2026-12-03
 
+### v2: the Home Assistant skwire pack is renamed `skhome` to `skhaus`
+
+- v1 `skhome` is the HomeCenter household manager role and is live; the v2 skwire pack and its
+  design spec reused the name for Home Assistant. The pack is now `skhaus`
+  (`v2/skwire/packs/skhaus.py`, catalog offering `skhaus`), and the spec is
+  `v2/docs/skhaus-skmedia-design.md`, with Home Assistant facts refreshed (2026.12.0, Container
+  and HA OS as the only supported installs since 2025.12, matterjs-server as the Matter server,
+  Thread on a Container install). New slot record `docs/decisions/skhaus.md` (Home Assistant
+  over openHAB, ioBroker, Domoticz, FHEM and Homey Self-Hosted Server; why there is no v1 Swarm
+  role yet).
+- `skhome` stays as a deprecated catalog alias: `skwire add skhome` (and `install_offering("skhome")`)
+  installs `skhaus`, raises a `DeprecationWarning` naming `skhaus`, and reports `skhaus` as the
+  installed name. The alias is not listed in the catalog. The Python module
+  `skwire.packs.skhome` is gone.
+- **Instance action**: none for v1 instances (v1 `skhome` is untouched). Anyone scripting the v2
+  pack should switch `skhome` to `skhaus` in `skwire add` calls and change
+  `from skwire.packs.skhome import pack` to `from skwire.packs.skhaus import pack`; a hosted
+  community catalog that lists `skhome` for Home Assistant should rename that entry.
+
 ### sksec: the CrowdSec bouncer runs inside Traefik (vendored local plugin), the old container is a fallback
 
 - The bouncer was `fbonalair/traefik-crowdsec-bouncer` 0.5.0, a third-party forwardAuth
