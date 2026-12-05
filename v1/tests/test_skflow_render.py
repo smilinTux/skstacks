@@ -132,7 +132,7 @@ def test_default_single_router_no_sso(base_out):
     assert not any(k.startswith("traefik.http.routers.skflow-outpost") for k in lab)
     # the API (webhooks, job runs, tokens) gets its own router without error-pages (test_error_pages_api_paths.py)
     assert lab["traefik.http.routers.skflow-api.rule"] == "Host(`skflow.render.example.test`) && (PathPrefix(`/api/`))"
-    assert lab["traefik.http.routers.skflow-api.middlewares"] == "default-no-error-pages@file"
+    assert lab["traefik.http.routers.skflow-api.middlewares"] == "default-no-crowdsec-no-error-pages@file"
 
 
 def test_env_files_are_root_only_and_never_logged():
