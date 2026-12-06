@@ -138,7 +138,7 @@ def test_knob_on_renders_appsec(tmp_path):
     # the Traefik log acquisition is unchanged, byte for byte, ahead of it
     assert f["acquis"].read_text().startswith((BASELINE / "acquis.yaml").read_text() + "---\n")
     assert docs[1] == {"source": "appsec", "listen_addr": "0.0.0.0:7422",
-                       "appsec_configs": ["crowdsecurity/appsec-default"], "labels": {"type": "appsec"}}
+                       "appsec_configs": ["crowdsecurity/virtual-patching"], "labels": {"type": "appsec"}}
 
     # virtual patching only; the generic rules are opt-in
     assert collections(f["env"]) == ["crowdsecurity/traefik", "crowdsecurity/linux", VPATCH]
@@ -183,6 +183,23 @@ def test_generic_rules_body_limit_and_configs(tmp_path):
     assert plugin_mw(f["dynamic"])["crowdsecAppsecBodyLimit"] == 1048576
     docs = list(yaml.safe_load_all(f["acquis"].read_text()))
     assert docs[1]["appsec_configs"] == ["crowdsecurity/appsec-default", "example/extra-config"]
+
+
+def test_generic_rules_default_to_appsec_default(tmp_path):
+    """With the generic rules installed, the default is the hub's appsec-default."""
+    f = files(ok(tmp_path, BASE | ON | {"APPSEC_GENERIC_RULES": True}))
+    docs = list(yaml.safe_load_all(f["acquis"].read_text()))
+    assert docs[1]["appsec_configs"] == ["crowdsecurity/appsec-default"]
+
+
+def test_appsec_default_without_generic_rules_is_refused(tmp_path):
+    """crowdsecurity/appsec-default names crowdsecurity/experimental-* out of
+    band, and only crowdsecurity/appsec-generic-rules installs those: crowdsec
+    1.8 exits at start ("no appsec-rules found for pattern
+    crowdsecurity/experimental-*"). Seen on a production estate, v2.26.40."""
+    res, _ = render(tmp_path, BASE | ON | {"APPSEC_CONFIGS": ["crowdsecurity/appsec-default"]})
+    assert res["status"] == "FAIL"
+    assert "crowdsecurity/appsec-default" in res["log"] and "APPSEC_GENERIC_RULES true" in res["log"], res["log"][-2000:]
 
 
 def test_body_limit_zero_is_passed(tmp_path):

@@ -4,7 +4,26 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.40)
+## Unreleased (v2.26.41)
+
+### sksec: AppSec starts without the generic rules (default config `crowdsecurity/virtual-patching`)
+
+- **Bug (v2.26.40).** With `APPSEC_ENABLED: true` and the default `APPSEC_GENERIC_RULES: false`,
+  crowdsec 1.8 exited at start: "unable to load outofband rule crowdsecurity/experimental-*: no
+  appsec-rules found". The default config `crowdsecurity/appsec-default` names those out-of-band
+  rules, and only `crowdsecurity/appsec-generic-rules` installs them. Requests kept flowing (the
+  plugin fails open), but crowdsec was down, so new bans stopped until it was rolled back.
+- The default `APPSEC_CONFIGS` is now `[crowdsecurity/virtual-patching]` (base-config and the
+  `vpatch-*` rules, all from the virtual-patching collection), and `[crowdsecurity/appsec-default]`
+  only with `APPSEC_GENERIC_RULES: true`. The deploy refuses `crowdsecurity/appsec-default` in
+  `APPSEC_CONFIGS` without the generic rules. The out-of-band test rule
+  (`crowdsec-test-...` path) now only runs with the generic rules.
+- Tests: `v1/tests/test_sksec_appsec.py` (default config, default with generic rules, refusal).
+- **Instance action**: none unless you turned AppSec on with v2.26.40, in which case crowdsec is
+  failing to start: redeploy sksec from this release, or set `APPSEC_ENABLED: false`.
+
+## skstacks-v2.26.40 - 2026-12-05
+
 
 ### skai: the default SSO host follows CLOUDFLARED
 
