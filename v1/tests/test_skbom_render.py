@@ -27,10 +27,10 @@ APISERVER_IMAGE = ("dependencytrack/apiserver:4.14.7@sha256:"
                    "a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e")
 FRONTEND_IMAGE = ("dependencytrack/frontend:4.14.7@sha256:"
                   "3ca8ca16bce633525a12b535803cc046a0870dfb6ea0c78904e9b130534bf696")
-PG_IMAGE = ("postgres:17.12-alpine@sha256:"
-            "f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73")
-PG_BACKUP_IMAGE = ("postgres:17.12-bookworm@sha256:"
-                   "837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b")
+PG_IMAGE = ("postgres:18.7-alpine@sha256:"
+            "0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71")
+PG_BACKUP_IMAGE = ("postgres:18.7-bookworm@sha256:"
+                   "194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1")
 
 
 def render(tmp: Path, vault, env: str = "prod") -> tuple[dict, Path]:
@@ -112,7 +112,7 @@ def test_default_services_and_images(base_out):
         # bare node.role == worker most other optional roles default to.
         assert svc["deploy"]["placement"]["constraints"] == ["node.labels.skbom == true"]
     assert svcs["apiserver"]["volumes"] == ["/var/data/skbom-prod/apiserver-data:/data"]
-    assert svcs["postgres"]["volumes"] == ["/var/data/runtime/skbom-prod/postgres:/var/lib/postgresql/data"]
+    assert svcs["postgres"]["volumes"] == ["/var/data/runtime/skbom-prod/postgres:/var/lib/postgresql"]
     assert svcs["postgres-db-backup"]["volumes"] == ["/var/data/skbom-prod/database-dump:/dump"]
     assert "pg_dumpall" in svcs["postgres-db-backup"]["entrypoint"][2]
     assert "8080/health" in svcs["apiserver"]["healthcheck"]["test"][1]
@@ -214,7 +214,7 @@ def test_set_pass_data_node_pins_only_the_three_data_services(set_out):
     assert svcs["postgres"]["deploy"]["placement"]["constraints"] == want
     assert svcs["postgres-db-backup"]["deploy"]["placement"]["constraints"] == want
     assert svcs["apiserver"]["volumes"] == ["/var/lib/skbom-render/apiserver-data:/data"]
-    assert svcs["postgres"]["volumes"] == ["/var/lib/skbom-render/postgres:/var/lib/postgresql/data"]
+    assert svcs["postgres"]["volumes"] == ["/var/lib/skbom-render/postgres:/var/lib/postgresql"]
 
 
 def test_set_pass_middlewares_and_no_tls_options(set_out):
@@ -328,11 +328,22 @@ def test_env_playbooks_differ_only_in_env_and_subnets():
         assert norm((ROLE / f"deploy_skbom-{env}.yml").read_text()) == prod, env
 
 
-# --- Postgres 18 data-mount layout (default stays 17) -----------------------
+# --- Postgres 18 data-mount layout (default 18; a 17 pin keeps the old mount) ---------
 
-def test_default_postgres_mounts_the_pre_18_data_dir(base_out):
-    vols = compose(base_out)["services"]["postgres"]["volumes"]
-    assert "/var/data/runtime/skbom-prod/postgres:/var/lib/postgresql/data" in vols
+def test_default_postgres_mounts_the_parent_dir(base_out):
+    pg = compose(base_out)["services"]["postgres"]
+    assert pg["image"] == PG_IMAGE
+    assert "/var/data/runtime/skbom-prod/postgres:/var/lib/postgresql" in pg["volumes"]
+    assert not any(v.endswith(":/var/lib/postgresql/data") for v in pg["volumes"])
+
+
+def test_postgres_17_pin_keeps_the_pre_18_data_dir(tmp_path):
+    pin17 = "postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+    out = ok(tmp_path, BASE | {"POSTGRES_IMAGE": pin17,
+                               "POSTGRES_BACKUP_IMAGE": "postgres:17.12-bookworm@sha256:" + "e" * 64})
+    pg = compose(out)["services"]["postgres"]
+    assert pg["image"] == pin17
+    assert pg["volumes"] == ["/var/data/runtime/skbom-prod/postgres:/var/lib/postgresql/data"]
 
 
 def test_postgres_18_pin_mounts_the_parent_dir(tmp_path):
