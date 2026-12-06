@@ -1,11 +1,11 @@
 """
-skwire catalog — the browsable "app store" of offerings (packs) a user can one-click
+skwire catalog: the browsable "app store" of offerings (packs) a user can one-click
 add during or after an install.
 
 Three sources, all open:
-  • built-in   — first-party offerings we curate (skmedia, skhome, …)
-  • pip:<pkg>  — a published pack (`pip install <pkg>` exposes a skwire.packs entry point)
-  • a catalog file/URL — anyone can host their own JSON catalog and point skwire at it
+  • built-in   : first-party offerings we curate (skmedia, skhaus, …)
+  • pip:<pkg>  : a published pack (`pip install <pkg>` exposes a skwire.packs entry point)
+  • a catalog file/URL: anyone can host their own JSON catalog and point skwire at it
 
 So: take the engine and roll your own, add a pack to our list, or host your own list.
 Offerings are plain data (JSON-serializable) for remote catalogs + the web API.
@@ -41,6 +41,22 @@ DEFAULT_CATALOG_URL = "https://raw.githubusercontent.com/smilinTux/skwire-catalo
 _OFFERINGS: dict[str, Offering] = {}
 _BUILTIN_PACKS: dict[str, Callable[[], Pack]] = {}
 
+# Retired offering names that still resolve, old name to new name. An alias is not
+# listed in the catalog; installing by it works, warns, and reports the new name.
+# skhome: the v1 role of that name is HomeCenter, so the Home Assistant pack is skhaus.
+_ALIASES: dict[str, str] = {"skhome": "skhaus"}
+
+
+def resolve_offering_name(name: str) -> str:
+    """The canonical offering name for `name`; a retired alias warns and maps over."""
+    new = _ALIASES.get(name)
+    if new is None or name in _OFFERINGS:
+        return name
+    import warnings
+    warnings.warn(f"offering {name!r} was renamed to {new!r}; use {new!r}",
+                  DeprecationWarning, stacklevel=3)
+    return new
+
 
 def register_offering(o: Offering, pack_factory: Optional[Callable[[], Pack]] = None) -> None:
     _OFFERINGS[o.name] = o
@@ -59,7 +75,10 @@ def clear_catalog() -> None:
 
 
 def install_offering(name: str) -> dict:
-    """Add an offering. Built-ins register their pack; pip/url return a hint."""
+    """Add an offering. Built-ins register their pack; pip/url return a hint.
+
+    `name` may be a retired alias (see `_ALIASES`); the result's `name` is canonical."""
+    name = resolve_offering_name(name)
     o = _OFFERINGS[name]
     if o.source == "builtin" and name in _BUILTIN_PACKS:
         if o.name not in list_packs():
@@ -113,7 +132,7 @@ def best_offering(text: str, offerings: Optional[list] = None):
     """The single clearly-matching offering, or None when nothing really matches.
 
     Stricter than recommend(): scores ONLY on the curated category hints + the exact
-    app name — never on description prose — so chit-chat ('hello', 'do it') matches
+    app name (never on description prose), so chit-chat ('hello', 'do it') matches
     nothing and isn't force-routed to a random app."""
     import re
     offs = offerings if offerings is not None else list_offerings()
@@ -145,7 +164,7 @@ def load_catalog_file(path_or_url: str) -> int:
 def load_remote_catalog(url: Optional[str] = None) -> int:
     """
     Pull the community catalog from the skwire-catalog repo (or SKWIRE_CATALOG_URL,
-    or a passed url). Best-effort + OFFLINE-SAFE — never raises if it can't reach it.
+    or a passed url). Best-effort + OFFLINE-SAFE, never raises if it can't reach it.
     Returns how many offerings were registered (0 on failure / no network).
     """
     import os
@@ -175,14 +194,14 @@ def load_builtin_catalog() -> None:
         return pack()
     register_offering(Offering(
         name="skmedia", title="Media Server", category="media", icon="🎬",
-        description="Jellyfin + the *arr stack — your own streaming + automatic downloads, fully wired.",
+        description="Jellyfin + the *arr stack: your own streaming + automatic downloads, fully wired.",
         license="GPL/Apache (Jellyfin/Servarr)", repo="https://github.com/jellyfin/jellyfin"),
         _skmedia)
     register_offering(Offering(
-        name="skhome", title="Home Automation", category="home", icon="🏠",
+        name="skhaus", title="Home Automation", category="home", icon="🏠",
         description="Home Assistant + Frigate NVR (AI cameras) + Zigbee/Z-Wave, MQTT-wired.",
         license="Apache-2.0 (HA/Frigate)", repo="https://github.com/home-assistant/core"),
-        lambda: __import__("skwire.packs.skhome", fromlist=["pack"]).pack())
+        lambda: __import__("skwire.packs.skhaus", fromlist=["pack"]).pack())
     register_offering(Offering(
         name="skdev", title="AI Dev Toolchain", category="dev", icon="🤖",
         description="Claude Code / Codex / OpenCode + your model endpoints (OpenRouter/Ollama), keys wired. "
@@ -191,19 +210,19 @@ def load_builtin_catalog() -> None:
         lambda: __import__("skwire.packs.skdev", fromlist=["pack"]).pack())
     register_offering(Offering(
         name="skobserve", title="Observability", category="infra", icon="📈",
-        description="Prometheus + Grafana + VictoriaLogs + Gatus — metrics, logs, uptime, pre-wired.",
+        description="Prometheus + Grafana + VictoriaLogs + Gatus: metrics, logs, uptime, pre-wired.",
         license="Apache/AGPL", repo="https://github.com/grafana/grafana"),
         _demo_pack("skobserve", "grafana"))
     register_offering(Offering(
         name="skhf", title="HF Download Assistant", category="data", icon="⬇️",
-        description="Foolproof Hugging Face downloads — resumable 1TB datasets/models on the right disk "
+        description="Foolproof Hugging Face downloads: resumable 1TB datasets/models on the right disk "
                     "(no more filling ~/ or re-downloading at 900GB). Chat it the repo + disk.",
         license="Apache-2.0 (huggingface_hub)", repo="https://github.com/huggingface/huggingface_hub"),
         lambda: __import__("skwire.packs.skhf.skhf", fromlist=["pack"]).pack())
-    # Best-of-breed OSS isn't just servers — desktop apps too. Install GIMP, use it,
+    # Best-of-breed OSS isn't just servers; desktop apps too. Install GIMP, use it,
     # then have the AI help you contribute or roll your own fork.
     register_offering(Offering(
         name="gimp", title="GIMP (image editor)", category="creative", icon="🎨",
-        description="The open-source image editor. Install it, use it — then use the AI dev toolchain "
+        description="The open-source image editor. Install it, use it, and then use the AI dev toolchain "
                     "to contribute upstream or fork your own.",
         source="pkg:gimp", license="GPL-3.0", repo="https://gitlab.gnome.org/GNOME/gimp"))

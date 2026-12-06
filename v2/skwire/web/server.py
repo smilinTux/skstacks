@@ -1,9 +1,9 @@
 """
-skwire web server — a zero-dep (stdlib http.server) chat window over the engine.
+skwire web server: a zero-dep (stdlib http.server) chat window over the engine.
 
 `api_*` are pure functions (testable without a socket); the HTTP handler just wraps
 them as JSON and serves the single-file chat UI (index.html). No frameworks, no
-deps — cross-platform, runs anywhere Python does.
+deps: cross-platform, runs anywhere Python does.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from .. import (
 
 
 def _html_bytes() -> bytes:
-    """Read the chat UI — via importlib.resources so it works installed, in a wheel,
+    """Read the chat UI via importlib.resources so it works installed, in a wheel,
     AND inside a single-file zipapp (.pyz), falling back to the source tree in dev."""
     try:
         from importlib import resources
@@ -49,7 +49,7 @@ def api_plan() -> dict:
     nodes = all_nodes()
     if not nodes:
         return {"services": 0, "order": [], "text":
-                "No packs registered yet — install or register one, then I'll wire it up.",
+                "No packs registered yet. Install or register one, then I'll wire it up.",
                 "plan_hash": "", "mints": [], "edges": []}
     plan = build_plan(nodes)
     return {
@@ -90,6 +90,7 @@ def _apply_action(kind: str, target: str, message: str) -> dict:
     elif kind == "add_one" and target:
         res = install_offering(target)
         ok = bool(res.get("installed"))
+        target = res.get("name", target)   # a retired alias reports the canonical name
         out["added"] = [target] if ok else []
         out["questions"] = questions_for(get_pack(target)) if ok else []
         out["plan"] = api_plan()
@@ -104,12 +105,12 @@ def _apply_action(kind: str, target: str, message: str) -> dict:
 
 
 def api_chat(message: str, history=None) -> dict:
-    """The conversational brain — a reliability/fluency hybrid.
+    """The conversational brain: a reliability/fluency hybrid.
 
     The deterministic router (interpret) owns the ACTION whenever it's confident,
     because tiny local models route a fixed catalog unreliably (gemma3:270m happily
     said "HF downloader" for "watch movies"). The model owns the REPLY, but only when
-    it AGREES with the router — so the friendly wording never contradicts what we do.
+    it AGREES with the router, so the friendly wording never contradicts what we do.
     For turns the router can't classify (greetings, vague asks), we defer to the model
     if one is available. No model → the router handles everything."""
     load_catalog()
@@ -146,7 +147,7 @@ def api_chat(message: str, history=None) -> dict:
         return _emit(det.kind, det.target, reply, "keyword-router", hist)
 
     # router unsure → let the model converse if we have one. But the router already
-    # found NO app match, so a model add_one here is a guess — don't install on it
+    # found NO app match, so a model add_one here is a guess; don't install on it
     # (e.g. "hello"); only honor non-install intents. Keep the model's friendly reply.
     if llm is not None:
         kind = llm.action.get("kind", "none")
@@ -174,7 +175,7 @@ def api_add(name: str) -> dict:
     res = install_offering(name)
     if res.get("installed"):
         try:
-            res["questions"] = questions_for(get_pack(name))   # the module's auto-generated flow
+            res["questions"] = questions_for(get_pack(res.get("name", name)))   # the module's auto-generated flow
         except Exception:
             res["questions"] = []
     return res
@@ -186,7 +187,7 @@ def api_approve(plan_hash: str, approver: str = "user") -> dict:
         return {"approved": False, "reason": "nothing to approve"}
     plan = build_plan(nodes)
     if plan.plan_hash != plan_hash:
-        return {"approved": False, "reason": "the plan changed since you saw it — re-plan first"}
+        return {"approved": False, "reason": "the plan changed since you saw it; re-plan first"}
     token = approve(plan, approver)
     res = execute(plan, token)               # mint → inject → wire (dry-run injector by default)
     offer = offer_rotation_schedule(nodes)
@@ -195,11 +196,11 @@ def api_approve(plan_hash: str, approver: str = "user") -> dict:
     if not res.ok:
         note = f"Hit a snag wiring it: {res.error or 'see report'}."
     elif res.minted or wired:
-        note = (f"Done 🎉 set up {len(svcs)} service(s) — minted {len(res.minted)} secret(s) "
+        note = (f"Done 🎉 set up {len(svcs)} service(s): minted {len(res.minted)} secret(s) "
                 f"and wired {wired} connection(s).")
     else:
-        # standalone tool(s) with nothing to wire — don't make success look empty
-        note = (f"Done 🎉 {', '.join(svcs)} ready — no secrets to wire, it's standalone."
+        # standalone tool(s) with nothing to wire; don't make success look empty
+        note = (f"Done 🎉 {', '.join(svcs)} ready: no secrets to wire, it's standalone."
                 if svcs else "Done 🎉")
     # collect any post-install guidance from the installed packs
     tips = []
