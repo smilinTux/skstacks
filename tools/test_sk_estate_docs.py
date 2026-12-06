@@ -551,3 +551,36 @@ def test_the_quickstart_keeps_its_placeholder_and_honest_sections(quickstart):
         assert heading in quickstart, heading
     for profile in ("`tunnel`", "`tailnet`", "`direct`"):
         assert profile in quickstart
+
+
+# ---- the Tailscale guide ---------------------------------------------------------
+
+TAILSCALE_GUIDE = ROOT / "docs" / "starter-estate" / "TAILSCALE.md"
+
+
+def test_tailscale_guide_is_linked_and_its_commands_are_real():
+    text = TAILSCALE_GUIDE.read_text()
+    assert "TAILSCALE.md" in QUICKSTART.read_text()
+    assert "TAILSCALE.md" in AGENTS.read_text()
+    assert check_text(text) == []
+    assert check_ids(text) == []
+    assert len(invocations(text)) >= 1
+    assert not re.search("[\u2013\u2014]", text)
+
+
+def test_runbook_says_the_human_makes_the_key(runbook):
+    assert "Tailscale account and auth key" in runbook
+    assert "Never ask for the identity-provider" in runbook
+    assert "tailscale_login" in runbook
+
+
+def test_new_key_must_go_through_init_update(runbook):
+    cmd = "sk-estate init --answers /root/answers.yml --update"
+    assert cmd in TAILSCALE_GUIDE.read_text()
+    tail = runbook[runbook.index("Tailscale account and auth key"):runbook.index("### Command order")]
+    assert cmd in tail
+    start = tail.index("Key expired")
+    assert tail.index(cmd, start) < tail.index("sk-estate up --execute --from tailnet", start)
+    g = TAILSCALE_GUIDE.read_text()
+    s7 = g.index("If the machine is lost")
+    assert g.index(cmd, s7) < g.index("sk-estate up --execute --from tailnet", s7)

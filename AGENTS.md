@@ -91,6 +91,58 @@ environment variables, memory or an earlier session.
 If any answer is missing, stop and ask. A wrong guess here costs a certificate rate limit, a
 public name or a locked-out machine.
 
+### Tailscale account and auth key: who does what
+
+The full human guide is [docs/starter-estate/TAILSCALE.md](./docs/starter-estate/TAILSCALE.md).
+Point the human at it and walk them through it. Only the human can do steps 1 to 4.
+
+**Human only:** creating the account, signing in at the identity provider, any two-step check,
+and generating the key in the Tailscale admin console. Never ask for the identity-provider
+password or a recovery code. Never ask for the key, and never paste it into chat, a command
+line or a log. The only file the key belongs in is `/root/ts-key`, written by the human at the
+hidden prompt. Never `cat` that file. Never run `ansible-vault view` on the instance vaults.
+Never set `SK_ESTATE_TAILSCALE_AUTH_KEY` yourself. Never run `init` without `--answers`,
+because it would prompt for the key.
+
+**Guide them, one step at a time, and wait for a yes each time:**
+
+1. Ask whether they have a Tailscale account. If not: sign up at the Tailscale login page with
+   an identity provider. Recommend a separate account or tailnet for the estate, not a personal
+   one full of devices.
+2. "Open the admin console and select Machines. Is the list empty (or only the device you are
+   on)?" If it lists devices they do not know, stop and have them use a different account.
+   Never tell them to delete devices.
+3. "Open Keys, then Generate auth key. Leave Reusable off, set Expiry to 1 to 7 days, leave
+   Ephemeral off, leave Pre-approved and Tags alone, then Generate key." Ask them to confirm
+   they have the key copied. Do not ask what it is.
+4. They enter it themselves at the hidden `read -rs` prompt from the quickstart, writing
+   `/root/ts-key` (mode 600). Give them the line to run in their own root shell. Do not read it
+   yourself. Confirm the file exists and is root-only with `ls -l /root/ts-key` (never `cat`
+   it), and that the answers file has `tailscale.auth_key_file: /root/ts-key`.
+5. If they prefer no key, or are at the keyboard, set `tailscale.login: url` and drop
+   `auth_key_file` (if `init` already ran, run
+   `sk-estate init --answers /root/answers.yml --update`). Then expect exit 75 below.
+
+**Verify without the key:** after `up --execute`, run `tailscale status` and
+`sk-estate doctor --check private.reachable_tailnet --json`. The `tailnet` step in `up`
+checks the machine is `Running` with an address. Report what they print.
+
+**On exit 75 with `needs_human` kind `tailscale_login`:** this happens only in `url` mode
+(in `authkey` mode a lost login shows as the failure below). Give the human the `url` field,
+say what to do (open it, signed in to the estate account, approve the machine), wait until
+they say it is approved, then run `sk-estate up --execute` again. Do not open the link yourself or retry in a loop.
+
+**Key expired, used, or wrong** (the `tailnet` step fails, `tailscale up did not reach
+Running`): do not retry with the same key and do not guess another. Ask the human to generate a
+new key (step 3) and enter it at the prompt again (step 4). Put the
+`auth_key_file: /root/ts-key` line back in the answers file if it was removed. Then store it with
+`sk-estate init --answers /root/answers.yml --update`: `init` keeps the key in the instance
+vault and `up` never re-reads `/root/ts-key`, so skipping this reuses the old key. Then run
+`sk-estate up --execute --from tailnet`. A single-use key that already worked cannot be used
+twice.
+
+**If the key may have leaked:** tell the human to revoke it under Keys in the admin console.
+
 ### Command order
 
 Run them in this order, one at a time, and read each result before the next.
