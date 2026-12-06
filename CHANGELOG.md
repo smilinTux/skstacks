@@ -19,24 +19,6 @@ Each entry says what an instance must do, if anything.
   set `DEMO_FILES: false` (or `skhub_demo_files: false`) to keep that documented; the
   default does not undo it either way.
 
-## skstacks-v2.26.41 - 2026-12-06
-
-### sksec: AppSec starts without the generic rules (default config `crowdsecurity/virtual-patching`)
-
-- **Bug (v2.26.40).** With `APPSEC_ENABLED: true` and the default `APPSEC_GENERIC_RULES: false`,
-  crowdsec 1.8 exited at start: "unable to load outofband rule crowdsecurity/experimental-*: no
-  appsec-rules found". The default config `crowdsecurity/appsec-default` names those out-of-band
-  rules, and only `crowdsecurity/appsec-generic-rules` installs them. Requests kept flowing (the
-  plugin fails open), but crowdsec was down, so new bans stopped until it was rolled back.
-- The default `APPSEC_CONFIGS` is now `[crowdsecurity/virtual-patching]` (base-config and the
-  `vpatch-*` rules, all from the virtual-patching collection), and `[crowdsecurity/appsec-default]`
-  only with `APPSEC_GENERIC_RULES: true`. The deploy refuses `crowdsecurity/appsec-default` in
-  `APPSEC_CONFIGS` without the generic rules. The out-of-band test rule
-  (`crowdsec-test-...` path) now only runs with the generic rules.
-- Tests: `v1/tests/test_sksec_appsec.py` (default config, default with generic rules, refusal).
-- **Instance action**: none unless you turned AppSec on with v2.26.40, in which case crowdsec is
-  failing to start: redeploy sksec from this release, or set `APPSEC_ENABLED: false`.
-
 ### skpods: Postgres 18 by default, behind the major guard
 
 - The default `skpods.POSTGRES_IMAGE` (server and `pgdump` sidecar) moves from
@@ -67,6 +49,25 @@ Each entry says what an instance must do, if anything.
   70), restore the dump into a one-off 18 container on that directory, then redeploy. If you do
   nothing, the next skpods deploy stops at the guard with a message naming the knob and the
   runbook, and the running 17 stack keeps running untouched. New instances need nothing.
+
+## skstacks-v2.26.41 - 2026-12-06
+
+### sksec: AppSec starts without the generic rules (default config `crowdsecurity/virtual-patching`)
+
+- **Bug (v2.26.40).** With `APPSEC_ENABLED: true` and the default `APPSEC_GENERIC_RULES: false`,
+  crowdsec 1.8 exited at start: "unable to load outofband rule crowdsecurity/experimental-*: no
+  appsec-rules found". The default config `crowdsecurity/appsec-default` names those out-of-band
+  rules, and only `crowdsecurity/appsec-generic-rules` installs them. Requests kept flowing (the
+  plugin fails open), but crowdsec was down, so new bans stopped until it was rolled back.
+- The default `APPSEC_CONFIGS` is now `[crowdsecurity/virtual-patching]` (base-config and the
+  `vpatch-*` rules, all from the virtual-patching collection), and `[crowdsecurity/appsec-default]`
+  only with `APPSEC_GENERIC_RULES: true`. The deploy refuses `crowdsecurity/appsec-default` in
+  `APPSEC_CONFIGS` without the generic rules. The out-of-band test rule
+  (`crowdsec-test-...` path) now only runs with the generic rules.
+- Tests: `v1/tests/test_sksec_appsec.py` (default config, default with generic rules, refusal).
+- **Instance action**: none unless you turned AppSec on with v2.26.40, in which case crowdsec is
+  failing to start: redeploy sksec from this release, or set `APPSEC_ENABLED: false`.
+
 ### skpods, skstor: optional TLS on the links that can leave a host (Postgres, S3)
 
 - Assessment of every skpods internal link (can it cross hosts, current crypto, worth TLS) is in
@@ -75,9 +76,9 @@ Each entry says what an instance must do, if anything.
 - `skpods.DB_TLS` (default `false`): Postgres serves TLS 1.3 from swarm secrets (vault values
   `DB_TLS_CA_CERT`, `DB_TLS_SERVER_CERT`, `DB_TLS_SERVER_KEY`) and Nextcloud, cron and the dump
   sidecar connect with `verify-full`. `ssl_groups` (`DB_TLS_GROUPS`, hybrid X25519MLKEM768 first)
-  is passed only on a Postgres 18+ image: Postgres 17 takes a single curve, so an instance pinned
-  to `postgres:17.7-alpine` gets TLS 1.3 with P-256, not hybrid (verified against the pinned
-  image). On the default `postgres:18.7-alpine` (entry above) the hybrid group is offered first. The Nextcloud client side was checked against a Postgres 18 that accepts only the hybrid
+  is passed only on a Postgres 18+ image: Postgres 17 takes a single curve, so with the default
+  `postgres:17.7-alpine` the session is TLS 1.3 with P-256, not hybrid (verified against the pinned
+  image). The Nextcloud client side was checked against a Postgres 18 that accepts only the hybrid
   group.
 - `skstor.S3_TLS` (default `false`): Garage has no TLS on the S3 API, so a pinned Caddy sidecar
   (`s3tls`, TLS 1.3 only, hybrid group negotiated by the Go runtime, verified) fronts it on the
