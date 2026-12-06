@@ -4,7 +4,7 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.42)
+## skstacks-v2.26.42 - 2026-12-06
 
 ### skhub: optional switch to turn off demo files for new accounts
 
@@ -18,6 +18,30 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. An estate that emptied both settings by hand with `occ` must
   set `DEMO_FILES: false` (or `skhub_demo_files: false`) to keep that documented; the
   default does not undo it either way.
+
+### skpods, skstor: optional TLS on the links that can leave a host (Postgres, S3)
+
+- Assessment of every skpods internal link (can it cross hosts, current crypto, worth TLS) is in
+  the skpods README "Internal links and TLS", summarised in `docs/PQC.md` "Internal links".
+  Only the links worth it and feasible are implemented.
+- `skpods.DB_TLS` (default `false`): Postgres serves TLS 1.3 from swarm secrets (vault values
+  `DB_TLS_CA_CERT`, `DB_TLS_SERVER_CERT`, `DB_TLS_SERVER_KEY`) and Nextcloud, cron and the dump
+  sidecar connect with `verify-full`. `ssl_groups` (`DB_TLS_GROUPS`, hybrid X25519MLKEM768 first)
+  is passed only on a Postgres 18+ image: Postgres 17 takes a single curve, so on a pinned
+  `postgres:17.7-alpine` the session is TLS 1.3 with P-256, not hybrid (verified against the pinned
+  image). The default image is Postgres 18 from this release (next entry). The Nextcloud client side was checked against a Postgres 18 that accepts only the hybrid
+  group.
+- `skstor.S3_TLS` (default `false`): Garage has no TLS on the S3 API, so a pinned Caddy sidecar
+  (`s3tls`, TLS 1.3 only, hybrid group negotiated by the Go runtime, verified) fronts it on the
+  `skstor-<env>` overlay, pinned with Garage to `META_NODE` (required, fails closed). Vault values
+  `S3_TLS_CERT`, `S3_TLS_KEY`. skpods side: `skpods.S3_NETWORK` joins that overlay and
+  `skpods.S3_TLS_CA_CERT` is imported into Nextcloud's certificate store.
+- Left classical, documented: Traefik to Nextcloud and to Garage, Redis, ClamAV, the swarm overlay.
+  Certificates stay classical (ECDSA); only the key exchange can be hybrid (ML-KEM, FIPS 203).
+- Knobs off, every rendered file is identical to before (new `v1/tests/test_skpods_internal_tls.py`,
+  `v1/tests/test_skstor_s3_tls.py`).
+- **Instance action**: none (opt-in). To enable, add the vault values, set the knob and redeploy
+  (Postgres restarts; the S3 sidecar is a new service). See the role READMEs.
 
 ### skpods: Postgres 18 by default, behind the major guard
 
@@ -67,30 +91,6 @@ Each entry says what an instance must do, if anything.
 - Tests: `v1/tests/test_sksec_appsec.py` (default config, default with generic rules, refusal).
 - **Instance action**: none unless you turned AppSec on with v2.26.40, in which case crowdsec is
   failing to start: redeploy sksec from this release, or set `APPSEC_ENABLED: false`.
-
-### skpods, skstor: optional TLS on the links that can leave a host (Postgres, S3)
-
-- Assessment of every skpods internal link (can it cross hosts, current crypto, worth TLS) is in
-  the skpods README "Internal links and TLS", summarised in `docs/PQC.md` "Internal links".
-  Only the links worth it and feasible are implemented.
-- `skpods.DB_TLS` (default `false`): Postgres serves TLS 1.3 from swarm secrets (vault values
-  `DB_TLS_CA_CERT`, `DB_TLS_SERVER_CERT`, `DB_TLS_SERVER_KEY`) and Nextcloud, cron and the dump
-  sidecar connect with `verify-full`. `ssl_groups` (`DB_TLS_GROUPS`, hybrid X25519MLKEM768 first)
-  is passed only on a Postgres 18+ image: Postgres 17 takes a single curve, so with the default
-  `postgres:17.7-alpine` the session is TLS 1.3 with P-256, not hybrid (verified against the pinned
-  image). The Nextcloud client side was checked against a Postgres 18 that accepts only the hybrid
-  group.
-- `skstor.S3_TLS` (default `false`): Garage has no TLS on the S3 API, so a pinned Caddy sidecar
-  (`s3tls`, TLS 1.3 only, hybrid group negotiated by the Go runtime, verified) fronts it on the
-  `skstor-<env>` overlay, pinned with Garage to `META_NODE` (required, fails closed). Vault values
-  `S3_TLS_CERT`, `S3_TLS_KEY`. skpods side: `skpods.S3_NETWORK` joins that overlay and
-  `skpods.S3_TLS_CA_CERT` is imported into Nextcloud's certificate store.
-- Left classical, documented: Traefik to Nextcloud and to Garage, Redis, ClamAV, the swarm overlay.
-  Certificates stay classical (ECDSA); only the key exchange can be hybrid (ML-KEM, FIPS 203).
-- Knobs off, every rendered file is identical to before (new `v1/tests/test_skpods_internal_tls.py`,
-  `v1/tests/test_skstor_s3_tls.py`).
-- **Instance action**: none (opt-in). To enable, add the vault values, set the knob and redeploy
-  (Postgres restarts; the S3 sidecar is a new service). See the role READMEs.
 
 ### skfence, skfenceha: post-quantum hybrid TLS key exchange pinned first
 
