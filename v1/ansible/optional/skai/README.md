@@ -29,7 +29,7 @@ No Ollama and no local model runtime: model routing is the gateway's job.
 | Service | Image (default, pinned by index digest) | Notes |
 |---|---|---|
 | `skai` | `ghcr.io/open-webui/open-webui:v0.13.4@sha256:d5168bfb...` | One replica, port 8080, data in `DATA_PATH` (uploads, the local reranker model) |
-| `db` | `pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c485...` | App data AND upload/web vectors (`VECTOR_DB=pgvector`), stop-first |
+| `db` | `pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d...` | App data AND upload/web vectors (`VECTOR_DB=pgvector`), stop-first. Postgres 18 on Debian 13 (OpenSSL 3.5); an existing 17 database needs [Upgrading Postgres to 18](#upgrading-postgres-to-18) |
 | `db-backup` | the same image | `pg_dumpall` loop: unique names, temp file renamed on success, prune after a good dump only |
 | `voice` (with `VOICE: true`) | `ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06...` | faster-whisper STT and Piper TTS, OpenAI-compatible, API key |
 
@@ -227,7 +227,7 @@ skai:
   VOICE_TTS_VOICE: ""               # default amy
   # images, storage, placement, routing
   IMAGE: ""                         # each must carry @sha256:
-  DB_IMAGE: ""
+  DB_IMAGE: ""                      # its major decides the data mount; see "Upgrading Postgres to 18"
   VOICE_IMAGE: ""
   DATA_PATH: ""                     # default /var/data/skai-<env>/data
   DB_PATH: ""                       # default /var/data/skai-<env>/postgres
@@ -293,6 +293,70 @@ spec's env.
 6. Voice: `VOICE: true`, `VOICE_API_KEY`, then download the models once inside the voice
    container (`curl -X POST -H "Authorization: Bearer $KEY" localhost:8000/v1/models/<id>`
    for the STT and TTS model ids), and check the TTS voice name the model lists.
+
+## Upgrading Postgres to 18
+
+Framework default: `pgvector/pgvector:0.8.7-pg18-trixie` (pinned by digest) for `db` and
+`db-backup`. Until this release it was `pgvector/pgvector:0.8.7-pg17-bookworm`. The trixie
+variant links OpenSSL 3.5, which a hybrid post-quantum key exchange on the database link needs
+(Postgres 18 `ssl_groups`, see [docs/PQC.md](../../../../docs/PQC.md#postgres-majors-and-the-hybrid-key-exchange));
+the bookworm images link OpenSSL 3.0. **Postgres 18 cannot open a 17 data directory, and the
+upgrade is never automatic.**
+
+- **Fail-closed guard.** Before any directory, env file or compose file is written,
+  `shared/tasks/postgres_major_guard.yml` reads `PG_VERSION` under `DB_PATH` (on the node named
+  by a `node.hostname == ...` entry of `DB_PLACEMENT_CONSTRAINTS` when `DB_PATH` is outside
+  `/var/data`; that node must be in the inventory). A 17 database sits in `DB_PATH/pgdata`
+  (`PGDATA=/var/lib/postgresql/data/pgdata`), an 18 one in `DB_PATH/18/docker`. The play stops
+  when the data on disk is another major than `DB_IMAGE` and changes nothing. A fresh install
+  passes. **Doing nothing is safe**: an existing 17 instance on the new default is refused and
+  keeps running.
+- **Data layout.** For an 18+ `DB_IMAGE` the compose file mounts `DB_PATH` at
+  `/var/lib/postgresql` and `postgres.env` leaves `PGDATA` to the image
+  (`/var/lib/postgresql/18/docker`); a 17 or older image keeps the old mount and `PGDATA`. Never
+  run an 18 image with the old `PGDATA`: it would start an empty database beside the old one.
+- **To stay on 17** (for now), pin the old default; the rendered files are then identical to the
+  previous release's:
+
+  ```yaml
+  skai:
+    DB_IMAGE: "pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
+  ```
+
+### Runbook: dump and restore (17 to 18)
+
+Run on a host that sees `DB_PATH` and `DUMP_PATH` (the manager for `/var/data`, else the
+database node). `<stack>` is `skai-<env>`, `<db>` is `DB_PATH`, `<dumps>` is `DUMP_PATH`.
+Open WebUI and the provisioner are down from step 1 to step 4.
+
+1. **Stop the writers and take a fresh dump** (mandatory, even with recent `db-backup` dumps):
+   `docker service scale <stack>_skai=0 <stack>_provision=0`, then on the node running the
+   database `docker exec "$(docker ps -q -f name=<stack>_db.)" pg_dump -Fc -U skai -d skai > <dumps>/pre-pg18.pgc`
+   and check it lists data: `docker exec -i "$(docker ps -q -f name=<stack>_db.)" pg_restore -l < <dumps>/pre-pg18.pgc | grep -c 'TABLE DATA'`.
+   Keep the file `0600`.
+2. **Remove the stack and move the old data aside** (the rollback copy): `docker stack rm <stack>`,
+   wait until its containers are gone, `mv <db> <db>.pg17`, `mkdir -m 0700 <db> && chown 999:999 <db>`.
+3. **Initialise 18 and restore before Open WebUI starts** (it would otherwise migrate an empty
+   database). The env file still carries the 17 `PGDATA`, so override it:
+
+   ```sh
+   IMG='pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa'
+   docker run -d --name <stack>-pg18-restore --env-file /var/data/config/<stack>/postgres.env \
+     -e PGDATA=/var/lib/postgresql/18/docker -v <db>:/var/lib/postgresql -v <dumps>:/dump:ro "$IMG"
+   until docker exec <stack>-pg18-restore pg_isready -h 127.0.0.1 -U skai -d skai; do sleep 2; done
+   docker exec <stack>-pg18-restore pg_restore -U skai -d skai --single-transaction --exit-on-error /dump/pre-pg18.pgc
+   docker exec <stack>-pg18-restore psql -U skai -d skai -Atc 'SHOW server_version' -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+   docker stop <stack>-pg18-restore && docker rm <stack>-pg18-restore
+   ```
+
+   `ls <db>` now shows `18/`.
+4. **Deploy** with the default (or an 18 pin). The guard sees `<db>/18/docker/PG_VERSION` and
+   passes. Sign in, open a chat that used an uploaded document, and check a new `db-backup`
+   dump after its first run.
+5. **Clean up** after a few days of good operation: remove `<db>.pg17` and `pre-pg18.pgc`.
+
+**Rollback.** `docker stack rm <stack>`, move `<db>` aside, move `<db>.pg17` back, pin `DB_IMAGE`
+to the 17 image above, redeploy.
 
 ## Verification
 
