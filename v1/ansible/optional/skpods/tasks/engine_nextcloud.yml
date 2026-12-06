@@ -65,6 +65,39 @@
   tags:
     - always
 
+- name: Create the database TLS directory (root only)
+  file:
+    path: "{{ skp_db_tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  when: skp_db_tls | bool
+  tags:
+    - config
+    - tls
+
+- name: Write the database TLS CA, certificate and key (docker secret sources, root only)
+  # `docker stack deploy` reads these on the manager and hands them to the
+  # tasks as swarm secrets (skpods.yml.j2); they are never bind-mounted.
+  copy:
+    content: "{{ item.content | trim }}\n"
+    dest: "{{ skp_db_tls_dir }}/{{ item.name }}"
+    owner: root
+    group: root
+    mode: '0600'
+  loop:
+    - { name: db-ca.crt, content: "{{ skpods.DB_TLS_CA_CERT | default('', true) }}" }
+    - { name: db-server.crt, content: "{{ skpods.DB_TLS_SERVER_CERT | default('', true) }}" }
+    - { name: db-server.key, content: "{{ skpods.DB_TLS_SERVER_KEY | default('', true) }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  when: skp_db_tls | bool
+  tags:
+    - config
+    - tls
+
 - name: Process {{ app }} environment templates (secrets, root-only)
   ansible.builtin.template:
     src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item.src }}"
@@ -217,6 +250,37 @@
   changed_when: false
   tags:
     - always
+
+- name: Trust the internal S3 CA in Nextcloud (skpods.S3_TLS_CA_CERT)
+  # files_external's S3 backend verifies the server against Nextcloud's own
+  # certificate store (occ security:certificates), so an S3 endpoint with a
+  # private CA (skstor.S3_TLS) needs that CA imported. The name carries a hash
+  # of the PEM: a rotated CA is imported as a new entry, the old one stays
+  # until removed (README "Internal links and TLS").
+  shell: |
+    set -euo pipefail
+    C="{{ skp_nc_container.stdout | trim }}"
+    NAME="skpods-s3-ca-{{ skp_s3_ca | hash('sha256') | truncate(12, True, '') }}.crt"
+    trusted=$(docker exec -u www-data "$C" php occ security:certificates)
+    if grep -qF "$NAME" <<<"$trusted"; then
+      echo "S3 CA $NAME already trusted"
+      exit 0
+    fi
+    printf '%s\n' "$SKPODS_S3_CA" | docker exec -i -u www-data "$C" sh -c "cat > /tmp/$NAME"
+    docker exec -u www-data "$C" php occ security:certificates:import "/tmp/$NAME"
+    docker exec -u www-data "$C" rm -f "/tmp/$NAME"
+    echo "S3 CA $NAME imported"
+  args:
+    executable: /bin/bash
+  environment:
+    SKPODS_S3_CA: "{{ skp_s3_ca }}"
+  delegate_to: "{{ skp_nc_node.stdout | trim }}"
+  no_log: true
+  changed_when: false
+  when: skp_s3_ca | length > 0
+  tags:
+    - config
+    - tls
 
 - name: Set the public host, protocol and proxy settings (before Solid is used)
   # The image's env (OVERWRITEHOST, OVERWRITEPROTOCOL, OVERWRITECLIURL,

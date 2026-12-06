@@ -27,6 +27,8 @@ node), `skstor.GARAGE_S3_REGION` (default `garage`), `skstor.CPU_LIMIT`,
 sees inside the container, `/var/lib/garage/meta` and `/var/lib/garage/data`),
 `skstor.META_NODE`, `skstor.META_PATH`, `skstor.META_SNAPSHOT_INTERVAL` (node-local
 metadata, see "Storage layout" below),
+`skstor.S3_TLS`, `skstor.S3_TLS_CERT`, `skstor.S3_TLS_KEY`, `skstor.S3_TLS_PORT`, `skstor.S3_TLS_IMAGE`,
+`skstor.S3_TLS_CPU_LIMIT`, `skstor.S3_TLS_MEMORY_LIMIT` (TLS front for the S3 API, see "S3 over TLS" below),
 `skstor.TRAEFIK_MIDDLEWARES` (the web router's whole middleware chain, default
 `default-no-error-pages@file`, so S3 clients get Garage's own XML errors; see "Router middleware overrides" in
 `docs/v1-service-catalog.md`).
@@ -83,6 +85,41 @@ Moving an existing instance's metadata to local disk needs the service
 stopped while the db is copied: follow `docs/runbooks/skstor.md` (framework
 root), never just flip the vars on a running instance (Garage would start on
 an empty dir and look like a new cluster).
+
+## S3 over TLS (`skstor.S3_TLS`)
+
+Garage's S3 endpoint has no TLS (its reference manual says a reverse proxy
+should provide it; there is no certificate setting for `[s3_api]`, and the RPC
+port uses a shared secret, not TLS). So the option is a sidecar: with
+`S3_TLS: true` the stack gets an `s3tls` service (a pinned Caddy) that
+terminates TLS 1.3 on port `S3_TLS_PORT` (default `3943`) and forwards to
+Garage over plain HTTP. It joins only the `skstor-<env>` overlay, under the
+alias `skstor-<env>-s3-tls`, and publishes nothing; the public Traefik router
+and `:3900` are unchanged.
+
+| Key | Default | Notes |
+|---|---|---|
+| `skstor.S3_TLS` | `false` | Off, the rendered files are exactly as before. |
+| `skstor.S3_TLS_CERT`, `skstor.S3_TLS_KEY` | required with `S3_TLS` | PEM certificate (SAN `skstor-<env>-s3-tls`, plus any other name clients use) and private key, from the vault. Delivered as swarm secrets named with a hash of the content. |
+| `skstor.S3_TLS_PORT` | `3943` | Not 3900 to 3903. |
+| `skstor.S3_TLS_IMAGE` | pinned Caddy | Keep it pinned by digest. |
+| `skstor.S3_TLS_CPU_LIMIT`, `skstor.S3_TLS_MEMORY_LIMIT` | `0.50`, `128M` | |
+
+`S3_TLS` requires `skstor.META_NODE`: the sidecar is pinned to the same node as
+Garage, so the plain hop between them never leaves that host (the deploy fails
+closed otherwise). The sidecar has no TLS curve list of its own: the Go
+runtime in the pinned Caddy offers X25519MLKEM768 (ML-KEM per FIPS 203, with
+X25519) when the client does, and the listener accepts TLS 1.3 only. A client
+without hybrid support still connects, with a classical exchange. The
+certificate remains classical. Verified against the pinned image with an
+OpenSSL 3.5+ client (`Negotiated TLS1.3 group: X25519MLKEM768`).
+
+Consumers on the overlay use `https://skstor-<env>-s3-tls:3943`, path-style,
+with the CA in their trust store; skpods does it with `skpods.S3_NETWORK` and
+`skpods.S3_TLS_CA_CERT` (skpods README "Internal links and TLS"). Not covered:
+Traefik's own hop to Garage `:3900` on the ingress overlay stays plain HTTP (a
+Traefik `serversTransport` with this CA would fix it, an edge change), and the
+public side is the edge's TLS. Rollback: `S3_TLS: false` and redeploy.
 
 ## One-time bootstrap (per instance, after the first deploy)
 

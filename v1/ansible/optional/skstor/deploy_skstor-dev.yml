@@ -76,6 +76,12 @@
         skstor_meta_node: "{{ skstor.META_NODE | default('', true) | string }}"
         skstor_meta_path: "{{ skstor.META_PATH | default('/var/data/' ~ app ~ '-' ~ env ~ '/meta', true) | string }}"
         skstor_meta_snapshot_interval: "{{ skstor.META_SNAPSHOT_INTERVAL | default('6h' if (skstor.META_NODE | default('', true)) else '') | string }}"
+        # Optional TLS on the S3 API for in-cluster consumers (README "S3 over TLS").
+        skstor_s3_tls: "{{ skstor.S3_TLS | default(false) | bool }}"
+        skstor_s3_tls_port: "{{ skstor.S3_TLS_PORT | default(3943, true) | string }}"
+        # Swarm secrets are immutable: the name carries a hash of the content.
+        skstor_s3_tls_id_crt: "skstor-{{ env }}-s3-tls-crt-{{ skstor.S3_TLS_CERT | default('', true) | trim | hash('sha256') | truncate(12, True, '') }}"
+        skstor_s3_tls_id_pk: "skstor-{{ env }}-s3-tls-pk-{{ skstor.S3_TLS_KEY | default('', true) | trim | hash('sha256') | truncate(12, True, '') }}"
 
     - name: Fail closed on a local metadata path without a pinned node
       # A META_PATH outside /var/data is one node's local disk: without
@@ -93,6 +99,24 @@
           not a plain host name. Set META_NODE to the swarm node (its
           inventory name and swarm hostname) that holds META_PATH.
         quiet: true
+
+    - name: Check the S3 TLS settings
+      # The TLS sidecar reaches Garage over plain HTTP, so it must run on the
+      # same node: fail closed unless META_NODE pins both there.
+      assert:
+        that:
+          - skstor_meta_node | length > 0
+          - skstor_s3_tls_port is match('^[0-9]{2,5}$')
+          - skstor_s3_tls_port | int not in [3900, 3901, 3902, 3903]
+          - skstor.S3_TLS_CERT | default('', true) | string is search('-----BEGIN CERTIFICATE-----')
+          - skstor.S3_TLS_KEY | default('', true) | string is search('-----BEGIN [A-Z ]*PRIVATE KEY-----')
+        fail_msg: >-
+          skstor.S3_TLS needs skstor.META_NODE (the sidecar and Garage must share
+          one node, so the plain hop never leaves it), S3_TLS_CERT and
+          S3_TLS_KEY (PEM) in the vault, and S3_TLS_PORT numeric and not one of
+          Garage's own ports (3900 to 3903). See README.md "S3 over TLS".
+        quiet: true
+      when: skstor_s3_tls | bool
 
   tasks:
     - name: Deploying {{ app }}
@@ -170,6 +194,36 @@
         mode: "0770"
       when: skstor_meta_snapshot_interval | length > 0
 
+    - name: Create the S3 TLS directory (root only)
+      file:
+        path: "/var/data/config/{{ app }}-{{ env }}/tls"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: skstor_s3_tls | bool
+      tags:
+        - config
+        - tls
+
+    - name: Write the S3 TLS certificate and key (docker secret sources, root only)
+      copy:
+        content: "{{ item.content | trim }}\n"
+        dest: "/var/data/config/{{ app }}-{{ env }}/tls/{{ item.name }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop:
+        - { name: s3-tls.crt, content: "{{ skstor.S3_TLS_CERT | default('', true) }}" }
+        - { name: s3-tls.key, content: "{{ skstor.S3_TLS_KEY | default('', true) }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      no_log: true
+      when: skstor_s3_tls | bool
+      tags:
+        - config
+        - tls
+
     - name: Copy {{ app }} config files except templates
       copy:
         src: "{{ item }}"
@@ -200,10 +254,12 @@
         owner: root
         group: root
         mode: "{{ item.mode }}"
+      when: item.enabled | default(true) | bool
       loop:
         - { src: "{{ app }}.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env", mode: "0640" }
         - { src: "{{ app }}.sh.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env", mode: "0640" }
         - { src: "garage.toml.j2", dest: "/var/data/config/{{ app }}-{{ env }}/garage.toml", mode: "0600" }
+        - { src: "s3-tls.Caddyfile.j2", dest: "/var/data/config/{{ app }}-{{ env }}/s3-tls.Caddyfile", mode: "0644", enabled: "{{ skstor_s3_tls | bool }}" }
       tags:
         - templates
 

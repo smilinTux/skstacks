@@ -113,6 +113,11 @@ from the very first start.
 | `DEFAULT_QUOTA` | `10 GB` | Storage per account (`files` `default_quota`). Per-user overrides stay as set. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_AUTHTYPE`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`, `MAIL_DOMAIN` | unset, `465`, `ssl`, `LOGIN` | Outgoing mail (password reset). Without `SMTP_HOST` the "Forgot password?" link is hidden. |
 | `DB_DUMP_PATH`, `DB_DUMP_KEEP_DAYS`, `DB_DUMP_FREQUENCY` | `<APP_PATH>/database-dump`, `7`, `1d` | The `pgdump` service's consistent Postgres dumps, for skbackup. See [Backups](#backups). |
+| `DB_TLS` | `false` | Postgres serves TLS 1.3 and Nextcloud, cron and the dump sidecar verify it (`verify-full`). Off, nothing changes. See [Internal links and TLS](#internal-links-and-tls). |
+| `DB_TLS_CA_CERT`, `DB_TLS_SERVER_CERT`, `DB_TLS_SERVER_KEY` | required with `DB_TLS` | PEM CA certificate, server certificate (SAN `postgres`) and server private key, from the vault. Delivered as swarm secrets. |
+| `DB_TLS_GROUPS` | `X25519MLKEM768:X25519:prime256v1` | Postgres `ssl_groups`, passed only when the `POSTGRES_IMAGE` tag is Postgres 18 or newer (older majors cannot take a list). |
+| `S3_NETWORK` | unset | Name of an external overlay (for example `skstor-<env>`) that Nextcloud and cron join, to reach a [skstor](../skstor/README.md) S3 endpoint over TLS (`skstor.S3_TLS`). |
+| `S3_TLS_CA_CERT` | unset | PEM CA that signed the S3 endpoint's certificate. Imported into Nextcloud's certificate store (`occ security:certificates:import`) so external-storage S3 mounts can verify it. |
 | `DISABLE_APPS` | built-in list (includes `files_trashbin` and `files_versions`) | Default Nextcloud apps to disable (best effort; always-enabled apps are skipped). |
 | `DEFAULT_PHONE_REGION`, `MAINTENANCE_WINDOW_START`, `TZ` | `US`, `1`, `UTC` | Nextcloud housekeeping. |
 | `PHP_MEMORY_LIMIT`, `PHP_UPLOAD_LIMIT` | `512M`, `1G` | PHP limits. |
@@ -288,6 +293,96 @@ skpods:
   `CREDENTIALS_OUT` (or `-e skpods_credentials_out=...`) on the controller,
   never printed. `-e skpods_mint_credentials=true` mints a fresh pair for
   existing users too.
+
+## Internal links and TLS
+
+Which of this stack's links can leave a host, and what the opt-in TLS covers.
+Traffic that stays on one host is not worth protecting this way. In a
+multi-node swarm, a service without a `DATA_NODE` or `PLACEMENT_CONSTRAINTS`
+pin can be scheduled on any node, and the overlay then carries the link between
+hosts. A single-node estate gains almost nothing from any of this.
+
+| Link | Can cross hosts? | Today | Worth TLS? | Status |
+|---|---|---|---|---|
+| Traefik to `nextcloud:80` (ingress overlay) | yes (edge node to the data node) | plain HTTP | yes, but it is the edge's job | not implemented: the Apache image serves no TLS. Alternative: an encrypted overlay, or pin Traefik and Nextcloud together |
+| nextcloud, cron to `postgres:5432` | yes without `DATA_NODE` | plain, scram-sha-256 auth | yes (all content and credentials) | **`DB_TLS`** |
+| `pgdump` to `postgres:5432` | yes without `DATA_NODE` | plain | yes (full dumps) | **`DB_TLS`** |
+| nextcloud, cron to `redis:6379` | yes without `DATA_NODE` | plain, no auth | medium (sessions, locks, cache) | not implemented: no cheap, verifiable hybrid path. Pin it with `DATA_NODE` |
+| nextcloud to `clamav:3310` | yes without `DATA_NODE` | plain, every upload is streamed | yes | not possible: clamd has no TLS. Pin it with `DATA_NODE` (it is pinned with the rest) |
+| nextcloud to Garage S3 (external storage) | yes, always (separate stack) | plain HTTP on the overlay | yes (the pod data itself) | **`S3_NETWORK`, `S3_TLS_CA_CERT`** with `skstor.S3_TLS` (see the skstor README) |
+| Docker Swarm overlay (VXLAN) under all of the above | yes | clear unless the network is created `encrypted` (classical IPsec) | n/a | out of scope here |
+
+### Database TLS (`DB_TLS`)
+
+Set `DB_TLS: true` and put three PEM values in the vault. The deploy writes
+them root-only under `/var/data/config/skpods-<env>/tls/` on the manager,
+`docker stack deploy` turns them into swarm secrets (named with a hash of the
+content, so a changed certificate rolls the services), and Postgres starts with
+`ssl=on`, `ssl_min_protocol_version=TLSv1.3`, the certificate and key from
+`/run/secrets`. Nextcloud and cron get `PGSSLMODE=verify-full`,
+`PGSSLROOTCERT` and `PGSSLMINPROTOCOLVERSION=TLSv1.3` (libpq reads them; the
+PHP pgsql driver and `occ` go through libpq), and the `pgdump` service the same.
+The server certificate must carry the SAN `postgres` (the service name the
+clients connect to), or `verify-full` refuses it.
+
+A throwaway CA and server certificate (P-256; keep the CA key off the cluster):
+
+```bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
+  -subj "/CN=skpods-db-ca" -keyout ca.key -out ca.crt
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -subj "/CN=postgres" -keyout db-server.key -out db-server.csr
+printf 'subjectAltName=DNS:postgres\nextendedKeyUsage=serverAuth\n' > ext
+openssl x509 -req -in db-server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -days 825 -extfile ext -out db-server.crt
+```
+
+**What is and is not hybrid.** The hybrid key exchange X25519MLKEM768 (ML-KEM
+as standardized in FIPS 203, combined with X25519) is negotiated only when both
+ends support it:
+
+- Client side: the Nextcloud image's libpq must be linked against OpenSSL 3.5 or
+  newer. The upstream `nextcloud:*-apache` image (Debian trixie) is; an
+  instance-built image may not be: check `docker exec <task> openssl version`
+  (or the `libssl` package) before relying on it.
+- Server side: **Postgres 18 or newer.** Postgres 17 and older set exactly one
+  ECDH curve (`ssl_ecdh_curve`, default `prime256v1`) and no group list, so the
+  server refuses X25519MLKEM768 and the handshake falls back to a classical
+  P-256 key exchange. With the default `postgres:17.7-alpine` the role therefore
+  still gives TLS 1.3 with server authentication (confidentiality and integrity
+  against a network observer today), but **not** a hybrid key exchange. Moving
+  to Postgres 18 is a major upgrade (the data directory layout changes), not something this knob does for you. On a Postgres 18+
+  `POSTGRES_IMAGE` the role passes `ssl_groups` (`DB_TLS_GROUPS`).
+- Authentication stays classical (ECDSA certificates, scram-sha-256). Hybrid key
+  exchange protects the recorded session against later decryption; it does not
+  make the certificate chain post-quantum.
+- The server still accepts plain connections from clients that do not ask for
+  TLS (the cluster's `pg_hba.conf` rule is `host`). Every client in this stack
+  asks for `verify-full`; to refuse plain ones you must also change `pg_hba.conf`
+  to `hostssl` by hand.
+
+Check from a container on the `skpods-<env>` overlay with an OpenSSL 3.5+
+`s_client`: `openssl s_client -starttls postgres -connect postgres:5432 -groups
+X25519MLKEM768 -CAfile ca.crt` prints `Negotiated TLS1.3 group:
+X25519MLKEM768` on Postgres 18, and a handshake failure on 17 when only that
+group is offered. In Postgres, `select ssl, version from pg_stat_ssl where pid =
+pg_backend_pid()` shows `t` and `TLSv1.3` for the connecting client.
+
+Rollback: set `DB_TLS: false` and redeploy. Postgres restarts without `ssl`
+and the clients lose the `PGSSL*` variables; the swarm secrets stay until
+removed (`docker secret rm`).
+
+### S3 external storage over TLS
+
+The role does not create the S3 mount. With `skstor.S3_TLS` on, join the skstor
+overlay with `S3_NETWORK: skstor-<env>`, give the CA that signed the S3
+certificate as `S3_TLS_CA_CERT`, and add the mount with the TLS endpoint, for
+example `occ files_external:create ... amazons3 amazons3::accesskey -c
+bucket=<bucket> -c hostname=skstor-<env>-s3-tls -c port=3943 -c use_ssl=true
+-c use_path_style=true -c region=garage` (the hostname must be in the
+certificate's SAN). Nextcloud's S3 client verifies against the store the CA was
+imported into. A rotated CA is imported under a new name; remove the old one
+with `occ security:certificates:remove`.
 
 ## Networks
 

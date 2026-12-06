@@ -81,6 +81,23 @@ flowchart LR
   N["Nodes, admin, backups"] ---|"mesh VPN (WireGuard): classical<br/>unless a PQ pre-shared key is added"| T
 ```
 
+## Internal links (opt-in)
+
+Links between services matter only where they can leave a host (a multi-node swarm schedules
+unpinned services anywhere, and the overlay then carries the traffic between nodes). Two of them
+have opt-in TLS; the per-link assessment is in the
+[skpods README](../v1/ansible/optional/skpods/README.md#internal-links-and-tls).
+
+| Link | Knob | Key exchange when on |
+|---|---|---|
+| Nextcloud, cron and dumps to Postgres | `skpods.DB_TLS` | X25519MLKEM768 on a Postgres 18+ image (`ssl_groups`); classical P-256 on Postgres 17 and older, which accept a single curve |
+| Nextcloud to Garage S3 | `skstor.S3_TLS` with `skpods.S3_NETWORK`, `skpods.S3_TLS_CA_CERT` | X25519MLKEM768 (pinned Caddy sidecar, Go runtime); see the [skstor README](../v1/ansible/optional/skstor/README.md#s3-over-tls-skstors3_tls) |
+
+The client end needs OpenSSL 3.5+ as well (the upstream `nextcloud:*-apache` image has it).
+Redis, ClamAV and Traefik to Nextcloud stay plain inside the overlay; pin them to one node with
+`DATA_NODE` instead. Verify a Postgres leg with
+`openssl s_client -starttls postgres -connect postgres:5432 -groups X25519MLKEM768`.
+
 ## Still classical (scope every claim to the surfaces above)
 
 - **Certificates and TLS signatures.** WebPKI has no post-quantum certificates yet; ACME
