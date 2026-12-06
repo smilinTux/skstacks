@@ -206,6 +206,35 @@ def test_skpods_guard_include_refuses_a_major_mismatch(tmp_path, disk, pin, ok):
         assert "skpods README" in out and "Upgrading Postgres to 18" in out
 
 
+# ---- DB_TLS (skpods README "Internal links and TLS") on the 18 default ---------------------
+
+def _pg_command(out):
+    cmd = services(out)["postgres"]["command"]
+    return [cmd[i + 1] for i, a in enumerate(cmd) if a == "-c"]
+
+
+def test_db_tls_on_the_default_18_image_offers_the_hybrid_group_first(tmp_path):
+    from test_skpods_internal_tls import TLS
+    out = sp.ok(tmp_path, sp.BASE | TLS)
+    assert services(out)["postgres"]["image"] == PG18
+    flags = _pg_command(out)
+    assert "ssl_groups=X25519MLKEM768:X25519:prime256v1" in flags
+    assert "ssl_min_protocol_version=TLSv1.3" in flags
+
+
+@pytest.mark.parametrize("pin,groups", [
+    (PG17, False),
+    (PIN16, False),
+    ("registry.example.test:5000/postgres:16.15@sha256:" + "f" * 64, False),  # not major 5000
+    ("registry.example.test:5000/postgres:18.6@sha256:" + "f" * 64, True),
+])
+def test_db_tls_passes_ssl_groups_only_on_an_18_image(tmp_path, pin, groups):
+    from test_skpods_internal_tls import TLS
+    flags = _pg_command(sp.ok(tmp_path, sp.BASE | TLS | {"POSTGRES_IMAGE": pin}))
+    assert "ssl=on" in flags
+    assert any(f.startswith("ssl_groups=") for f in flags) == groups
+
+
 # ---- the runbook the guard names ---------------------------------------------------------
 
 def test_readme_has_the_runbook_with_the_current_pins():

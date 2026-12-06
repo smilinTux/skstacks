@@ -145,8 +145,11 @@
     - name: Resolve the database TLS settings
       # The Postgres major comes from the image tag: ssl_groups (the knob that
       # can offer the hybrid post-quantum group) exists from Postgres 18 on.
+      # Same reading and fallback as the data mount (skpods.yml.j2) and the
+      # major guard (tasks/engine_nextcloud.yml): the default image is 18, and
+      # a registry port (registry:5000/postgres:16) is not taken for the major.
       set_fact:
-        skp_pg_major: "{{ (skpods.POSTGRES_IMAGE | default('postgres:17.7-alpine', true)) | regex_replace('^[^:@]*:([0-9]+).*$', '\\1') }}"
+        skp_pg_major: "{{ (skpods.POSTGRES_IMAGE | default('postgres:18', true)) | string | regex_replace('@.*$', '') | regex_replace('^.*/', '') | regex_replace('^[^:]*:', '') | regex_replace('^pg', '') | regex_search('^[0-9]+') | default('', true) }}"
         skp_db_tls_groups: "{{ skpods.DB_TLS_GROUPS | default('X25519MLKEM768:X25519:prime256v1', true) | string }}"
         # Swarm secrets are immutable: the name carries a hash of the content.
         skp_db_tls_id_ca: "skpods-{{ env }}-db-ca-{{ skpods.DB_TLS_CA_CERT | default('', true) | trim | hash('sha256') | truncate(12, True, '') }}"

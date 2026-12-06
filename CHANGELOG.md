@@ -44,6 +44,10 @@ Each entry says what an instance must do, if anything.
   uses). Postgres 18 is the first major whose `ssl_groups` can offer the hybrid key exchange
   X25519MLKEM768 (FIPS 203) on the database link; 17 takes one classical curve. Key exchange only:
   certificates stay classical.
+- With `skpods.DB_TLS` on, the default image now gets `ssl_groups` (hybrid group first). The
+  major behind that decision is read the same way as the mount and the guard, with an 18
+  fallback; it used to fall back to 17 and took a registry port (`registry:5000/...`) for the
+  major.
 - The data mount follows the image major (`/var/lib/postgresql` for 18+, where PGDATA is
   `/var/lib/postgresql/18/docker`; `/var/lib/postgresql/data` for a pinned older image), and
   `shared/tasks/postgres_major_guard.yml` now runs in skpods, tagged `always`, before any env file,
@@ -71,9 +75,9 @@ Each entry says what an instance must do, if anything.
 - `skpods.DB_TLS` (default `false`): Postgres serves TLS 1.3 from swarm secrets (vault values
   `DB_TLS_CA_CERT`, `DB_TLS_SERVER_CERT`, `DB_TLS_SERVER_KEY`) and Nextcloud, cron and the dump
   sidecar connect with `verify-full`. `ssl_groups` (`DB_TLS_GROUPS`, hybrid X25519MLKEM768 first)
-  is passed only on a Postgres 18+ image: Postgres 17 takes a single curve, so with the default
-  `postgres:17.7-alpine` the session is TLS 1.3 with P-256, not hybrid (verified against the pinned
-  image). The Nextcloud client side was checked against a Postgres 18 that accepts only the hybrid
+  is passed only on a Postgres 18+ image: Postgres 17 takes a single curve, so an instance pinned
+  to `postgres:17.7-alpine` gets TLS 1.3 with P-256, not hybrid (verified against the pinned
+  image). On the default `postgres:18.7-alpine` (entry above) the hybrid group is offered first. The Nextcloud client side was checked against a Postgres 18 that accepts only the hybrid
   group.
 - `skstor.S3_TLS` (default `false`): Garage has no TLS on the S3 API, so a pinned Caddy sidecar
   (`s3tls`, TLS 1.3 only, hybrid group negotiated by the Go runtime, verified) fronts it on the

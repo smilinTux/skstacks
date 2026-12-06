@@ -348,11 +348,13 @@ ends support it:
 - Server side: **Postgres 18 or newer.** Postgres 17 and older set exactly one
   ECDH curve (`ssl_ecdh_curve`, default `prime256v1`) and no group list, so the
   server refuses X25519MLKEM768 and the handshake falls back to a classical
-  P-256 key exchange. With the default `postgres:17.7-alpine` the role therefore
-  still gives TLS 1.3 with server authentication (confidentiality and integrity
+  P-256 key exchange. An instance pinned to `postgres:17.7-alpine` therefore
+  still gets TLS 1.3 with server authentication (confidentiality and integrity
   against a network observer today), but **not** a hybrid key exchange. Moving
-  to Postgres 18 is a major upgrade (the data directory layout changes), not something this knob does for you. On a Postgres 18+
-  `POSTGRES_IMAGE` the role passes `ssl_groups` (`DB_TLS_GROUPS`).
+  to Postgres 18 is a major upgrade (the data directory layout changes), not
+  something this knob does for you: see [Upgrading Postgres to 18](#upgrading-postgres-to-18).
+  On a Postgres 18+ `POSTGRES_IMAGE`, the default `postgres:18.7-alpine`
+  included (alpine, OpenSSL 3.5), the role passes `ssl_groups` (`DB_TLS_GROUPS`).
 - Authentication stays classical (ECDSA certificates, scram-sha-256). Hybrid key
   exchange protects the recorded session against later decryption; it does not
   make the certificate chain post-quantum.
