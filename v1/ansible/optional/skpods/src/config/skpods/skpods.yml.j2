@@ -6,6 +6,12 @@ version: '3.8'
 # cron. No Talk, Office, notify_push or other extras. See README.md.
 {% set app_constraints = skpods.PLACEMENT_CONSTRAINTS | default([], true) %}
 {% set data_constraints = app_constraints + (['node.hostname == ' + skp_data_node] if skp_data_node else []) %}
+{% set db_tls = skp_db_tls | default(false) | bool %}
+{% set s3_network = skp_s3_network | default('', true) %}
+{% if db_tls %}
+{# Secret names (a hash of the content, so a rotated certificate rolls the
+   services) are computed by the playbook: skp_db_tls_id_ca, _crt and _pk. #}
+{% endif %}
 
 x-logging: &logging
   driver: json-file
@@ -18,6 +24,20 @@ networks:
     external: true
   skpods-{{ env }}:
     external: true
+{% if s3_network %}
+  {{ s3_network }}:
+    external: true
+{% endif %}
+{% if db_tls %}
+
+secrets:
+  {{ skp_db_tls_id_ca }}:
+    file: {{ skp_db_tls_dir }}/db-ca.crt
+  {{ skp_db_tls_id_crt }}:
+    file: {{ skp_db_tls_dir }}/db-server.crt
+  {{ skp_db_tls_id_pk }}:
+    file: {{ skp_db_tls_dir }}/db-server.key
+{% endif %}
 
 services:
   nextcloud:
@@ -31,6 +51,15 @@ services:
     networks:
       - skpods-{{ env }}
       - {{ skp_ingress_network }}
+{% if s3_network %}
+      - {{ s3_network }}
+{% endif %}
+{% if db_tls %}
+    secrets:
+      - source: {{ skp_db_tls_id_ca }}
+        target: db-ca.crt
+        mode: 0444
+{% endif %}
     logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "curl -sf --max-time 30 http://localhost/status.php || exit 1"]
@@ -117,6 +146,15 @@ services:
       - /etc/localtime:/etc/localtime:ro
     networks:
       - skpods-{{ env }}
+{% if s3_network %}
+      - {{ s3_network }}
+{% endif %}
+{% if db_tls %}
+    secrets:
+      - source: {{ skp_db_tls_id_ca }}
+        target: db-ca.crt
+        mode: 0444
+{% endif %}
     logging: *logging
     # PID 1 is busybox crond; probe it, not log freshness.
     healthcheck:
@@ -151,6 +189,36 @@ services:
       - {{ skp_pg_path }}:/var/lib/postgresql/data
     networks:
       - skpods-{{ env }}
+{% if db_tls %}
+    # TLS 1.3 only. ssl_groups (Postgres 18+) lists the hybrid group first;
+    # Postgres 17 and older only take one curve (ssl_ecdh_curve, default
+    # prime256v1), so there the session stays classical (README).
+    command:
+      - postgres
+      - "-c"
+      - ssl=on
+      - "-c"
+      - ssl_cert_file=/run/secrets/db-server.crt
+      - "-c"
+      - ssl_key_file=/run/secrets/db-server.key
+      - "-c"
+      - ssl_min_protocol_version=TLSv1.3
+{% if (skp_pg_major | default(0, true) | int) >= 18 %}
+      - "-c"
+      - ssl_groups={{ skp_db_tls_groups }}
+{% endif %}
+    secrets:
+      - source: {{ skp_db_tls_id_crt }}
+        target: db-server.crt
+        uid: '70'
+        gid: '70'
+        mode: 0444
+      - source: {{ skp_db_tls_id_pk }}
+        target: db-server.key
+        uid: '70'
+        gid: '70'
+        mode: 0400
+{% endif %}
     logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U {{ skpods.DB_USER | default('nextcloud', true) }} -d {{ skpods.DB_NAME | default('nextcloud', true) }}"]
@@ -220,6 +288,11 @@ services:
     environment:
       - DB_DUMP_KEEP_DAYS={{ skpods.DB_DUMP_KEEP_DAYS | default(7, true) | int }}
       - DB_DUMP_FREQUENCY={{ skpods.DB_DUMP_FREQUENCY | default('1d', true) }}
+{% if db_tls %}
+      - PGSSLMODE=verify-full
+      - PGSSLROOTCERT=/run/secrets/db-ca.crt
+      - PGSSLMINPROTOCOLVERSION=TLSv1.3
+{% endif %}
     volumes:
       - {{ skp_dump_path }}:/dump
       - /etc/localtime:/etc/localtime:ro
@@ -248,6 +321,12 @@ services:
         done
     networks:
       - skpods-{{ env }}
+{% if db_tls %}
+    secrets:
+      - source: {{ skp_db_tls_id_ca }}
+        target: db-ca.crt
+        mode: 0444
+{% endif %}
     logging: *logging
     deploy:
       mode: replicated

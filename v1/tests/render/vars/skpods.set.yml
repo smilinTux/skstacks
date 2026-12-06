@@ -21,6 +21,14 @@ skpods:
   DISABLE_APPS:
     - activity
     - dashboard
+  # Internal TLS (fake PEM bodies: structure only, nothing a scanner would flag).
+  DB_TLS: true
+  POSTGRES_IMAGE: "postgres:18.7-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  DB_TLS_CA_CERT: "-----BEGIN CERTIFICATE-----\nEXAMPLE-CA\n-----END CERTIFICATE-----"
+  DB_TLS_SERVER_CERT: "-----BEGIN CERTIFICATE-----\nEXAMPLE-SERVER\n-----END CERTIFICATE-----"
+  DB_TLS_SERVER_KEY: "-----BEGIN PRIVATE KEY-----\nEXAMPLE-NOT-A-KEY\n-----END PRIVATE KEY-----"  # gitleaks:allow
+  S3_NETWORK: skstor-prod
+  S3_TLS_CA_CERT: "-----BEGIN CERTIFICATE-----\nEXAMPLE-S3-CA\n-----END CERTIFICATE-----"
   CREDENTIALS_OUT: /tmp/skpods-render-credentials.json
   SEED_USERS:
     - id: alice

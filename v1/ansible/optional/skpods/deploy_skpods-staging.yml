@@ -95,6 +95,11 @@
         # (README "Identity domain"). Empty means off.
         skp_identity_domain: "{{ skpods.IDENTITY_DOMAIN | default('', true) | string }}"
         skp_identity_certresolver: "{{ skpods.IDENTITY_CERTRESOLVER | default('', true) | string }}"
+        # Optional internal TLS (README "Internal links and TLS"). Off by default.
+        skp_db_tls: "{{ skpods.DB_TLS | default(false) | bool }}"
+        skp_db_tls_dir: "/var/data/config/skpods-{{ env }}/tls"
+        skp_s3_network: "{{ skpods.S3_NETWORK | default('', true) | string }}"
+        skp_s3_ca: "{{ skpods.S3_TLS_CA_CERT | default('', true) | string | trim }}"
       tags:
         - always
 
@@ -134,6 +139,51 @@
           set (16+ characters), and INGRESS_NETWORK ({{ skp_ingress_network }})
           must be one of the networks in app_networks. THEME must be skpods
           or none, SKELETON skpods or stock. See README.md.
+      tags:
+        - always
+
+    - name: Resolve the database TLS settings
+      # The Postgres major comes from the image tag: ssl_groups (the knob that
+      # can offer the hybrid post-quantum group) exists from Postgres 18 on.
+      set_fact:
+        skp_pg_major: "{{ (skpods.POSTGRES_IMAGE | default('postgres:17.7-alpine', true)) | regex_replace('^[^:@]*:([0-9]+).*$', '\\1') }}"
+        skp_db_tls_groups: "{{ skpods.DB_TLS_GROUPS | default('X25519MLKEM768:X25519:prime256v1', true) | string }}"
+        # Swarm secrets are immutable: the name carries a hash of the content.
+        skp_db_tls_id_ca: "skpods-{{ env }}-db-ca-{{ skpods.DB_TLS_CA_CERT | default('', true) | trim | hash('sha256') | truncate(12, True, '') }}"
+        skp_db_tls_id_crt: "skpods-{{ env }}-db-crt-{{ skpods.DB_TLS_SERVER_CERT | default('', true) | trim | hash('sha256') | truncate(12, True, '') }}"
+        skp_db_tls_id_pk: "skpods-{{ env }}-db-pk-{{ skpods.DB_TLS_SERVER_KEY | default('', true) | trim | hash('sha256') | truncate(12, True, '') }}"
+      when: skp_db_tls | bool
+      tags:
+        - always
+
+    - name: Check the database TLS settings
+      assert:
+        that:
+          - skp_pg_major is match('^[0-9]+$')
+          - skp_pg_major | int >= 14
+          - skpods.DB_TLS_CA_CERT | default('', true) | string is search('-----BEGIN CERTIFICATE-----')
+          - skpods.DB_TLS_SERVER_CERT | default('', true) | string is search('-----BEGIN CERTIFICATE-----')
+          - skpods.DB_TLS_SERVER_KEY | default('', true) | string is search('-----BEGIN [A-Z ]*PRIVATE KEY-----')
+          - skp_db_tls_groups is match('^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$')
+        fail_msg: >-
+          skpods: DB_TLS needs DB_TLS_CA_CERT, DB_TLS_SERVER_CERT (PEM
+          certificates) and DB_TLS_SERVER_KEY (PEM private key) in the vault,
+          POSTGRES_IMAGE with a numeric major in its tag (got
+          {{ skp_pg_major }}), and DB_TLS_GROUPS as a colon-separated list of
+          group names. See README.md "Internal links and TLS".
+      when: skp_db_tls | bool
+      tags:
+        - always
+
+    - name: Check the S3 settings
+      assert:
+        that:
+          - skp_s3_network is match('^[A-Za-z0-9][A-Za-z0-9_.-]*$') or skp_s3_network | length == 0
+          - skp_s3_ca | length == 0 or skp_s3_ca is search('-----BEGIN CERTIFICATE-----')
+        fail_msg: >-
+          skpods: S3_NETWORK must be a plain Docker network name and
+          S3_TLS_CA_CERT, when set, a PEM certificate. See README.md
+          "Internal links and TLS".
       tags:
         - always
 

@@ -6,3 +6,7 @@ skstor:
   META_NODE: render-node-1
   META_PATH: /var/lib/skstor-render/meta
   META_SNAPSHOT_INTERVAL: 3h
+  # TLS front for the S3 API (fake PEM bodies: structure only).
+  S3_TLS: true
+  S3_TLS_CERT: "-----BEGIN CERTIFICATE-----\nEXAMPLE-S3\n-----END CERTIFICATE-----"
+  S3_TLS_KEY: "-----BEGIN PRIVATE KEY-----\nEXAMPLE-NOT-A-KEY\n-----END PRIVATE KEY-----"  # gitleaks:allow
