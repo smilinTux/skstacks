@@ -572,3 +572,12 @@ def test_runbook_says_the_human_makes_the_key(runbook):
     assert "Tailscale account and auth key" in runbook
     assert "Never ask for the identity-provider" in runbook
     assert "tailscale_login" in runbook
+
+
+def test_new_key_must_go_through_init_update(runbook):
+    cmd = "sk-estate init --answers /root/answers.yml --update"
+    assert cmd in TAILSCALE_GUIDE.read_text()
+    tail = runbook[runbook.index("Tailscale account and auth key"):runbook.index("### Command order")]
+    assert cmd in tail
+    start = tail.index("Key expired")
+    assert tail.index(cmd, start) < tail.index("sk-estate up --execute --from tailnet", start)
