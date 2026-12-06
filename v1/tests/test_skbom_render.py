@@ -214,7 +214,8 @@ def test_set_pass_data_node_pins_only_the_three_data_services(set_out):
     assert svcs["postgres"]["deploy"]["placement"]["constraints"] == want
     assert svcs["postgres-db-backup"]["deploy"]["placement"]["constraints"] == want
     assert svcs["apiserver"]["volumes"] == ["/var/lib/skbom-render/apiserver-data:/data"]
-    assert svcs["postgres"]["volumes"] == ["/var/lib/skbom-render/postgres:/var/lib/postgresql"]
+    # skbom.set.yml pins a 17 image, so the old mount is kept
+    assert svcs["postgres"]["volumes"] == ["/var/lib/skbom-render/postgres:/var/lib/postgresql/data"]
 
 
 def test_set_pass_middlewares_and_no_tls_options(set_out):

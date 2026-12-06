@@ -255,20 +255,6 @@
       debug:
         msg: Running SKStacks deploy {{ app }} scripts...
 
-    - name: Create the {{ app }} directories (not recursive)
-      file:
-        path: "{{ item }}"
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
-      loop:
-        - "/var/data/{{ app }}-{{ env }}"
-        - "/var/data/{{ app }}-{{ env }}/provision"
-        - "/var/data/config/{{ app }}-{{ env }}"
-        - "{{ ska_data_path }}"
-      when: item.startswith('/var/data/')
-
     - name: Refuse a Postgres data directory from another major (fail closed, before anything is written)
       # Runs before the database directories and every env or compose file, so
       # a refused deploy leaves the running stack and its files untouched. A
@@ -284,10 +270,24 @@
         pg_guard_data_path: "{{ ska_db_path }}"
         pg_guard_pin_var: skai.DB_IMAGE
         pg_guard_node: >-
-          {{ '' if ska_db_path.startswith('/var/data/') else
+          {{ '' if (ska_db_path | string).startswith('/var/data/') else
              (ska_db_placement | select('search', '^node\.hostname\s*==') | first | default('')
               | regex_replace('^node\.hostname\s*==\s*', '') | trim) }}
       tags: [always]
+
+    - name: Create the {{ app }} directories (not recursive)
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - "/var/data/{{ app }}-{{ env }}"
+        - "/var/data/{{ app }}-{{ env }}/provision"
+        - "/var/data/config/{{ app }}-{{ env }}"
+        - "{{ ska_data_path }}"
+      when: item.startswith('/var/data/')
 
     - name: Create the {{ app }} database directories (postgres uid 999, not recursive)
       file:
