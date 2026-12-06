@@ -379,6 +379,36 @@ set it once with `occ` as above.
 `ACTIVITY_EXPIRE_DAYS` (for example `90`) sets `activity_expire_days`;
 Nextcloud keeps 365 days by default.
 
+## Demo files for new accounts
+
+Nextcloud copies its demo files (the manual, sample photos, a `Templates`
+folder) into every new account. To have new accounts start empty:
+
+```yaml
+skhub:
+  DEMO_FILES: false
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `DEMO_FILES` | `true` | `false`: the deploy sets `skeletondirectory` and `templatedirectory` to an empty string, only when they are not already empty (reports `ok` otherwise). `true`: the deploy does not touch either setting, so upstream behaviour or any value set by hand stays. |
+
+Only accounts created after the change are affected: nothing is removed from
+existing accounts, and setting it back to `true` does not restore the old
+values (run `occ config:system:delete skeletondirectory` and
+`occ config:system:delete templatedirectory` for that).
+
+When the `skhub` dict lives in an encrypted vault, a plain group_vars `skhub:`
+dict would replace the vault's instead of merging with it. Set the
+inventory-level fallback instead, for example in the instance's
+`envs/prod/group_vars/all.yml`:
+
+```yaml
+skhub_demo_files: false
+```
+
+`skhub.DEMO_FILES` wins when both are set.
+
 ## Extra bind mounts
 
 Host directories for Nextcloud "Local" external storages (an NFS export, a
