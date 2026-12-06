@@ -6,6 +6,21 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.40)
 
+### skfence, skfenceha: post-quantum hybrid TLS key exchange pinned first
+
+- Every Traefik TLS option now writes `curvePreferences`: `X25519MLKEM768` (X25519 +
+  ML-KEM-768, FIPS 203) first, then X25519, P-256, P-384 and P-521. Go already offered the
+  hybrid by default, so live handshakes do not change; the post-quantum group is now a
+  reviewed, tested setting that a later change cannot drop silently.
+- `TLS_CURVE_PREFERENCES` (per role) replaces the list; `[]` leaves Traefik's default.
+- New `scripts/pqc-tls-check.sh`: reports the group each endpoint negotiates and exits 1
+  unless all are hybrid (needs OpenSSL 3.5+). New [docs/PQC.md](./docs/PQC.md): what is
+  covered, configuration, verification, the legs that stay classical, and allowed claims.
+- **Instance action**: none on the pinned Traefik (v3.7.19). An instance that overrides
+  `TRAEFIK_IMAGE` with Traefik older than v3.5 must set `TLS_CURVE_PREFERENCES: []`, or
+  Traefik rejects the TLS options. After deploying, run `scripts/pqc-tls-check.sh` against
+  your public hosts.
+
 ### skai: the default SSO host follows CLOUDFLARED
 
 - `skai.OIDC_SSO_HOST` defaulted to `sso[-<env>].<cluster>.<domain>` even with

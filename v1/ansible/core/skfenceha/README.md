@@ -207,6 +207,11 @@ dynamic file name (an instance's `EXTRA_DYNAMIC_FILES` cannot use it).
 SNI matches no certificate; unset (`false`), that host is served Traefik's self-signed
 default cert. Same knob as skfence.
 
+**Post-quantum TLS (`TLS_CURVE_PREFERENCES`)**: every TLS option, `old` included, sets
+`curvePreferences` with the hybrid `X25519MLKEM768` (X25519 + ML-KEM-768, FIPS 203) first and
+classical curves after it. Same knob, default and Traefik version rules as skfence; see
+[docs/PQC.md](../../../../docs/PQC.md). Verify with `scripts/pqc-tls-check.sh <host>`.
+
 **Instance-owned dynamic files (`EXTRA_DYNAMIC_FILES`)**: the playbooks render
 a fixed set of Traefik dynamic files (`routers.yml`, `services.yml`,
 `middlewares.yml`, `tls.yml`). An instance that needs routes of its own (for
