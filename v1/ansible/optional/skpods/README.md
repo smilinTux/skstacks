@@ -89,7 +89,7 @@ from the very first start.
 | `ADMIN_PASSWORD` | required | Install admin password (16+ characters). |
 | `DB_PASSWORD` | required | Postgres password (16+ characters). |
 | `DB_USER`, `DB_NAME` | `nextcloud` | Postgres role and database. |
-| `POSTGRES_IMAGE`, `REDIS_IMAGE` | pinned digests | Override the datastore images (keep them pinned). |
+| `POSTGRES_IMAGE`, `REDIS_IMAGE` | pinned digests (`postgres:18.7-alpine`) | Override the datastore images (keep them pinned). `POSTGRES_IMAGE` also serves the `pgdump` sidecar, and its major decides the data mount; an existing 17 cluster needs a pin or the runbook in [Upgrading Postgres to 18](#upgrading-postgres-to-18). |
 | `REGISTRY_LOGIN` | unset | `{registry, username, password}`: `docker login` on the manager before the stack deploy (`--with-registry-auth` hands it to the node that pulls). Needed when the engine image is private. Use a read-only pull token. |
 | `INGRESS_NETWORK` | `cloud-public-<env>` | The Traefik overlay the Nextcloud service joins. A dev stack on a cluster whose Traefik only joins `cloud-public-prod` sets `cloud-public-prod`, and lists it in `skpods_<env>_networks` too. |
 | `skpods_<env>_networks` (top-level) | `skpods-<env>` + `cloud-public-<env>` | Overlay networks and subnets (`172.16.184/185/186.0/24` for prod/staging/dev). |
@@ -348,11 +348,13 @@ ends support it:
 - Server side: **Postgres 18 or newer.** Postgres 17 and older set exactly one
   ECDH curve (`ssl_ecdh_curve`, default `prime256v1`) and no group list, so the
   server refuses X25519MLKEM768 and the handshake falls back to a classical
-  P-256 key exchange. With the default `postgres:17.7-alpine` the role therefore
-  still gives TLS 1.3 with server authentication (confidentiality and integrity
+  P-256 key exchange. An instance pinned to `postgres:17.7-alpine` therefore
+  still gets TLS 1.3 with server authentication (confidentiality and integrity
   against a network observer today), but **not** a hybrid key exchange. Moving
-  to Postgres 18 is a major upgrade (the data directory layout changes), not something this knob does for you. On a Postgres 18+
-  `POSTGRES_IMAGE` the role passes `ssl_groups` (`DB_TLS_GROUPS`).
+  to Postgres 18 is a major upgrade (the data directory layout changes), not
+  something this knob does for you: see [Upgrading Postgres to 18](#upgrading-postgres-to-18).
+  On a Postgres 18+ `POSTGRES_IMAGE`, the default `postgres:18.7-alpine`
+  included (alpine, OpenSSL 3.5), the role passes `ssl_groups` (`DB_TLS_GROUPS`).
 - Authentication stays classical (ECDSA certificates, scram-sha-256). Hybrid key
   exchange protects the recorded session against later decryption; it does not
   make the certificate chain post-quantum.
@@ -397,6 +399,79 @@ Everything is under `/var/data` by default (shared storage): the code tree,
 config and Files (`APP_PATH`), Postgres and Redis (`/var/data/runtime`).
 A user's pod is the `solid/` folder in their Files, so it is backed up and
 inspectable as ordinary files.
+
+## Upgrading Postgres to 18
+
+Framework default: `postgres:18.7-alpine` (pinned `tag@sha256:digest`) for the server and the
+`pgdump` sidecar. Until this release the default was `postgres:17.7-alpine`. Postgres 18 is what
+lets the database link offer the hybrid post-quantum key exchange (`ssl_groups`, see
+[docs/PQC.md](../../../../docs/PQC.md#postgres-majors-and-the-hybrid-key-exchange)); 17 and older
+accept a single classical curve. **Postgres 18 cannot open a 17 data directory, and the upgrade is
+never automatic.**
+
+- **Fail-closed guard.** Before any file is rendered, `shared/tasks/postgres_major_guard.yml` reads
+  `PG_VERSION` under `POSTGRES_PATH` (default `/var/data/runtime/skpods-<env>/postgres`, on
+  `DATA_NODE` when set) and stops the play when the data on disk is another major than
+  `POSTGRES_IMAGE`, or in the other layout. The running stack, its compose file and its deploy
+  script are left untouched. A fresh install (no `PG_VERSION`) passes. **Doing nothing is safe**:
+  an existing 17 instance that redeploys on the new default is refused with a message naming this
+  section, and keeps running 17.
+- **Data layout.** 18+ images keep the cluster in `/var/lib/postgresql/<major>/docker` and declare
+  `VOLUME /var/lib/postgresql`, so for an 18+ `POSTGRES_IMAGE` the compose file mounts
+  `POSTGRES_PATH` at `/var/lib/postgresql`; a 17 or older image keeps `/var/lib/postgresql/data`.
+  Never mount `/var/lib/postgresql/data` under an 18 image.
+- **To stay on 17** (for now): pin the old default in the vault. The rendered stack is then
+  byte-identical to the previous release's.
+
+  ```yaml
+  skpods:
+    POSTGRES_IMAGE: "postgres:17.7-alpine@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2"
+  ```
+
+- **To move to 18:** dump and restore, below. Not `pg_upgrade`: it needs the old and the new
+  binaries in one container (a third-party image), and a Postgres 18 `initdb` enables data
+  checksums by default, so a 17 cluster without them only upgrades into a new cluster made with
+  `--no-data-checksums`. A Nextcloud database is small; a logical dump avoids both problems and
+  the restore below was rehearsed from `postgres:17.7-alpine` to `postgres:18.7-alpine`.
+
+### Runbook: dump and restore (17 to 18)
+
+All commands run on the swarm manager; with `DATA_NODE` set, run them on that node. `<stack>` is
+`skpods-<env>`, `<pg>` is `POSTGRES_PATH`, `<dumps>` is `DB_DUMP_PATH` (default
+`<APP_PATH>/database-dump`), `<user>` and `<db>` are `DB_USER` and `DB_NAME` (default `nextcloud`).
+Nextcloud and cron are down from step 1 to step 4.
+
+1. **Stop the writers and take a fresh dump** (mandatory, even with recent `pgdump` dumps):
+   `docker service scale <stack>_nextcloud=0 <stack>_cron=0`, then
+   `docker exec "$(docker ps -q -f name=<stack>_postgres)" pg_dump -Fc -U <user> -d <db> > <dumps>/pre-pg18.pgc`
+   and check it: `docker exec -i "$(docker ps -q -f name=<stack>_postgres)" pg_restore -l < <dumps>/pre-pg18.pgc | grep -c 'TABLE DATA'`
+   must print a number above zero. Keep the file `0600`.
+2. **Remove the stack and move the old data aside** (the rollback copy): `docker stack rm <stack>`,
+   wait until `docker ps -f name=<stack>_` is empty, then `mv <pg> <pg>.pg17` and
+   `mkdir -m 0700 <pg> && chown 70:70 <pg>` (uid 70 = `postgres` in the alpine image).
+3. **Initialise 18 and restore before Nextcloud starts** (Nextcloud's `config.php` says installed,
+   so it must never see an empty database):
+
+   ```sh
+   IMG='postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71'
+   docker run -d --name <stack>-pg18-restore --env-file /var/data/config/<stack>/postgres.env \
+     -v <pg>:/var/lib/postgresql -v <dumps>:/dump:ro "$IMG"
+   until docker exec <stack>-pg18-restore pg_isready -h 127.0.0.1 -U <user> -d <db>; do sleep 2; done
+   docker exec <stack>-pg18-restore pg_restore -U <user> -d <db> --single-transaction --exit-on-error /dump/pre-pg18.pgc
+   docker exec <stack>-pg18-restore psql -U <user> -d <db> -Atc 'SHOW server_version' -c 'SELECT count(*) FROM oc_users'
+   docker stop <stack>-pg18-restore && docker rm <stack>-pg18-restore
+   ```
+
+   `-h 127.0.0.1` matters: the image's first-start server listens on the socket only, so a TCP
+   answer means initialisation has finished. `ls <pg>` now shows `18/`.
+4. **Deploy.** Remove any 17 pin of `POSTGRES_IMAGE` (or pin the 18 image) and run the playbook.
+   The guard sees `<pg>/18/docker/PG_VERSION` and passes. Sign in, open a pod, and check that a
+   `pgdump` dump appears in `<dumps>` after its first run.
+5. **Clean up** after a few days of good operation: remove `<pg>.pg17` and `pre-pg18.pgc`.
+
+**Rollback.** `docker stack rm <stack>`, move `<pg>` aside, move `<pg>.pg17` back, pin
+`POSTGRES_IMAGE` to the 17 image above, redeploy. Anything written after step 4 is lost on
+rollback.
 
 ## Related projects / See also
 

@@ -158,8 +158,10 @@ def test_on_declares_the_secrets_from_root_only_files(pg18_out):
 
 def test_on_postgres17_keeps_tls_but_sets_no_group_list(tmp_path):
     # Postgres 17 has ssl_ecdh_curve (one curve) and no ssl_groups: a group
-    # list would stop the server from starting.
-    out = ok(tmp_path, BASE | TLS)
+    # list would stop the server from starting. The default is 18 since the
+    # Postgres 18 move, so an instance that stays on 17 pins it.
+    pg17 = "postgres:17.7-alpine@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2"
+    out = ok(tmp_path, BASE | TLS | {"POSTGRES_IMAGE": pg17})
     cmd = compose(out)["services"]["postgres"]["command"]
     assert "ssl=on" in cmd and "ssl_min_protocol_version=TLSv1.3" in cmd
     assert not [a for a in cmd if "ssl_groups" in a or "ssl_ecdh" in a]
