@@ -27,8 +27,12 @@ labels:
 # it already uses for the LAPI. The port is never published on a host.
 source: appsec
 listen_addr: 0.0.0.0:7422
+# Default: crowdsecurity/virtual-patching (base-config + vpatch-*). The hub's
+# crowdsecurity/appsec-default also names crowdsecurity/experimental-* out of
+# band, which only the generic-rules collection installs, so it is the default
+# only with APPSEC_GENERIC_RULES (crowdsec exits at start otherwise).
 appsec_configs:
-{% for c in sksec.APPSEC_CONFIGS | default(['crowdsecurity/appsec-default'], true) %}
+{% for c in sksec.APPSEC_CONFIGS | default((['crowdsecurity/appsec-default'] if (sksec.APPSEC_GENERIC_RULES | default(false) | bool) else ['crowdsecurity/virtual-patching']), true) %}
   - {{ c | string | tojson }}
 {% endfor %}
 labels:

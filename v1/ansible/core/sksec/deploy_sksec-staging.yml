@@ -104,7 +104,7 @@
     # The forwardauth container has no AppSec support, so it needs plugin mode.
     - name: Validate the AppSec knobs (APPSEC_ENABLED, APPSEC_GENERIC_RULES, APPSEC_BODY_LIMIT, APPSEC_CONFIGS)
       vars:
-        _sksec_appsec_configs: "{{ sksec.APPSEC_CONFIGS | default(['crowdsecurity/appsec-default'], true) }}"
+        _sksec_appsec_configs: "{{ sksec.APPSEC_CONFIGS | default((['crowdsecurity/appsec-default'] if (sksec.APPSEC_GENERIC_RULES | default(false) | bool) else ['crowdsecurity/virtual-patching']), true) }}"
       assert:
         that:
           - (sksec.APPSEC_ENABLED | default(false) | string | lower) in ['true', 'false', 'yes', 'no']
@@ -113,11 +113,15 @@
           - _sksec_appsec_configs is sequence and _sksec_appsec_configs is not string and _sksec_appsec_configs is not mapping
           - _sksec_appsec_configs | map('string') | reject('match', '^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$') | list | length == 0
           - not (sksec.APPSEC_ENABLED | default(false) | bool) or (sksec.BOUNCER_MODE | default('plugin', true)) == 'plugin'
+          - not (sksec.APPSEC_ENABLED | default(false) | bool) or 'crowdsecurity/appsec-default' not in (_sksec_appsec_configs | map('string') | list) or (sksec.APPSEC_GENERIC_RULES | default(false) | bool)
         fail_msg: >-
           ERROR: sksec.APPSEC_ENABLED and sksec.APPSEC_GENERIC_RULES must be
           true or false; APPSEC_BODY_LIMIT a whole number of bytes >= 0 (or
           unset for the plugin default); APPSEC_CONFIGS a YAML list of hub
-          names like crowdsecurity/appsec-default; and APPSEC_ENABLED needs
+          names like crowdsecurity/virtual-patching; crowdsecurity/appsec-default
+          needs APPSEC_GENERIC_RULES true (its out-of-band rules
+          crowdsecurity/experimental-* come only with the generic rules, and
+          crowdsec refuses to start without them); and APPSEC_ENABLED needs
           BOUNCER_MODE plugin (the forwardauth bouncer cannot call AppSec).
         quiet: true
 

@@ -122,7 +122,8 @@ What it does:
 
 - crowdsec gets a second acquisition in `acquis.yaml`: `source: appsec`,
   `listen_addr: 0.0.0.0:7422`, `appsec_configs` from `APPSEC_CONFIGS`
-  (default `[crowdsecurity/appsec-default]`). It listens inside the container
+  (default `[crowdsecurity/virtual-patching]`, or `[crowdsecurity/appsec-default]`
+  with `APPSEC_GENERIC_RULES: true`; see below). It listens inside the container
   only. Traefik reaches it by service name over the overlay network it already
   uses for the LAPI (the host part of `CROWDSEC_AGENT_HOST`, port 7422). The
   compose file does not change: the port is never published on a host, and
@@ -139,10 +140,15 @@ What it does:
 
 What it blocks: each request the bouncer lets through (no LAPI ban on the
 client) is sent to AppSec before it reaches the service. A rule match answers
-403 for that request. `crowdsecurity/appsec-default` runs the virtual-patching
-rules (`crowdsecurity/vpatch-*`: known CVE exploit paths and probes such as
-`/.env` or `.git/config`) and, when installed, the generic rules in band (they
-block). Its out-of-band rules only raise alerts. The
+403 for that request. The default config `crowdsecurity/virtual-patching` runs
+the virtual-patching rules in band (`crowdsecurity/vpatch-*`: known CVE exploit
+paths and probes such as `/.env` or `.git/config`). With
+`APPSEC_GENERIC_RULES: true` the default is the hub's `crowdsecurity/appsec-default`,
+which adds the generic rules in band (they block) and out-of-band rules that only
+raise alerts. `appsec-default` is refused without the generic rules: its
+out-of-band list names `crowdsecurity/experimental-*`, which only
+`crowdsecurity/appsec-generic-rules` installs, and crowdsec exits at start with
+"no appsec-rules found for pattern crowdsecurity/experimental-*". The
 `crowdsecurity/appsec-vpatch` scenario from the same collection turns AppSec
 blocks into an ordinary LAPI ban: two different rules matched from one address
 within about a minute bans that address, like any other CrowdSec decision
@@ -195,7 +201,7 @@ commands"):
 
 1. AppSec is listening: `docker service logs --since 10m sksec-prod_crowdsec 2>&1 | grep -i appsec`
    shows the appsec datasource starting on 7422 and no error loading
-   `crowdsecurity/appsec-default`, and after some traffic `cscli metrics`
+   the AppSec config, and after some traffic `cscli metrics`
    has AppSec sections with request counts.
 2. The collection is installed: `cscli collections list` shows
    `crowdsecurity/appsec-virtual-patching` enabled (and the generic rules when
@@ -207,11 +213,10 @@ commands"):
    scenario needs two different rules), but do not run other exploit probes
    from the same address within that minute, or test from an address you can
    lose for a while.
-4. The out-of-band test rule (does not block): `curl -I https://<a protected
+4. Only with `APPSEC_GENERIC_RULES: true` (`appsec-default` runs it out of
+   band): the test rule does not block. `curl -I https://<a protected
    site>/crowdsec-test-NtktlJHV4TfBSK3wvlhiOBnl` gets the site's normal answer
-   and `cscli alerts list` shows `crowdsecurity/appsec-generic-test`. That
-   rule is in the virtual-patching collection; `appsec-default` runs it out of
-   band.
+   and `cscli alerts list` shows `crowdsecurity/appsec-generic-test`.
 5. Normal traffic still passes: log in to a few sites and upload a large file
    to one (Nextcloud or similar). The Traefik log shows no
    `appsecQuery:unreachable` errors once crowdsec is up.
@@ -222,9 +227,9 @@ crowdsec restarts without the appsec acquisition. The installed AppSec
 collections stay in crowdsec's hub but do nothing without the acquisition;
 remove them if wanted with `cscli collections remove
 crowdsecurity/appsec-virtual-patching` (and `crowdsecurity/appsec-generic-rules`).
-Turning only `APPSEC_GENERIC_RULES` off later does not uninstall the generic
-rules (`appsec-default` keeps loading them while installed): remove that
-collection with `cscli` the same way, then restart crowdsec.
+Turning only `APPSEC_GENERIC_RULES` off later switches the default config back
+to `crowdsecurity/virtual-patching`, which does not load the generic rules; the
+collection stays installed until you remove it with `cscli` the same way.
 
 `dynamic/sksec.yml` is written from the deploy node onto the shared
 filesystem. A Traefik file provider on another node watching that directory
@@ -485,7 +490,7 @@ sksec:
   APPSEC_ENABLED: false          # plugin only: CrowdSec AppSec (WAF) on 7422 inside the overlay; see "AppSec (WAF)"
   APPSEC_GENERIC_RULES: false    # AppSec: also crowdsecurity/appsec-generic-rules (more false positives)
   APPSEC_BODY_LIMIT: ""          # AppSec: body bytes sent to AppSec; unset = plugin default 10 MiB, 0 = none
-  APPSEC_CONFIGS: []             # AppSec: appsec_configs; empty = [crowdsecurity/appsec-default]
+  APPSEC_CONFIGS: []             # AppSec: appsec_configs; empty = [crowdsecurity/virtual-patching] ([crowdsecurity/appsec-default] with APPSEC_GENERIC_RULES)
   BOUNCER_IMAGE: ""              # forwardauth: default docker.io/fbonalair/traefik-crowdsec-bouncer:0.5.0
   BOUNCER_REPLICAS: 1            # >1: that many bouncers, one per node (see "Bouncer resilience")
   BOUNCER_HEALTHCHECK: false     # true: explicit, tunable healthcheck on the bouncer
