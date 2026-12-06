@@ -6,6 +6,15 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.42)
 
+### docs(starter-estate): Tailscale account and auth key guide, for humans and agents
+
+- New `docs/starter-estate/TAILSCALE.md`: sign-up, the Machines check, which auth key options to
+  pick for one estate machine (one-off, not ephemeral, short expiry), how the key reaches the
+  machine, the `url` login alternative, headscale, checks, and tear-down. Linked from the
+  quickstart. `AGENTS.md` gets a matching runbook section that says which steps only the human
+  can do. Docs only; no tool behaviour changes.
+- **Instance action**: none.
+
 ### skhub: optional switch to turn off demo files for new accounts
 
 - New `skhub.DEMO_FILES` (default `true`). `false` sets `skeletondirectory` and

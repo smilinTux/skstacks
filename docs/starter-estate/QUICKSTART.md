@@ -65,6 +65,7 @@ The two must be different tokens. The first can be left without the Tunnel permi
 
 **Tailscale, depending on the profile.** An account (or your own headscale server) and an
 auth key, for `tailnet`, and by default for `tunnel` too. See the table below.
+No account yet? [TAILSCALE.md](./TAILSCALE.md) walks you from sign-up to the key file.
 
 **An email address** for certificate notices, and one for the first login.
 
