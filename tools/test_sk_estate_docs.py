@@ -581,3 +581,6 @@ def test_new_key_must_go_through_init_update(runbook):
     assert cmd in tail
     start = tail.index("Key expired")
     assert tail.index(cmd, start) < tail.index("sk-estate up --execute --from tailnet", start)
+    g = TAILSCALE_GUIDE.read_text()
+    s7 = g.index("If the machine is lost")
+    assert g.index(cmd, s7) < g.index("sk-estate up --execute --from tailnet", s7)

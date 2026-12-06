@@ -48,27 +48,29 @@ yours alone. Do not delete those devices. Sign out and use a different account.
 | Reusable | A one-off key joins one device, one time. A reusable key can join many devices, and is dangerous if stolen. | **Off** (one-off). `sk-estate` joins one machine, once. |
 | Expiry | How long the key can still be used to join, 1 to 90 days. | **1 to 7 days.** Joining takes minutes. A key that is already used does not need to stay valid. |
 | Ephemeral | The device is removed from the tailnet soon after it goes offline. | **Off.** A server reboots and has network gaps. An ephemeral node would vanish and you would lose the machine. |
-| Pre-approved | Skips manual approval when the tailnet has device approval turned on. | Turn it on only if device approval is enabled for your tailnet (admin console, Settings, Device management). If approval is on and the key is not pre-approved, the machine waits for approval and the `tailnet` step fails. |
+| Pre-approved | Skips manual approval when the tailnet has device approval turned on. | Turn it on only if device approval is enabled for your tailnet (admin console, Settings, Device management). If approval is on and the key is not pre-approved, the machine waits for approval and the `tailnet` step fails. Approve it on the Machines page, then run `sk-estate up --execute --from tailnet`. |
 | Tags | Puts tags on the device when it joins. | Leave empty unless you already write access rules that use tags. |
 
 **What the key is used for.** `sk-estate init` stores the key encrypted in the instance vault.
 `up` gives it to `tailscale up` only when the machine is not logged in, through a root-only
-temporary file that is removed right after. Delete `/root/ts-key` yourself once `init` has
-run. After the machine has joined it stays logged in on its own. A reboot does not need the key
-again, and neither does a later `sk-estate up`. A fresh key is needed only if the machine
-loses its login or you re-join it. That is why a one-off key with a short expiry is enough.
+temporary file that is removed right after. Delete `/root/ts-key` yourself once `init` has run,
+and delete the `auth_key_file` line from your answers file too (the vault keeps the key). Put both
+back only when you re-join (step 7). After the machine has joined it stays logged in on its own. A
+reboot does not need the key again, and neither does a later `sk-estate up`. A fresh key is needed
+only if the machine loses its login or you re-join it. That is why a one-off key with a short
+expiry is enough.
 
-**The machine's own login expires too.** Separately from the auth key, a device's login
-(node key) expires, 180 days by default. When it does, the machine drops off the tailnet. For
-a server, open **Machines**, open the menu at the right of the machine and choose **Disable
-Key Expiry**. Do this after the machine has joined. The trade-off: with expiry disabled, a stolen copy of
-the machine's Tailscale state keeps working until you remove the machine, so do it only for
-servers you control. Tagged devices have expiry disabled by default.
+**The machine's own login expires too.** Separately from the auth key, a device's login (node key)
+expires, 180 days by default. When it does, the machine drops off the tailnet. For a server, open
+**Machines**, open the menu at the right of the machine and choose **Disable Key Expiry**. Do this
+after the machine has joined. The trade-off: with expiry disabled, a stolen copy of the machine's
+Tailscale state keeps working until you remove the machine, so do it only for servers you control.
+Tagged devices have expiry disabled by default.
 
 ## 4. Put the key on the machine
 
-Do not paste the key into a chat, an email or a file you edit in an editor. Use the hidden
-prompt in the quickstart: step 1, "Put your secrets in files", has this line, which reads the key without
+Do not paste the key into a chat, an email or a file you edit in an editor. Use the hidden prompt
+in the quickstart: step 1, "Put your secrets in files", has this line, which reads the key without
 showing it and without writing it to shell history:
 
 ```
@@ -83,10 +85,10 @@ lands in your shell history. See
 
 ## 5. Or: no key at all, approve by link
 
-Set `tailscale.login: url` in your answers file and delete the `auth_key_file` line. If you already ran `init`, apply the change with
-`sk-estate init --answers /root/answers.yml --update`. There is
-then no key to make, store or revoke. `sk-estate up --execute` starts the login, stops with
-exit 75 and prints a link. You open it in a browser, signed in to the account from step 1,
+Set `tailscale.login: url` in your answers file and delete the `auth_key_file` line. If you
+already ran `init`, apply the change with `sk-estate init --answers /root/answers.yml --update`.
+There is then no key to make, store or revoke. `sk-estate up --execute` starts the login, stops
+with exit 75 and prints a link. You open it in a browser, signed in to the account from step 1,
 approve the machine, and run `sk-estate up --execute` again.
 
 Pick this when you are at the keyboard anyway, or you would rather not handle a secret. Pick
@@ -115,9 +117,11 @@ It passes when the machine has a tailnet address and your private names answer o
 - **If the key leaks**, open **Keys**, find it in the table and select **Revoke**. Revoking
   does not remove machines that already joined with it. A one-off key is revoked automatically
   after use, which is one more reason to prefer it. Also delete `/root/ts-key` from the
-  machine once the estate is up.
+  machine once `init` has run, and the `auth_key_file` line from your answers file (the vault
+  keeps the key).
 - **If the machine is lost, you re-join it, or the key was wrong or used up**, make a new key
-  (step 3) and write it with the step 4 command. Then store it with
+  (step 3) and write it with the step 4 command, and put the
+  `auth_key_file: /root/ts-key` line back in your answers file. Then store it with
   `sk-estate init --answers /root/answers.yml --update`, because `up` uses the key saved in the
   vault, not the file. Then run `sk-estate up --execute --from tailnet`. Without `--update`,
   `init` refuses the changed key (exit 65).

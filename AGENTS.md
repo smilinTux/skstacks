@@ -127,14 +127,15 @@ because it would prompt for the key.
 `sk-estate doctor --check private.reachable_tailnet --json`. The `tailnet` step in `up`
 checks the machine is `Running` with an address. Report what they print.
 
-**On exit 75 with `needs_human` kind `tailscale_login`:** this is `url` mode (only in `url` mode; in
-`authkey` mode a lost login shows as the failure below). Give the human the `url` field, say what to do (open it, signed in to the
-estate account, approve the machine), wait until they say it is approved, then run
-`sk-estate up --execute` again. Do not open the link yourself or retry in a loop.
+**On exit 75 with `needs_human` kind `tailscale_login`:** this happens only in `url` mode
+(in `authkey` mode a lost login shows as the failure below). Give the human the `url` field,
+say what to do (open it, signed in to the estate account, approve the machine), wait until
+they say it is approved, then run `sk-estate up --execute` again. Do not open the link yourself or retry in a loop.
 
 **Key expired, used, or wrong** (the `tailnet` step fails, `tailscale up did not reach
 Running`): do not retry with the same key and do not guess another. Ask the human to generate a
-new key (step 3) and enter it at the prompt again (step 4). Then store it with
+new key (step 3) and enter it at the prompt again (step 4). Put the
+`auth_key_file: /root/ts-key` line back in the answers file if it was removed. Then store it with
 `sk-estate init --answers /root/answers.yml --update`: `init` keeps the key in the instance
 vault and `up` never re-reads `/root/ts-key`, so skipping this reuses the old key. Then run
 `sk-estate up --execute --from tailnet`. A single-use key that already worked cannot be used
