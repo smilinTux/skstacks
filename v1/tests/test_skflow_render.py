@@ -23,10 +23,10 @@ BASE = yaml.safe_load((rp.VARS / "skflow.example.yml").read_text())["skflow"]
 SET = yaml.safe_load((rp.VARS / "skflow.set.yml").read_text())["skflow"]
 IMAGE = ("ghcr.io/windmill-labs/windmill:1.882.0@sha256:"
          "c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8")
-PG_IMAGE = ("postgres:17.12-alpine@sha256:"
-            "f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73")
-PG_BACKUP_IMAGE = ("postgres:17.12-bookworm@sha256:"
-                   "837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b")
+PG_IMAGE = ("postgres:18.7-alpine@sha256:"
+            "0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71")
+PG_BACKUP_IMAGE = ("postgres:18.7-bookworm@sha256:"
+                   "194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1")
 
 
 def render(tmp: Path, vault, env: str = "prod") -> tuple[dict, Path]:
@@ -107,7 +107,7 @@ def test_default_services_images_and_modes(base_out):
     assert svcs["server"]["networks"] == ["skflow-prod", "cloud-public-prod"]
     assert svcs["worker"]["networks"] == ["skflow-prod"]
     assert "8000/api/version" in svcs["server"]["healthcheck"]["test"][1]
-    assert svcs["postgres"]["volumes"] == ["/var/data/runtime/skflow-prod/postgres:/var/lib/postgresql/data"]
+    assert svcs["postgres"]["volumes"] == ["/var/data/runtime/skflow-prod/postgres:/var/lib/postgresql"]
     assert svcs["postgres-db-backup"]["volumes"] == ["/var/data/skflow-prod/database-dump:/dump"]
     assert "pg_dumpall" in svcs["postgres-db-backup"]["entrypoint"][2]
 
@@ -217,7 +217,7 @@ def test_data_node_pins_only_the_database_services(tmp_path):
     assert pin in svcs["postgres"]["deploy"]["placement"]["constraints"]
     assert pin in svcs["postgres-db-backup"]["deploy"]["placement"]["constraints"]
     assert pin not in svcs["server"]["deploy"]["placement"]["constraints"]
-    assert svcs["postgres"]["volumes"] == ["/srv/skflow/pg:/var/lib/postgresql/data"]
+    assert svcs["postgres"]["volumes"] == ["/srv/skflow/pg:/var/lib/postgresql"]
 
 
 # --- refusals ----------------------------------------------------------------
@@ -332,11 +332,22 @@ def test_tagged_worker_is_labelled_with_its_tags(set_out):
     assert "com.skt.app=skflow" in labels
 
 
-# --- Postgres 18 data-mount layout (default stays 17) -----------------------
+# --- Postgres 18 data-mount layout (default 18; a 17 pin keeps the old mount) ---------
 
-def test_default_postgres_mounts_the_pre_18_data_dir(base_out):
-    vols = compose(base_out)["services"]["postgres"]["volumes"]
-    assert "/var/data/runtime/skflow-prod/postgres:/var/lib/postgresql/data" in vols
+def test_default_postgres_mounts_the_parent_dir(base_out):
+    pg = compose(base_out)["services"]["postgres"]
+    assert pg["image"] == PG_IMAGE
+    assert "/var/data/runtime/skflow-prod/postgres:/var/lib/postgresql" in pg["volumes"]
+    assert not any(v.endswith(":/var/lib/postgresql/data") for v in pg["volumes"])
+
+
+def test_postgres_17_pin_keeps_the_pre_18_data_dir(tmp_path):
+    pin17 = "postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
+    out = ok(tmp_path, BASE | {"POSTGRES_IMAGE": pin17,
+                               "POSTGRES_BACKUP_IMAGE": "postgres:17.12-bookworm@sha256:" + "e" * 64})
+    pg = compose(out)["services"]["postgres"]
+    assert pg["image"] == pin17
+    assert pg["volumes"] == ["/var/data/runtime/skflow-prod/postgres:/var/lib/postgresql/data"]
 
 
 def test_postgres_18_pin_mounts_the_parent_dir(tmp_path):
