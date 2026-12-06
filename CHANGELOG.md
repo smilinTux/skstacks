@@ -37,6 +37,32 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none unless you turned AppSec on with v2.26.40, in which case crowdsec is
   failing to start: redeploy sksec from this release, or set `APPSEC_ENABLED: false`.
 
+### skpods: Postgres 18 by default, behind the major guard
+
+- The default `skpods.POSTGRES_IMAGE` (server and `pgdump` sidecar) moves from
+  `postgres:17.7-alpine` to `postgres:18.7-alpine` (pinned by digest, the image skmesh already
+  uses). Postgres 18 is the first major whose `ssl_groups` can offer the hybrid key exchange
+  X25519MLKEM768 (FIPS 203) on the database link; 17 takes one classical curve. Key exchange only:
+  certificates stay classical.
+- The data mount follows the image major (`/var/lib/postgresql` for 18+, where PGDATA is
+  `/var/lib/postgresql/18/docker`; `/var/lib/postgresql/data` for a pinned older image), and
+  `shared/tasks/postgres_major_guard.yml` now runs in skpods, tagged `always`, before any env file,
+  compose file or deploy script is written. It refuses a data directory from another major and
+  changes nothing.
+- `docs/PQC.md` gains "Postgres majors and the hybrid key exchange": every Postgres server in v1
+  and v2, its mount, guard, TLS knob, the client TLS stack checked in each pinned image, and why
+  skgallery (Immich's own 14 image) and skmem-pg (no 18 build of our image) stay put. The skpods
+  runbook was rehearsed locally from 17.7 to 18.7, including a TLS session that negotiated
+  X25519MLKEM768.
+- **Instance action**: for an existing skpods instance (its data is Postgres 17), either
+  (a) stay on 17 for now: pin `skpods.POSTGRES_IMAGE` to
+  `postgres:17.7-alpine@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2`
+  (the rendered stack is then identical to before), or (b) move to 18 with the skpods README
+  runbook "Upgrading Postgres to 18": stop Nextcloud and cron, take a fresh `pg_dump -Fc`,
+  `docker stack rm`, move `POSTGRES_PATH` aside to `<path>.pg17`, recreate it empty (0700, owner
+  70), restore the dump into a one-off 18 container on that directory, then redeploy. If you do
+  nothing, the next skpods deploy stops at the guard with a message naming the knob and the
+  runbook, and the running 17 stack keeps running untouched. New instances need nothing.
 ### skpods, skstor: optional TLS on the links that can leave a host (Postgres, S3)
 
 - Assessment of every skpods internal link (can it cross hosts, current crypto, worth TLS) is in

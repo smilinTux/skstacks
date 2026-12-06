@@ -180,13 +180,18 @@ services:
         - "com.skt.app=skpods"
         - "com.skt.env={{ env }}"
 
+{# Postgres 18+ images keep the cluster in /var/lib/postgresql/<major>/docker and declare VOLUME
+   /var/lib/postgresql, so for an 18+ image the data bind mount targets the PARENT; a pinned older
+   image keeps /var/lib/postgresql/data. The fallback here must name the same major as the image
+   default below and as the guard include in tasks/engine_nextcloud.yml (test_skpods_postgres18.py). #}
+{% set _pg_data_mount = '/var/lib/postgresql' if ((skpods.POSTGRES_IMAGE | default('postgres:18', true) | string).split('@')[0].split('/')[-1].split(':')[-1].lstrip('pg').split('.')[0].split('-')[0] | int(0)) >= 18 else '/var/lib/postgresql/data' %}
   postgres:
-    image: {{ skpods.POSTGRES_IMAGE | default('postgres:17.7-alpine@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2', true) }}
+    image: {{ skpods.POSTGRES_IMAGE | default('postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71', true) }}
     env_file: /var/data/config/skpods-{{ env }}/postgres.env
     environment:
-      - PGTEMP=/var/lib/postgresql/data/tmp
+      - PGTEMP={{ _pg_data_mount }}/tmp
     volumes:
-      - {{ skp_pg_path }}:/var/lib/postgresql/data
+      - {{ skp_pg_path }}:{{ _pg_data_mount }}
     networks:
       - skpods-{{ env }}
 {% if db_tls %}
@@ -283,7 +288,7 @@ services:
   # than DB_DUMP_KEEP_DAYS, only after a good dump. Every $ is $$ so docker
   # stack deploy does not interpolate it.
   pgdump:
-    image: {{ skpods.POSTGRES_IMAGE | default('postgres:17.7-alpine@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2', true) }}
+    image: {{ skpods.POSTGRES_IMAGE | default('postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71', true) }}
     env_file: /var/data/config/skpods-{{ env }}/postgres.env
     environment:
       - DB_DUMP_KEEP_DAYS={{ skpods.DB_DUMP_KEEP_DAYS | default(7, true) | int }}

@@ -50,6 +50,25 @@
   tags:
     - always
 
+- name: Refuse a Postgres data directory from another major (fail closed, before anything is written)
+  # Runs before the env and compose files are rendered, so a refused deploy
+  # leaves the old stack file in place and a manual ./deploy cannot start the
+  # new major either. Tagged always: no tag selection renders an 18 stack
+  # file past it. README "Upgrading Postgres to 18".
+  include_tasks:
+    file: ../../../shared/tasks/postgres_major_guard.yml
+    apply:
+      tags:
+        - always
+  vars:
+    pg_guard_app: skpods
+    pg_guard_image: "{{ skpods.POSTGRES_IMAGE | default('postgres:18', true) }}"
+    pg_guard_data_path: "{{ skp_pg_path }}"
+    pg_guard_pin_var: skpods.POSTGRES_IMAGE
+    pg_guard_node: "{{ skp_data_node }}"
+  tags:
+    - always
+
 - name: Ensure the Postgres and Redis data directories exist (0700)
   file:
     path: "{{ item.path }}"

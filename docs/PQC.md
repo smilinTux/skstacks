@@ -110,6 +110,50 @@ Redis, ClamAV and Traefik to Nextcloud stay plain inside the overlay; pin them t
 - **Application tokens.** OIDC and JWT signatures (RS256, ES256) are classical.
 - **Data at rest** uses AES-256 and needs no change for quantum resistance.
 
+## Postgres majors and the hybrid key exchange
+
+A database link can offer X25519MLKEM768 only from **Postgres 18**, whose `ssl_groups` takes a
+list of groups. Postgres 17 and older accept exactly one classical curve (`ssl_ecdh_curve`) and
+reject `ssl_groups` as an unknown parameter. The client end needs a TLS stack that offers the
+hybrid too (OpenSSL 3.5+, Go 1.24+, or a JDK whose JSSE lists it). Moving a server to 18 is a
+prerequisite, not an encrypted link by itself: a link is TLS only where its role has a TLS knob.
+
+Every Postgres server the framework runs, with the client stack checked against the pinned image
+(2026-12):
+
+| Role | Default server image | Data mount | Major guard | DB TLS knob | Client TLS stack | Status |
+|---|---|---|---|---|---|---|
+| skpods | `postgres:18.7-alpine` | follows the image major | yes, before any file is rendered | `skpods.DB_TLS` | Nextcloud (Debian, OpenSSL 3.5); `pgdump` alpine libssl 3.5.9 | on 18 (moved from 17.7, [runbook](../v1/ansible/optional/skpods/README.md#upgrading-postgres-to-18)) |
+| skgit | `postgres:18.6` | follows the image major | yes | none | Forgejo 17.0.2, Go 1.26.11 `crypto/tls` | on 18 |
+| skmesh | `postgres:18.7-alpine` | follows the image major | yes | none (`sslmode=disable`) | NetBird management 0.83.2, Go 1.26.10 | on 18 |
+| sksso | `postgres:18.6` | follows the image major | yes | none | Authentik (psycopg and libpq; the image is instance-pinned, not checked) | on 18 |
+| skorch | `pgvector/pgvector:pg18` | follows the image major | yes | none | n8n 2.49.5, Node 26.13, OpenSSL 3.5.9 | on 18 |
+| skflow | `postgres:17.12-alpine` | follows the image major | yes | none (`sslmode=disable`) | Windmill 1.882.0 links OpenSSL 3.5.7 (also ships rustls; which one its Postgres driver uses is not checked) | 17; 18 image exists |
+| skbom | `postgres:17.12-alpine` | follows the image major | yes | none | Dependency-Track 4.14.7, Temurin JRE 25.0.5: JSSE offers X25519MLKEM768 first (handshake against a hybrid-only Postgres checked) | 17; 18 image exists |
+| skai | `pgvector/pgvector:0.8.7-pg17-bookworm` | fixed `/var/lib/postgresql/data` | no | none | Open WebUI v0.13.4 (psycopg and libpq, not checked) | 17; `0.8.7-pg18-bookworm` exists |
+| skgallery | `ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0` | fixed `/var/lib/postgresql/data` | no | none | Immich v3.4.2, Node 24.22, OpenSSL 3.5.9 | 14, held: Immich publishes 18 images, but its release compose pins this 14 image (pgvecto.rs); it moves only with Immich |
+| skmem-pg | `smilintux/skmem-pg:pg17-bm25-age` (own build) | fixed `/var/lib/postgresql/data` | no | none (loopback) | skmemory | 17, held: no 18 build of pg_search and Apache AGE in our image yet |
+| v2 sksso (swarm) | `postgres:18-alpine` | `PGDATA` pinned to the old path | n/a | none | Authentik | on 18 |
+| v2 skdata (stub) | `postgres:17-alpine` | named volume | n/a | none | n/a | 17, stands in for skmem-pg |
+| v2 sksso (k8s) | the Authentik Helm chart's bundled PostgreSQL | chart-managed | n/a | none | Authentik | chart-managed, not pinned here |
+
+"Follows the image major": an 18+ image mounts the data directory at `/var/lib/postgresql`
+(PGDATA `/var/lib/postgresql/18/docker`), an older pinned image at `/var/lib/postgresql/data`.
+The major guard (`v1/ansible/shared/tasks/postgres_major_guard.yml`) reads `PG_VERSION` and stops
+the deploy when the data on disk is another major, so an existing instance that does nothing keeps
+running its old major. Majors move only by each role's dump-and-restore runbook. The official 18
+images also refuse to start beside an older data directory
+([docker-library/postgres#1259](https://github.com/docker-library/postgres/pull/1259)); the guard
+stops the play earlier, before `docker stack deploy` replaces a healthy old task with one that
+cannot start.
+
+Verified locally for skpods (2026-12-06): a `postgres:17.7-alpine` cluster dumped, restored into
+`postgres:18.7-alpine` by the runbook (row counts and sums equal), then served TLS 1.3 with
+`ssl_groups=X25519MLKEM768:X25519:prime256v1`; `openssl s_client -groups X25519MLKEM768` (OpenSSL
+3.5.10) reported `Negotiated TLS1.3 group: X25519MLKEM768`, `psql` with `sslmode=verify-full`
+connected to a server offering only that group, and a P-256-only client was refused. This covers
+the key exchange only; the certificates and signatures stay classical.
+
 ## Claims
 
 Allowed, scoped to this surface: "SKStacks negotiates post-quantum hybrid TLS key exchange
