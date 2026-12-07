@@ -4,29 +4,7 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## skstacks-v2.26.42 - 2026-12-06
-
-### docs(starter-estate): Tailscale account and auth key guide, for humans and agents
-
-- New `docs/starter-estate/TAILSCALE.md`: sign-up, the Machines check, which auth key options to
-  pick for one estate machine (one-off, not ephemeral, short expiry), how the key reaches the
-  machine, the `url` login alternative, headscale, checks, and tear-down. Linked from the
-  quickstart. `AGENTS.md` gets a matching runbook section that says which steps only the human
-  can do. Docs only; no tool behaviour changes.
-- **Instance action**: none.
-
-### skhub: optional switch to turn off demo files for new accounts
-
-- New `skhub.DEMO_FILES` (default `true`). `false` sets `skeletondirectory` and
-  `templatedirectory` to an empty string on deploy, only when they are not already empty,
-  so new accounts start without the manual, sample photos and `Templates` folder. `true`
-  does not touch either setting; nothing is ever removed from existing accounts.
-- Instances whose `skhub` dict is in an encrypted vault can set the inventory-level
-  `skhub_demo_files: false` instead (a plain group_vars `skhub:` dict would replace the
-  vault's). `skhub.DEMO_FILES` wins when both are set. README "Demo files for new accounts".
-- **Instance action**: none. An estate that emptied both settings by hand with `occ` must
-  set `DEMO_FILES: false` (or `skhub_demo_files: false`) to keep that documented; the
-  default does not undo it either way.
+## Unreleased (v2.26.43)
 
 ### skflow, skbom, skai: Postgres 18 by default; the major guard reads pgvector tags and skai's layout
 
@@ -63,6 +41,31 @@ Each entry says what an instance must do, if anything.
   If you do nothing, the next deploy of that role stops at the guard before writing anything, with
   a message naming the knob and the runbook, and the running 17 stack keeps running untouched. New
   instances need nothing.
+
+
+## skstacks-v2.26.42 - 2026-12-06
+
+### docs(starter-estate): Tailscale account and auth key guide, for humans and agents
+
+- New `docs/starter-estate/TAILSCALE.md`: sign-up, the Machines check, which auth key options to
+  pick for one estate machine (one-off, not ephemeral, short expiry), how the key reaches the
+  machine, the `url` login alternative, headscale, checks, and tear-down. Linked from the
+  quickstart. `AGENTS.md` gets a matching runbook section that says which steps only the human
+  can do. Docs only; no tool behaviour changes.
+- **Instance action**: none.
+
+### skhub: optional switch to turn off demo files for new accounts
+
+- New `skhub.DEMO_FILES` (default `true`). `false` sets `skeletondirectory` and
+  `templatedirectory` to an empty string on deploy, only when they are not already empty,
+  so new accounts start without the manual, sample photos and `Templates` folder. `true`
+  does not touch either setting; nothing is ever removed from existing accounts.
+- Instances whose `skhub` dict is in an encrypted vault can set the inventory-level
+  `skhub_demo_files: false` instead (a plain group_vars `skhub:` dict would replace the
+  vault's). `skhub.DEMO_FILES` wins when both are set. README "Demo files for new accounts".
+- **Instance action**: none. An estate that emptied both settings by hand with `occ` must
+  set `DEMO_FILES: false` (or `skhub_demo_files: false`) to keep that documented; the
+  default does not undo it either way.
 
 ### skpods, skstor: optional TLS on the links that can leave a host (Postgres, S3)
 
