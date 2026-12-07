@@ -4,7 +4,7 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.43)
+## Unreleased (v2.26.45)
 
 ### skmem-pg: Postgres 18 image variant, with a dump and restore runbook
 
@@ -23,6 +23,61 @@ Each entry says what an instance must do, if anything.
 - The swarm stack template stays on the 17 image; `docs/PQC.md` now says an 18 build exists.
 - **Instance action**: none required. A node running skmem-pg on 17 moves by the runbook, never by
   pointing the 18 image at its 17 volume.
+
+## skstacks-v2.26.44 - 2026-12-07
+
+### skpods: DB_TLS no longer stops Nextcloud from starting (`PGSSLCERTMODE=disable`)
+
+- With `DB_TLS: true`, Nextcloud failed at start with "cannot read the stored solid identityDomain
+  (occ failed)". The image entrypoint runs its hooks through `su -p www-data`, which keeps
+  `HOME=/root`; libpq then tried `/root/.postgresql/postgresql.crt`, got EACCES and treated it as
+  fatal. Cron and occ run by hand were unaffected, which hid it. Found on pods-dev right after its
+  move to Postgres 18.
+- The client env (Nextcloud, cron, pgdump) now sets `PGSSLCERTMODE=disable` (libpq 16 and newer):
+  no client certificate is used anyway; the server certificate is still verified (`verify-full`).
+  Verified on pods-dev: Nextcloud's own connection is TLS 1.3, and the link negotiates
+  X25519MLKEM768 on Postgres 18.7.
+- **Instance action**: only instances with `skpods.DB_TLS: true`; redeploy. Others render
+  unchanged.
+
+## skstacks-v2.26.43 - 2026-12-07
+
+### skflow, skbom, skai: Postgres 18 by default; the major guard reads pgvector tags and skai's layout
+
+- skflow and skbom default to `postgres:18.7-alpine` (server) and `postgres:18.7-bookworm` (dump
+  sidecar), the pins skmesh and sksso already use. They had the guard and the 18 mount since
+  #484; the guard now runs first in the play, tagged `always`, before any directory, env file,
+  compose file or deploy script is written (it ran after the templates before, so a refused
+  deploy could leave an 18 stack file on disk).
+- skai defaults to `pgvector/pgvector:0.8.7-pg18-trixie` (was `0.8.7-pg17-bookworm`). Trixie
+  links OpenSSL 3.5, which the hybrid key exchange X25519MLKEM768 (FIPS 203) needs on the
+  server; the bookworm images link OpenSSL 3.0. skai gains the major guard (first in the play;
+  a local `DB_PATH` is read on its `node.hostname` placement node) and the 18 data mount, and on
+  18 its `postgres.env` no longer sets `PGDATA` (the image's own `/var/lib/postgresql/18/docker`).
+- `shared/tasks/postgres_major_guard.yml`: the target major now comes from a `pg<N>` token when
+  the tag has one (`0.8.7-pg18-trixie` read as major 0 before; no guarded role used such a tag
+  until skai), and a pre-18 cluster one directory down
+  (`<path>/<sub>/PG_VERSION`, skai's `PGDATA=/var/lib/postgresql/data/pgdata`) is found instead
+  of being taken for a fresh install. Without both, an 18 skai image would have passed the guard
+  and started an empty cluster beside the 17 one.
+- Renovate's `<18` Postgres hold now covers only skmem-pg. skorch's `pgvector:pg18` is Debian 12
+  (OpenSSL 3.0) and so cannot offer the hybrid; it is listed in `docs/PQC.md`, not changed here
+  (same major, but a glibc change that needs a reindex).
+- **Instance action**: for each existing skflow, skbom or skai instance (data on Postgres 17),
+  either (a) stay on 17 for now by pinning the previous defaults (the rendered files are then
+  identical to before): skflow and skbom `POSTGRES_IMAGE:
+  postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73`
+  and `POSTGRES_BACKUP_IMAGE:
+  postgres:17.12-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b`;
+  skai `DB_IMAGE:
+  pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd`;
+  or (b) move to 18 with the role README runbook "Upgrading Postgres to 18" (fresh dump, `docker
+  stack rm`, old data directory moved aside, restore into 18, redeploy; skai restores into a
+  one-off 18 container with `-e PGDATA=/var/lib/postgresql/18/docker` before Open WebUI starts).
+  If you do nothing, the next deploy of that role stops at the guard before writing anything, with
+  a message naming the knob and the runbook, and the running 17 stack keeps running untouched. New
+  instances need nothing.
+
 
 ## skstacks-v2.26.42 - 2026-12-06
 
