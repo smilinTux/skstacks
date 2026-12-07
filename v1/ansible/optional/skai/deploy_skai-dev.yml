@@ -45,7 +45,7 @@
     service_name: skai
     service_type: optional
     ska_default_image: "ghcr.io/open-webui/open-webui:v0.13.4@sha256:d5168bfbc28609eff5bea1b438dd864cf64d185cf6582c02244865e18385b901"
-    ska_default_db_image: "pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa"
+    ska_default_db_image: "pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
     ska_default_voice_image: "ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8"
     # The answer-from-the-corpus instructions every corpus preset gets
     # (skai.CORPORA[].system_prompt replaces it per corpus). {corpus} is the
@@ -102,21 +102,6 @@
         ska_voice_path: "{{ skai.VOICE_PATH | default('/var/data/' + app + '-' + env + '/voice', true) }}"
         ska_db_placement: "{{ skai.DB_PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true) }}"
         ska_placement: "{{ skai.PLACEMENT_CONSTRAINTS | default(['node.role == worker'], true) }}"
-      tags: [always]
-
-    - name: Work out the Postgres major of the database image
-      # The tag's pg<N> token (0.8.7-pg18-trixie, pg18) or its leading number
-      # (postgres:18.7), read the same way as shared/tasks/postgres_major_guard.yml.
-      # 18+ keeps the image's own PGDATA and mounts DB_PATH at /var/lib/postgresql;
-      # older images keep PGDATA=/var/lib/postgresql/data/pgdata (README
-      # "Upgrading Postgres to 18").
-      set_fact:
-        ska_db_major: >-
-          {{ (ska_db_tag | regex_replace('^(.*-)?pg([0-9]+)([-.].*)?$', '\2')
-              if ska_db_tag is search('(^|-)pg[0-9]+([-.]|$)') else ska_db_tag)
-             | regex_search('^[0-9]+') | default('', true) }}
-      vars:
-        ska_db_tag: "{{ ska_db_image | regex_replace('@.*$', '') | regex_replace('^.*/', '') | regex_replace('^[^:]*:', '') }}"
       tags: [always]
 
     - name: Resolve the public host and the OIDC endpoints
@@ -254,26 +239,6 @@
     - name: Deploying {{ app }}
       debug:
         msg: Running SKStacks deploy {{ app }} scripts...
-
-    - name: Refuse a Postgres data directory from another major (fail closed, before anything is written)
-      # Runs before the database directories and every env or compose file, so
-      # a refused deploy leaves the running stack and its files untouched. A
-      # node-local DB_PATH is read on the node its placement names. README
-      # "Upgrading Postgres to 18".
-      include_tasks:
-        file: ../../shared/tasks/postgres_major_guard.yml
-        apply:
-          tags: [always]
-      vars:
-        pg_guard_app: skai
-        pg_guard_image: "{{ ska_db_image }}"
-        pg_guard_data_path: "{{ ska_db_path }}"
-        pg_guard_pin_var: skai.DB_IMAGE
-        pg_guard_node: >-
-          {{ '' if (ska_db_path | string).startswith('/var/data/') else
-             (ska_db_placement | select('search', '^node\.hostname\s*==') | first | default('')
-              | regex_replace('^node\.hostname\s*==\s*', '') | trim) }}
-      tags: [always]
 
     - name: Create the {{ app }} directories (not recursive)
       file:

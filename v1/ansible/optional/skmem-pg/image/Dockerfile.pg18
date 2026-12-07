@@ -1,0 +1,32 @@
+# Postgres 18 variant of the skmem-pg image (pgvector + ParadeDB pg_search + Apache AGE).
+# image/Dockerfile stays the Postgres 17 build; both are kept buildable. Build this one with
+#   docker build -f image/Dockerfile.pg18 -t smilintux/skmem-pg:pg18-bm25-age image/
+#
+# Same rules as the 17 image: base pinned by digest on Debian 12 (bookworm), so a rebuild never
+# moves the OS (glibc collation) or the PG major under an existing data directory. Bump the tag
+# and digest together. Extension versions match the 17 image (pg_search 0.24.0, AGE 1.7.0), so a
+# 17 -> 18 dump and restore lands on the same extension versions it left.
+#
+# Postgres 18 images keep PGDATA at /var/lib/postgresql/18/docker and declare VOLUME
+# /var/lib/postgresql: mount the data volume at /var/lib/postgresql, not .../data, and never on
+# a volume that holds a 17 data directory (the 18 server would initdb an empty cluster beside it).
+FROM pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+USER root
+# Debian security updates published since the base image was built.
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+# --- ParadeDB pg_search (real BM25, @@@ operator): PG18 bookworm deb from the v0.24.0 release ---
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+ && curl -fL -o /tmp/pg_search.deb https://github.com/paradedb/paradedb/releases/download/v0.24.0/postgresql-18-pg-search_0.24.0-1PARADEDB-bookworm_amd64.deb \
+ && apt-get install -y /tmp/pg_search.deb && rm -f /tmp/pg_search.deb
+# --- Apache AGE (graph in postgres): upstream release PG18/v1.7.0-rc0, pinned to its commit ---
+ARG AGE_REF=PG18/v1.7.0-rc0
+ARG AGE_COMMIT=806fa2ebdb300b3e76ef30cdba61803babbf2683
+RUN apt-get install -y --no-install-recommends build-essential git postgresql-server-dev-18 flex bison \
+ && git clone --depth 1 -b "$AGE_REF" https://github.com/apache/age.git /tmp/age \
+ && test "$(git -C /tmp/age rev-parse HEAD)" = "$AGE_COMMIT" \
+ && cd /tmp/age && make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config \
+ && make PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config install \
+ && rm -rf /tmp/age \
+ && apt-get purge -y build-essential git postgresql-server-dev-18 flex bison && apt-get autoremove -y \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+USER postgres

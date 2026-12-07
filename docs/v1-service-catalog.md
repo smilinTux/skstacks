@@ -928,6 +928,9 @@ major version unexpectedly. See the
 
 Postgres 17 with pgvector, ParadeDB `pg_search` (BM25 full-text) and Apache
 AGE (graph) extensions. The shared "skmemory" store.
+An 18 image (`image/Dockerfile.pg18`) exists beside it; the swarm template
+stays on 17, and a node moves by the dump and restore runbook in the
+[README](../v1/ansible/optional/skmem-pg/README.md#upgrading-postgres-to-18).
 
 **Prerequisites**: none.
 

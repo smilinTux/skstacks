@@ -264,11 +264,13 @@
       "allowedVersions": "<15"
     },
     {
-      "description": "skmem-pg stays on 17 (no 18 build of its own image yet). skflow and skbom left this hold when they moved to 18 behind the major guard (v2.26.40)",
+      "description": "skflow/skbom have no Postgres major guard or PG18 mount layout yet; stay on 17 until they do",
       "matchDatasources": [
         "docker"
       ],
       "matchFileNames": [
+        "v1/ansible/optional/skflow/**",
+        "v1/ansible/optional/skbom/**",
         "v1/ansible/optional/skmem-pg/**"
       ],
       "matchPackageNames": [

@@ -1,0 +1,34 @@
+# skmem-pg on Postgres 18: LOCAL single-user run.
+#   docker compose -f docker-compose.pg18.yml up -d   -> ready skmemory store on PG 18.
+# Builds image/Dockerfile.pg18 (pgvector + pg_search BM25 + AGE) and runs the init SQL on first boot.
+#
+# A separate file and a separate volume on purpose: Postgres 18 keeps its cluster in
+# /var/lib/postgresql/18/docker, so this mounts the volume at /var/lib/postgresql. Pointing it at
+# the 17 volume (skmem_pgdata) would start an EMPTY 18 cluster beside the old data, not upgrade it.
+# Existing 17 installs move by dump and restore: README.md, "Upgrading Postgres to 18".
+services:
+  skmem-pg:
+    build:
+      context: ./image
+      dockerfile: Dockerfile.pg18
+    image: skmem-pg:pg18-bm25-age
+    container_name: skmem-pg
+    restart: unless-stopped
+    command: ["-c", "shared_preload_libraries=pg_search,age"]
+    environment:
+      POSTGRES_PASSWORD: ${SKMEM_PG_PASSWORD:-skmemory}
+      POSTGRES_DB: skmemory
+    ports:
+      - "${SKMEM_PG_PORT:-5432}:5432"          # use 5433 if 5432 is taken
+    volumes:
+      - skmem_pgdata18:/var/lib/postgresql
+      - ./init:/docker-entrypoint-initdb.d:ro   # runs once on a fresh volume
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+volumes:
+  skmem_pgdata18:
+# Embedding: point your skmemory client at an mxbai-embed-large endpoint
+#   SKMEMORY_EMBED_URL=http://<host>:11434/api/embed  SKMEMORY_EMBED_MODEL=mxbai-embed-large

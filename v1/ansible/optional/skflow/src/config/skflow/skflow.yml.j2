@@ -21,7 +21,7 @@ version: '3.8'
 {% set own_db = not sf_external_db %}
 {# Postgres 18+ images moved PGDATA to /var/lib/postgresql/<major>/docker and declare VOLUME
    /var/lib/postgresql, so the data bind mount targets the PARENT for major 18 and up. The
-   default (18) mounts the parent; a pinned older image keeps /var/lib/postgresql/data. Mounting
+   default (17) and any pinned older image keep /var/lib/postgresql/data. Mounting
    /var/lib/postgresql/data under an 18 image would leave the real data dir on an anonymous
    volume. sf_pg_image is the playbook's effective image (POSTGRES_IMAGE or the role default), the
    same value the postgres_major_guard include checks (test_postgres18_guard.py). #}
@@ -259,7 +259,7 @@ services:
 
   postgres:
     # Default = sf_default_pg_image in the playbook (a test keeps them equal).
-    image: {{ skflow.POSTGRES_IMAGE | default('postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71', true) }}
+    image: {{ skflow.POSTGRES_IMAGE | default('postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73', true) }}
     env_file: /var/data/config/skflow-{{ env }}/postgres.env
     environment:
       - PGTEMP=/var/lib/postgresql/data/tmp
@@ -300,7 +300,7 @@ services:
   postgres-db-backup:
     # Debian variant: the dump loop needs bash, which alpine does not ship.
     # Default = sf_default_pg_backup_image in the playbook.
-    image: {{ skflow.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1', true) }}
+    image: {{ skflow.POSTGRES_BACKUP_IMAGE | default('postgres:17.12-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b', true) }}
     env_file: /var/data/config/skflow-{{ env }}/postgres-backup.env
     environment:
       - PGTEMP=/dump/tmp
