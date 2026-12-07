@@ -4,42 +4,6 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.45)
-
-### skmem-pg: Postgres 18 image variant, with a dump and restore runbook
-
-- New `v1/ansible/optional/skmem-pg/image/Dockerfile.pg18` (`pgvector/pgvector:0.8.7-pg18-bookworm`
-  by digest, ParadeDB pg_search 0.24.0 PG18 deb, Apache AGE `PG18/v1.7.0-rc0` checked against its
-  commit) and `docker-compose.pg18.yml` (own volume `skmem_pgdata18`, mounted at
-  `/var/lib/postgresql` as 18 images require). The 17 `Dockerfile` and `docker-compose.yml` are
-  unchanged and still build. Extension versions match the 17 image, so a dump and restore lands on
-  the versions it left.
-- New `skmem-pg/README.md`: images, local run, and "Upgrading Postgres to 18" with the dump and
-  restore runbook, including the AGE graph registry oid repair that `pg_restore` needs and the
-  checks to run before writers come back. Expect the GENERATED `tsv` columns to change: Postgres 18
-  ships a newer Snowball English stemmer (`adding` now stems to `add`), so a restore recomputes them.
-  Run the 18 container with `--shm-size` of a few GB, or the parallel HNSW builds fail on Docker's
-  64 MB `/dev/shm`.
-- The swarm stack template stays on the 17 image; `docs/PQC.md` now says an 18 build exists.
-- **Instance action**: none required. A node running skmem-pg on 17 moves by the runbook, never by
-  pointing the 18 image at its 17 volume.
-
-## skstacks-v2.26.44 - 2026-12-07
-
-### skpods: DB_TLS no longer stops Nextcloud from starting (`PGSSLCERTMODE=disable`)
-
-- With `DB_TLS: true`, Nextcloud failed at start with "cannot read the stored solid identityDomain
-  (occ failed)". The image entrypoint runs its hooks through `su -p www-data`, which keeps
-  `HOME=/root`; libpq then tried `/root/.postgresql/postgresql.crt`, got EACCES and treated it as
-  fatal. Cron and occ run by hand were unaffected, which hid it. Found on pods-dev right after its
-  move to Postgres 18.
-- The client env (Nextcloud, cron, pgdump) now sets `PGSSLCERTMODE=disable` (libpq 16 and newer):
-  no client certificate is used anyway; the server certificate is still verified (`verify-full`).
-  Verified on pods-dev: Nextcloud's own connection is TLS 1.3, and the link negotiates
-  X25519MLKEM768 on Postgres 18.7.
-- **Instance action**: only instances with `skpods.DB_TLS: true`; redeploy. Others render
-  unchanged.
-
 ## skstacks-v2.26.43 - 2026-12-07
 
 ### skflow, skbom, skai: Postgres 18 by default; the major guard reads pgvector tags and skai's layout
