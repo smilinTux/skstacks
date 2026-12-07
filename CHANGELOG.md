@@ -4,6 +4,22 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
+## skstacks-v2.26.44 - 2026-12-07
+
+### skpods: DB_TLS no longer stops Nextcloud from starting (`PGSSLCERTMODE=disable`)
+
+- With `DB_TLS: true`, Nextcloud failed at start with "cannot read the stored solid identityDomain
+  (occ failed)". The image entrypoint runs its hooks through `su -p www-data`, which keeps
+  `HOME=/root`; libpq then tried `/root/.postgresql/postgresql.crt`, got EACCES and treated it as
+  fatal. Cron and occ run by hand were unaffected, which hid it. Found on pods-dev right after its
+  move to Postgres 18.
+- The client env (Nextcloud, cron, pgdump) now sets `PGSSLCERTMODE=disable` (libpq 16 and newer):
+  no client certificate is used anyway; the server certificate is still verified (`verify-full`).
+  Verified on pods-dev: Nextcloud's own connection is TLS 1.3, and the link negotiates
+  X25519MLKEM768 on Postgres 18.7.
+- **Instance action**: only instances with `skpods.DB_TLS: true`; redeploy. Others render
+  unchanged.
+
 ## skstacks-v2.26.43 - 2026-12-07
 
 ### skflow, skbom, skai: Postgres 18 by default; the major guard reads pgvector tags and skai's layout
