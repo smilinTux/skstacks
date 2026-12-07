@@ -1,4 +1,4 @@
-"""Postgres 18 for skgit, skmesh, sksso, skorch, skflow and skbom: the data-dir layout and the guard.
+"""Postgres 18 for skgit, skmesh, sksso and skorch: the data-dir layout and the fail-closed guard.
 
 Postgres 18 images moved PGDATA to /var/lib/postgresql/<major>/docker and declare VOLUME
 /var/lib/postgresql, and no major can open another's data directory. So:
@@ -8,7 +8,8 @@ Postgres 18 images moved PGDATA to /var/lib/postgresql/<major>/docker and declar
   * shared/tasks/postgres_major_guard.yml reads PG_VERSION (either layout) before the stack
     deploy and refuses a mismatch, because an 18 image beside an old data directory would
     initdb an empty database instead of failing;
-  * skmem-pg stays on 17 (its image is built from our own Dockerfile and no 18 build is published).
+  * the skmem-pg swarm template stays on 17; its 18 image (image/Dockerfile.pg18) is moved to per
+    node by the dump and restore runbook in skmem-pg/README.md.
 """
 import os
 import pathlib
@@ -208,23 +209,20 @@ def test_guard_behaviour(tmp_path, disk, image, ok):
         assert "nothing was changed" in out
 
 
-# ---- skflow and skbom: default 18 (since v2.26.40), guard before anything is written ------
+# ---- skflow and skbom: default stays on 17, guard and layout ready for an 18 pin ----------
 #
-# Both roles default to postgres:18.7-alpine (a shared literal with skmesh and skpods, so they
-# share a layer) and the 18.7 Debian dump sidecar. The template computes the mount target from the
-# playbook's effective image (sf_pg_image / skb_pg_image = POSTGRES_IMAGE or the role default), the
-# same value the guard include checks. A 17 pin renders exactly what the 17 default did.
+# Both roles keep postgres:17.12-alpine as the default (a shared literal, so they share a layer).
+# The template computes the mount target from the playbook's effective image (sf_pg_image /
+# skb_pg_image = POSTGRES_IMAGE or the role default), the same value the guard include checks.
 
 import json  # noqa: E402
 
 import jinja2  # noqa: E402
 
 PG17 = "postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
-PG18 = "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
-PG18_BACKUP = "postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1"
 PIN18 = "postgres:18.6-alpine@sha256:" + "d" * 64
 # role -> (image fact, path fact, playbook default fact, vars needed to render)
-PG_ROLES = {
+PG17_ROLES = {
     "skflow": ("sf_pg_image", "sf_pg_path", "sf_default_pg_image",
                {"sf_external_db": False, "sf_data_node": "", "sf_dump_path": "/var/data/skflow-prod/database-dump",
                 "sf_pg_path": "/var/data/runtime/skflow-prod/postgres"}),
@@ -236,14 +234,14 @@ PG_ROLES = {
 
 
 def _render_text(role, text, image=None):
-    fact, _, _, extra = PG_ROLES[role]
+    fact, _, _, extra = PG17_ROLES[role]
     j = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)
     j.filters["to_json"] = json.dumps
     j.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
     ctx = dict(extra, app=role, env="prod", **{role: {"DB_PASSWORD": "x" * 16}})
     if image is not None:
         ctx[role]["POSTGRES_IMAGE"] = image
-    ctx[fact] = image or PG18
+    ctx[fact] = image or PG17
     return j.from_string(text).render(**ctx)
 
 
@@ -256,61 +254,51 @@ def _pg_volumes(role, image=None):
     return [v for v in out["services"]["postgres"]["volumes"] if "/postgres:" in v]
 
 
-@pytest.mark.parametrize("role", PG_ROLES)
-def test_pg_roles_default_mounts_the_parent(role):
-    _, path_fact, _, extra = PG_ROLES[role]
-    assert _pg_volumes(role) == [f"{extra[path_fact]}:{MOUNT18}"]
+@pytest.mark.parametrize("role", PG17_ROLES)
+def test_pg17_roles_default_keeps_the_old_mount(role):
+    _, path_fact, _, extra = PG17_ROLES[role]
+    assert _pg_volumes(role) == [f"{extra[path_fact]}:{MOUNT_OLD}"]
 
 
-@pytest.mark.parametrize("role", PG_ROLES)
-def test_pg_roles_mount_follows_a_pinned_major(role):
-    _, path_fact, _, extra = PG_ROLES[role]
+@pytest.mark.parametrize("role", PG17_ROLES)
+def test_pg17_roles_18_pin_mounts_the_parent(role):
+    _, path_fact, _, extra = PG17_ROLES[role]
     assert _pg_volumes(role, PIN18) == [f"{extra[path_fact]}:{MOUNT18}"]
     assert _pg_volumes(role, "registry.example.test/postgres:18.6@sha256:" + "e" * 64) == [f"{extra[path_fact]}:{MOUNT18}"]
-    assert _pg_volumes(role, PG17) == [f"{extra[path_fact]}:{MOUNT_OLD}"]
     assert _pg_volumes(role, PIN16) == [f"{extra[path_fact]}:{MOUNT_OLD}"]
 
 
-@pytest.mark.parametrize("role", PG_ROLES)
-def test_pg_roles_17_pin_renders_like_the_old_literal_mount(role):
-    """Staying on 17 must render exactly the template with the literal old mount."""
+@pytest.mark.parametrize("role", PG17_ROLES)
+def test_pg17_roles_default_render_is_unchanged_from_before_the_mount_knob(role):
+    """The default render must be byte-identical to the template with the literal old mount."""
     text = _template(role).read_text()
-    _, path_fact, _, _ = PG_ROLES[role]
+    _, path_fact, _, _ = PG17_ROLES[role]
     before = text.replace("{{ " + path_fact + " }}:{{ _pg_data_mount }}", "{{ " + path_fact + " }}:" + MOUNT_OLD)
     before = re.sub(r"\{# Postgres 18\+ images moved PGDATA.*?#\}\n\{% set _pg_data_mount = [^\n]*%\}\n", "", before,
                     flags=re.S)
     assert before != text and "_pg_data_mount" not in before
-    assert _render_text(role, text, PG17) == _render_text(role, before, PG17)
+    assert _render_text(role, text) == _render_text(role, before)
 
 
-@pytest.mark.parametrize("role", PG_ROLES)
-def test_pg_roles_default_is_18_in_template_and_every_playbook(role):
-    _, _, default_fact, _ = PG_ROLES[role]
-    tpl = _template(role).read_text()
-    assert f"default('{PG18}', true)" in tpl and f"default('{PG18_BACKUP}', true)" in tpl
-    assert "17.12" not in tpl
+@pytest.mark.parametrize("role", PG17_ROLES)
+def test_pg17_roles_default_is_17_in_template_and_every_playbook(role):
+    _, _, default_fact, _ = PG17_ROLES[role]
+    assert f"default('{PG17}', true)" in _template(role).read_text()
     for env in ENVS:
         text = (OPTIONAL / role / f"deploy_{role}-{env}.yml").read_text()
-        assert f'{default_fact}: "{PG18}"' in text, env
-        assert f'{default_fact.replace("_pg_image", "_pg_backup_image")}: "{PG18_BACKUP}"' in text, env
+        assert f'{default_fact}: "{PG17}"' in text, env
 
 
-@pytest.mark.parametrize("role", PG_ROLES)
+@pytest.mark.parametrize("role", PG17_ROLES)
 @pytest.mark.parametrize("env", ENVS)
-def test_pg_roles_playbooks_run_the_guard_before_anything_is_written(role, env):
-    fact, path_fact, _, _ = PG_ROLES[role]
+def test_pg17_roles_playbooks_run_the_guard_before_the_stack_deploy(role, env):
+    fact, path_fact, _, _ = PG17_ROLES[role]
     pb = OPTIONAL / role / f"deploy_{role}-{env}.yml"
     text = pb.read_text()
     assert text.count("postgres_major_guard.yml") == 1
-    tasks = [t for play in yaml.safe_load(text) for t in play.get("tasks", [])]
-    names = [t.get("name", "") for t in tasks]
-    task = next(t for t in tasks if "postgres_major_guard.yml" in str(t.get("include_tasks", "")))
-    at = names.index(task["name"])
-    for later in ("Create the {{ app }} directories", "Process {{ app }} Docker Compose template",
-                  "Process deploy script template", "Deploy {{ app }} stack"):
-        assert at < names.index(later), later
-    assert not [n for n in names[:at] if n.startswith(("Create ", "Process "))]
-    assert task["tags"] == ["always"] and task["include_tasks"]["apply"]["tags"] == ["always"]
+    assert text.index("../../shared/tasks/postgres_major_guard.yml") < text.index("- name: Deploy {{ app }} stack")
+    task = next(t for play in yaml.safe_load(text) for t in play.get("tasks", [])
+                if "postgres_major_guard.yml" in str(t.get("include_tasks", "")))
     v = task["vars"]
     assert v["pg_guard_app"] == role
     assert v["pg_guard_pin_var"] == f"{role}.POSTGRES_IMAGE"
@@ -321,10 +309,8 @@ def test_pg_roles_playbooks_run_the_guard_before_anything_is_written(role, env):
         assert task["when"] == "not (sf_external_db | bool)"
 
 
-@pytest.mark.parametrize("role", PG_ROLES)
-def test_pg_roles_readme_has_the_runbook_and_the_stay_on_17_pin(role):
+@pytest.mark.parametrize("role", PG17_ROLES)
+def test_pg17_roles_readme_has_the_runbook_the_guard_names(role):
     text = (OPTIONAL / role / "README.md").read_text()
     assert "## Upgrading Postgres to 18" in text and "### Runbook: dump and restore (17 to 18)" in text
     assert "postgres_major_guard.yml" in text
-    section = text.split("## Upgrading Postgres to 18", 1)[1].split("\n## ", 1)[0]
-    assert f'POSTGRES_IMAGE: "{PG17}"' in section

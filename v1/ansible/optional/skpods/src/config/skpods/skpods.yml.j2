@@ -297,7 +297,6 @@ services:
       - PGSSLMODE=verify-full
       - PGSSLROOTCERT=/run/secrets/db-ca.crt
       - PGSSLMINPROTOCOLVERSION=TLSv1.3
-      - PGSSLCERTMODE=disable
 {% endif %}
     volumes:
       - {{ skp_dump_path }}:/dump

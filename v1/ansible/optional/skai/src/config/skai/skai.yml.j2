@@ -114,18 +114,12 @@ services:
         - "traefik.http.services.{{ ska_router }}.loadbalancer.healthcheck.interval=30s"
         - "traefik.http.services.{{ ska_router }}.loadbalancer.healthcheck.timeout=10s"
 
-{# Postgres 18+ images keep the cluster in /var/lib/postgresql/<major>/docker and declare VOLUME
-   /var/lib/postgresql, so for an 18+ DB_IMAGE the data bind mount targets the PARENT (and
-   postgres.env leaves PGDATA to the image); a pinned older image keeps /var/lib/postgresql/data.
-   ska_db_major is the playbook's reading of the image tag, the one the major guard checks. #}
-{% set _pg_data_mount = '/var/lib/postgresql' if (ska_db_major | default(0, true) | int(0)) >= 18 else '/var/lib/postgresql/data' %}
   db:
-    # pgvector on Debian 13 (trixie: OpenSSL 3.5, which the hybrid TLS group needs; bookworm has
-    # 3.0). Default = ska_default_db_image in the playbook.
-    image: {{ skai.DB_IMAGE | default('pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa', true) }}
+    # pgvector on Debian bookworm. Default = ska_default_db_image in the playbook.
+    image: {{ skai.DB_IMAGE | default('pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd', true) }}
     env_file: /var/data/config/skai-{{ env }}/postgres.env
     volumes:
-      - {{ ska_db_path }}:{{ _pg_data_mount }}
+      - {{ ska_db_path }}:/var/lib/postgresql/data
     networks:
       - skai-{{ env }}
     logging: *logging
@@ -160,7 +154,7 @@ services:
 
   db-backup:
     # The same pgvector image (Debian: the dump loop needs bash).
-    image: {{ skai.DB_IMAGE | default('pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa', true) }}
+    image: {{ skai.DB_IMAGE | default('pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd', true) }}
     env_file: /var/data/config/skai-{{ env }}/postgres-backup.env
     environment:
       - PGTEMP=/dump/tmp

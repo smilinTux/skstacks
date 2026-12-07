@@ -16,7 +16,7 @@ This is the ratified provider for the `skflow` capability (see
   vendored or rebuilt: the role runs the unmodified upstream image.
 - **Image.** `ghcr.io/windmill-labs/windmill`, release **`1.882.0`**,
   multi-arch, pinned by the manifest-list digest. Postgres is
-  `postgres:18.7-alpine`, and the dump sidecar uses `postgres:18.7-bookworm` (the
+  `postgres:17.12-alpine`, and the dump sidecar uses `postgres:17.12-bookworm` (the
   Debian variant, because its dump loop needs bash), both by digest. The
   play refuses any of them without `@sha256:`.
 - **Phone-home.** Not audited for this role. After the first login,
@@ -298,33 +298,26 @@ new data directory; never point a newer major at the old data directory
 
 ## Upgrading Postgres to 18
 
-Framework default: `postgres:18.7-alpine` for the server and `postgres:18.7-bookworm` for the dump sidecar
-(both pinned `tag@sha256:digest`). Until this release the default was 17.12. Postgres 18 is the major
-whose `ssl_groups` can offer the hybrid post-quantum key exchange on a database link (see
-[docs/PQC.md](../../../../docs/PQC.md#postgres-majors-and-the-hybrid-key-exchange)). **Postgres 18
-cannot open a 17 data directory, and an upgrade is never automatic.**
+Framework default: `postgres:17.12-alpine` for the server and `postgres:17.12-bookworm` for the dump sidecar
+(both pinned `tag@sha256:digest`). The default stays on 17; moving to 18 is a deliberate, per-instance
+step. **Postgres 18 cannot open a 17 data directory, and an upgrade is never automatic.**
 
-- **Fail-closed guard.** Before any directory, env file, compose file or deploy script is written
-  (tagged `always`), `shared/tasks/postgres_major_guard.yml` reads
+- **Fail-closed guard.** Before the stack deploy, `shared/tasks/postgres_major_guard.yml` reads
   `PG_VERSION` under `<skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres>` and stops the play when the data on disk is another major than
-  `skflow.POSTGRES_IMAGE`. The running stack and its files are left untouched. Fresh installs (no `PG_VERSION`) pass.
-  **Doing nothing is safe**: an existing 17 instance on the new default is refused with a message
-  naming this section, and keeps running 17.
+  `skflow.POSTGRES_IMAGE`. The running stack is left untouched. Fresh installs (no `PG_VERSION`) pass.
 - **Data layout.** 18+ images keep the cluster in `/var/lib/postgresql/<major>/docker` and declare
   `VOLUME /var/lib/postgresql`, so for an 18+ `POSTGRES_IMAGE` the compose file mounts the data
-  directory at `/var/lib/postgresql`; a 17 or older image keeps `/var/lib/postgresql/data` (a 17 pin
-  renders exactly what the previous default did). Never mount `/var/lib/postgresql/data` under an 18 image: the real data would
+  directory at `/var/lib/postgresql`; a 17 or older image keeps `/var/lib/postgresql/data` (the default
+  render is unchanged). Never mount `/var/lib/postgresql/data` under an 18 image: the real data would
   land on an anonymous volume.
-- **To stay on 17** (for now), pin both knobs to the previous defaults:
+- **Move to 18 by dump and restore only**, then pin both knobs to 18 images (the sidecar stays the
+  Debian variant, it needs bash):
 
   ```yaml
   skflow:
-    POSTGRES_IMAGE: "postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
-    POSTGRES_BACKUP_IMAGE: "postgres:17.12-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b"
+    POSTGRES_IMAGE: "postgres:18.<x>-alpine@sha256:<digest>"
+    POSTGRES_BACKUP_IMAGE: "postgres:18.<x>@sha256:<digest>"   # same major as the server
   ```
-
-- **Move to 18 by dump and restore only** (below). The sidecar stays the Debian variant (it needs
-  bash) and its major must match the server's.
 
 ### Runbook: dump and restore (17 to 18)
 
@@ -336,7 +329,7 @@ All commands run on the swarm manager (with `DATA_NODE` set, run the `mv`/`mkdir
    and check the file ends with `PostgreSQL database cluster dump complete`. It holds password hashes: keep it `0600`.
 2. **Stop the stack and move the old data aside** (the rollback copy): `docker stack rm <stack>`,
    `mv <skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres> <skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres>.pg17`, `mkdir -p <skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres> && chown 70:70 <skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres>` (uid 70 = `postgres` in the alpine image).
-3. **Remove the 17 pins** of `POSTGRES_IMAGE` and `POSTGRES_BACKUP_IMAGE` (the defaults are 18) and deploy. The guard sees an empty
+3. **Pin** `POSTGRES_IMAGE` and `POSTGRES_BACKUP_IMAGE` to 18 as above and deploy. The guard sees an empty
    directory and passes; the 18 image initialises `<skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres>/18/docker`. Wait for `postgres` to be healthy.
 4. **Stop the app again, drop the fresh database, restore and verify.** Step 3 started Windmill, which
    migrated the empty 18 cluster, and the backup sidecar could dump that empty database, so first
@@ -348,7 +341,7 @@ All commands run on the swarm manager (with `DATA_NODE` set, run the `mv`/`mkdir
 5. **Clean up** after a few days of good operation: remove `<skflow.POSTGRES_PATH, default /var/data/runtime/skflow-<env>/postgres>.pg17` and the dump file.
 
 **Rollback.** `docker stack rm <stack>`, move the new directory aside, move `.pg17` back, pin both knobs
-to the 17 images above, redeploy. A deploy run before step 2 is stopped by the guard with a message naming this
+to the 17 images, redeploy. A deploy run before step 2 is stopped by the guard with a message naming this
 section: that is intended, not a fault.
 
 ## Deployment
@@ -379,8 +372,8 @@ skflow:
   CLOUDFLARED: false                        # true: default host is under DOMAIN, not CLUSTERNAME.DOMAIN
   HOSTNAME: ""                              # public host; default skflow[-dev|-staging].<base domain>
   WINDMILL_IMAGE: ""                        # default ghcr.io/windmill-labs/windmill:1.882.0@sha256:...; must carry @sha256:
-  POSTGRES_IMAGE: ""                        # default postgres:18.7-alpine@sha256:...; must carry @sha256:
-  POSTGRES_BACKUP_IMAGE: ""                 # dump sidecar, default postgres:18.7-bookworm@sha256:... (Debian, needs bash); must carry @sha256:
+  POSTGRES_IMAGE: ""                        # default postgres:17.12-alpine@sha256:...; must carry @sha256:
+  POSTGRES_BACKUP_IMAGE: ""                 # dump sidecar, default postgres:17.12-bookworm@sha256:... (Debian, needs bash); must carry @sha256:
   DATABASE_URL: ""                          # external Postgres instead of the stack's own; then no postgres/backup services. Secret.
   SUPERADMIN_SECRET: ""                     # Windmill SUPERADMIN_SECRET bearer token, 32+ chars when set. Secret.
   COOKIE_DOMAIN: ""                         # Windmill COOKIE_DOMAIN; unset = the browser's origin

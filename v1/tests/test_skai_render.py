@@ -57,8 +57,7 @@ def test_default_images_are_digest_pinned_and_equal_everywhere():
         assert len(pins) == 1, (var, pins)
         pin = pins.pop()
         assert pin.startswith(needle) and re.search(r":[^:@]*[0-9][^:@]*@sha256:[0-9a-f]{64}$", pin)
-    # Debian 13: OpenSSL 3.5, which the hybrid TLS group needs (bookworm ships 3.0).
-    assert "-pg18-trixie@" in re.findall(r'ska_default_db_image: "([^"]+)"', (ROLE / "deploy_skai-prod.yml").read_text())[0]
+    assert "-bookworm@" in re.findall(r'ska_default_db_image: "([^"]+)"', (ROLE / "deploy_skai-prod.yml").read_text())[0]
 
 
 @pytest.mark.parametrize("env", ["dev", "staging"])
@@ -216,11 +215,10 @@ def test_db_and_backup(base_out):
     doc = compose(base_out)
     db = doc["services"]["db"]
     assert db["deploy"]["update_config"]["order"] == "stop-first"
-    assert db["volumes"] == ["/var/data/skai-prod/postgres:/var/lib/postgresql"]
+    assert db["volumes"] == ["/var/data/skai-prod/postgres:/var/lib/postgresql/data"]
     assert "pg_dumpall -h db" in "\n".join(doc["services"]["db-backup"]["entrypoint"])
     pg = rs.env_file(cfg(base_out) / "postgres.env")
     assert pg["POSTGRES_PASSWORD"] == BASE["DB_PASSWORD"] and pg["POSTGRES_USER"] == "skai"
-    assert "PGDATA" not in pg  # 18: the image's own /var/lib/postgresql/18/docker
 
 
 @pytest.mark.parametrize("vault,needle", [

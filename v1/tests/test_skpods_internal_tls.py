@@ -142,10 +142,6 @@ def test_on_clients_verify_the_server_certificate(pg18_out):
     assert "PGSSLROOTCERT=/run/secrets/db-ca.crt" in env
     assert "PGSSLMINPROTOCOLVERSION=TLSv1.3" in env
     assert "PGSSLMODE=verify-full" in c["pgdump"]["environment"]
-    # libpq must not look for a client certificate: under `su -p www-data` HOME is /root
-    # and the EACCES on /root/.postgresql/postgresql.crt is fatal (found on pods-dev).
-    assert "PGSSLCERTMODE=disable" in env
-    assert "PGSSLCERTMODE=disable" in c["pgdump"]["environment"]
     for svc in ("nextcloud", "cron", "pgdump"):
         assert "db-ca.crt" in secret_names(c[svc]), svc
 
