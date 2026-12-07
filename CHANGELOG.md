@@ -4,7 +4,7 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
-## Unreleased (v2.26.43)
+## skstacks-v2.26.43 - 2026-12-07
 
 ### skflow, skbom, skai: Postgres 18 by default; the major guard reads pgvector tags and skai's layout
 
