@@ -47,15 +47,15 @@
     service_type: optional
     # Dependency-Track 4.14.7 (the latest 4.x stable release at the time
     # this role was written; v5 exists but is a separate major line, see
-    # README.md "Upstream, license and image"), Postgres 17.12-alpine (the
+    # README.md "Upstream, license and image"), Postgres 18.7-alpine (the
     # same literal skflow's own default uses) and (for the bash dump loop)
-    # Postgres 17.12 Debian, all multi-arch manifest-list digests. The
+    # Postgres 18.7 Debian, all multi-arch manifest-list digests. The
     # compose template writes the same literals so v1/scripts/list_images.py
     # sees the pins; test_skbom_render.py keeps the two equal.
     skb_default_apiserver_image: "dependencytrack/apiserver:4.14.7@sha256:a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e"
     skb_default_frontend_image: "dependencytrack/frontend:4.14.7@sha256:3ca8ca16bce633525a12b535803cc046a0870dfb6ea0c78904e9b130534bf696"
-    skb_default_pg_image: "postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
-    skb_default_pg_backup_image: "postgres:17.12-bookworm@sha256:837bed18782820fe967067cb5328b02b0d9992c1be9a37ee0c9c492cfc03af3b"
+    skb_default_pg_image: "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+    skb_default_pg_backup_image: "postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1"
     # Ecosystems the OSV source mirrors (google.osv.enabled). Covers what Trivy
     # reports for container images; override with skbom.OSV_ECOSYSTEMS.
     skb_default_osv_ecosystems: "Go;npm;PyPI;Maven;crates.io;Alpine;Debian;Ubuntu;NuGet;Packagist;RubyGems;Wolfi"
@@ -218,6 +218,24 @@
       debug:
         msg: Running SKStacks deploy {{ app }} scripts...
 
+    - name: Refuse a Postgres data directory from another major (fail closed, before anything is written)
+      # Reads PG_VERSION in either layout (pre-18 flat, 18+ <major>/docker)
+      # and refuses an image that cannot open it in place. Runs before the
+      # directories, env files, compose file and deploy script, so a refused
+      # deploy leaves the running stack and its files untouched; tagged
+      # always, so no tag selection renders past it.
+      include_tasks:
+        file: ../../shared/tasks/postgres_major_guard.yml
+        apply:
+          tags: [always]
+      vars:
+        pg_guard_app: skbom
+        pg_guard_image: "{{ skb_pg_image }}"
+        pg_guard_data_path: "{{ skb_pg_path }}"
+        pg_guard_pin_var: skbom.POSTGRES_IMAGE
+        pg_guard_node: "{{ skb_data_node if not (skb_pg_path | default('', true)).startswith('/var/data/') else '' }}"
+      tags: [always]
+
     - name: Create the {{ app }} directories
       file:
         path: "{{ item }}"
@@ -320,25 +338,6 @@
     - name: Ensure overlay networks exist from app_networks variable
       include_tasks: ../../shared/tasks/create_networks.yml
       tags: [networks]
-
-    - name: Refuse a Postgres data directory from another major (fail closed, before the deploy)
-      # Reads PG_VERSION in either layout (pre-18 flat, 18+ <major>/docker)
-      # and refuses an image that cannot open it in place.
-      include_tasks:
-        file: ../../shared/tasks/postgres_major_guard.yml
-        apply:
-          tags:
-            - deploy
-            - postgres-major
-      vars:
-        pg_guard_app: skbom
-        pg_guard_image: "{{ skb_pg_image }}"
-        pg_guard_data_path: "{{ skb_pg_path }}"
-        pg_guard_pin_var: skbom.POSTGRES_IMAGE
-        pg_guard_node: "{{ skb_data_node if not (skb_pg_path | default('', true)).startswith('/var/data/') else '' }}"
-      tags:
-        - deploy
-        - postgres-major
 
     - name: Pre-pull the stack images (a registry refusal must not take a running service down)
       include_tasks:
