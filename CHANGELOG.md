@@ -4,6 +4,26 @@ All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATC
 Each entry says what an instance must do, if anything.
 
 
+## Unreleased (v2.26.45)
+
+### skmem-pg: Postgres 18 image variant, with a dump and restore runbook
+
+- New `v1/ansible/optional/skmem-pg/image/Dockerfile.pg18` (`pgvector/pgvector:0.8.7-pg18-bookworm`
+  by digest, ParadeDB pg_search 0.24.0 PG18 deb, Apache AGE `PG18/v1.7.0-rc0` checked against its
+  commit) and `docker-compose.pg18.yml` (own volume `skmem_pgdata18`, mounted at
+  `/var/lib/postgresql` as 18 images require). The 17 `Dockerfile` and `docker-compose.yml` are
+  unchanged and still build. Extension versions match the 17 image, so a dump and restore lands on
+  the versions it left.
+- New `skmem-pg/README.md`: images, local run, and "Upgrading Postgres to 18" with the dump and
+  restore runbook, including the AGE graph registry oid repair that `pg_restore` needs and the
+  checks to run before writers come back. Expect the GENERATED `tsv` columns to change: Postgres 18
+  ships a newer Snowball English stemmer (`adding` now stems to `add`), so a restore recomputes them.
+  Run the 18 container with `--shm-size` of a few GB, or the parallel HNSW builds fail on Docker's
+  64 MB `/dev/shm`.
+- The swarm stack template stays on the 17 image; `docs/PQC.md` now says an 18 build exists.
+- **Instance action**: none required. A node running skmem-pg on 17 moves by the runbook, never by
+  pointing the 18 image at its 17 volume.
+
 ## skstacks-v2.26.44 - 2026-12-07
 
 ### skpods: DB_TLS no longer stops Nextcloud from starting (`PGSSLCERTMODE=disable`)
