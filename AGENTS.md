@@ -81,6 +81,9 @@ environment variables, memory or an earlier session.
 - **For `direct`:** the public address (or `auto`).
 - **How you are connected to the machine** (SSH over the public address, over the tailnet, or a
   console), before the firewall step, and whether `ssh.tailnet_only` is wanted.
+- **That the machine meets the requirements** in the "Requirements" section of
+  [docs/starter-estate/QUICKSTART.md](./docs/starter-estate/QUICKSTART.md#requirements) (CPUs, RAM,
+  free disk, architecture, OS). Read the numbers to the human and confirm the machine before `init`.
 - **That the machine is disposable or at least not running other Docker workloads.**
 - **Who writes the answers file:** you do, from `templates/config-repo/starter/answers.yml.example`
   copied to `/root/answers.yml`, filled with the human's choices and file paths only, never

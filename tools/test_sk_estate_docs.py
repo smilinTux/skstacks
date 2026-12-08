@@ -553,6 +553,46 @@ def test_the_quickstart_keeps_its_placeholder_and_honest_sections(quickstart):
         assert profile in quickstart
 
 
+# ---- the hardware requirements ----------------------------------------------------
+
+REQUIREMENTS = ROOT / "docs" / "starter-estate" / "REQUIREMENTS.md"
+
+
+def requirements_table(text: str) -> dict[str, tuple[float, float]]:
+    """The quickstart's "Requirements" table as {row label: (minimum, recommended)}."""
+    start = text.index("\n## Requirements\n")
+    nxt = re.search(r"^## ", text[start + 5:], re.M)
+    section = text[start:start + 5 + nxt.start()] if nxt else text[start:]
+    rows: dict[str, tuple[float, float]] = {}
+    for line in section.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 3 and re.fullmatch(r"\d+(\.\d+)?", cells[1]) and re.fullmatch(r"\d+(\.\d+)?", cells[2]):
+            rows[cells[0]] = (float(cells[1]), float(cells[2]))
+    return rows
+
+
+def test_documented_requirements_equal_the_preflight_thresholds(quickstart):
+    """The doc's minimum is where preflight refuses, its recommended value is where it warns."""
+    rows = requirements_table(quickstart)
+    assert set(rows) == {"CPUs", "RAM, GiB", "Free disk on `/var/data`, GiB"}
+    for label, limits in (("CPUs", preflight.CPUS), ("RAM, GiB", preflight.RAM_GIB),
+                          ("Free disk on `/var/data`, GiB", preflight.DISK_GIB)):
+        minimum, recommended = rows[label]
+        warn_below, fail_below = limits
+        assert (minimum, recommended) == (fail_below, warn_below), label
+
+
+def test_requirements_page_is_linked_and_plain():
+    text = REQUIREMENTS.read_text()
+    assert "REQUIREMENTS.md" in QUICKSTART.read_text()
+    assert "#requirements" in (ROOT / "README.md").read_text()
+    assert "Requirements" in runbook_section(AGENTS.read_text())
+    assert "not measured" in text.lower()
+    assert not re.search("[\u2013\u2014]", text)
+    assert check_text(text) == []
+    assert stray_addresses(text) == [] and tailnet_hits(text) == []
+
+
 # ---- the Tailscale guide ---------------------------------------------------------
 
 TAILSCALE_GUIDE = ROOT / "docs" / "starter-estate" / "TAILSCALE.md"
