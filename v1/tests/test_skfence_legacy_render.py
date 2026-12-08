@@ -110,6 +110,25 @@ def test_fixture_holds_exactly_the_changed_templates():
         assert (CFG / name).is_file(), name
 
 
+# The Traefik socket proxy became read-only (POST 0, only the sections the swarm provider calls).
+SOCKET_PROXY_DIFF = [
+    "+      # Read-only: Traefik only reads Swarm state. Only the sections its providers call",
+    "+      # are on (swarm provider polls, so EVENTS is off); VERSION is on by default in the proxy image.",
+    "+      POST: 0",
+    "+      EVENTS: 0",
+    "-      CONTAINERS: 1",
+    "-      CONFIGS: 1",
+    "-      SECRETS: 1",
+    "-      VOLUMES: 1",
+    "-      SWARM: 1",
+    "-      INFO: 1",
+    "-      IMAGES: 1",
+    "-      POST: 1",
+    "+      NETWORKS: 1",
+    "-      NETWORKS: 1",
+]
+
+
 @pytest.mark.parametrize("name", TEMPLATES)
 @pytest.mark.parametrize("env", ["dev", "staging", "prod"])
 def test_no_new_knob_renders_byte_identical_to_the_frozen_templates(name, env):
@@ -171,10 +190,13 @@ def test_the_intended_change_is_exactly_the_dashboard_gate(env):
     for knobs in ({}, {"DASHBOARD_AUTH_HASH": "admin:$2y$05$fakefakefakefakefakefake"}):
         s_old = _render(LEGACY / "skfence.yml.j2", env, knobs)
         s_new = _render(CFG / "skfence.yml.j2", env, knobs)
-        assert _diff(s_old, s_new) == [
+        d = _diff(s_old, s_new)
+        assert d[:2] == [
             "-#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty disables dashboard auth)",
             "+#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty: LAN-only dashboard)",
         ], knobs
+        # difflib orders the moved NETWORKS line by position; compare the rest as a set
+        assert sorted(d[2:]) == sorted(SOCKET_PROXY_DIFF), knobs
 
 
 @pytest.mark.parametrize("name", TEMPLATES)

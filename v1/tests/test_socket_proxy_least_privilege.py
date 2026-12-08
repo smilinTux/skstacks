@@ -78,6 +78,8 @@ def test_traefik_proxy_is_read_only_and_minimal(which, expected, env):
     assert e.get("POST") == "0", e
     assert not (_on(e) & OFF_ALWAYS), e
     assert _on(e) == expected, e
+    # the swarm provider polls and never calls /events; the docker provider (skfenceha) does
+    assert e.get("EVENTS") == ("0" if which == "skfence" else None), e
 
 
 @pytest.mark.parametrize("env", ENVS)
@@ -97,6 +99,8 @@ def test_skfenceha_error_pages_has_its_own_read_only_proxy(env):
     assert len(nets) == 1
     sharing = [n for n, s in svcs.items() if nets & set(s.get("networks") or [])]
     assert sorted(sharing) == sorted([host, "error-pages"]), sharing
+    # no raw Docker socket: everything goes through the proxy over HTTP
+    assert not any("docker.sock" in str(v) for v in ep.get("volumes") or []), ep.get("volumes")
     # Traefik's proxy network is no longer joined by error-pages
     traefik_nets = set(svcs["socket-proxy"]["networks"])
     assert not (traefik_nets & set(ep["networks"]))
@@ -138,8 +142,18 @@ def test_skport_proxy_keeps_main_flags_on_a_private_network(env):
 
 
 @pytest.mark.parametrize("env", ENVS)
-def test_skport_docker_host_points_at_its_own_proxy(env):
-    e = jinja2.Environment(undefined=jinja2.StrictUndefined)
-    out = e.from_string((SKPORT / "skport.env.j2").read_text()).render(env=env, skport={})
-    line = next(l for l in out.splitlines() if l.startswith("DOCKER_HOST="))
-    assert line == "DOCKER_HOST=tcp://socket-proxy:2375"
+def test_portainer_is_pointed_at_its_own_proxy_with_dash_h(env):
+    # Portainer reads its endpoint from -H, not DOCKER_HOST.
+    svcs = _services("skport", env)
+    assert svcs["portainer"]["command"] == ["-H", "tcp://socket-proxy:2375"]
+    text = (SKPORT / "skport.env.j2").read_text()
+    assert not any(l.startswith("DOCKER_HOST") for l in text.splitlines())
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_subnet_override_knobs(env):
+    doc = _render(SKPORT / "skport.yml.j2", "skport", env, skport={"DOCKER_API_SUBNET": "172.16.99.0/28"})
+    assert doc["networks"]["docker-api"]["ipam"]["config"][0]["subnet"] == "172.16.99.0/28"
+    ha = _render(CORE / "skfenceha/src/config/skfenceha/skfenceha.yml.j2", "skfenceha", env,
+                 skfenceha={"ACME_ENABLED": False, "ERROR_PAGES_DOCKER_SUBNET": "172.16.99.16/28"})
+    assert ha["networks"]["error-pages-docker"]["ipam"]["config"][0]["subnet"] == "172.16.99.16/28"

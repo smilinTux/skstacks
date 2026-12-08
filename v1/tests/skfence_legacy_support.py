@@ -48,6 +48,25 @@ OLD_ROUTER_LINE = "        - dashboard-chain@file\n"
 NEW_ROUTER_LINES = OLD_ROUTER_LINE + "        - traefikAuth@file\n"
 
 
+# The Traefik socket proxy became read-only: the frozen stack file still carries the
+# old broad block (POST 1 and every section), swapped here for the new one.
+OLD_PROXY_ENV = (
+    "    environment:\n"
+    "      API_VERSION: 1.44\n"
+    "      CONTAINERS: 1\n      SERVICES: 1\n      TASKS: 1\n      NODES: 1\n      NETWORKS: 1\n"
+    "      CONFIGS: 1\n      SECRETS: 1\n      VOLUMES: 1\n      SWARM: 1\n      INFO: 1\n"
+    "      IMAGES: 1\n      POST: 1\n"
+)
+NEW_PROXY_ENV = (
+    "    environment:\n"
+    "      API_VERSION: 1.44\n"
+    "      # Read-only: Traefik only reads Swarm state. Only the sections its providers call\n"
+    "      # are on (swarm provider polls, so EVENTS is off); VERSION is on by default in the proxy image.\n"
+    "      POST: 0\n      EVENTS: 0\n"
+    "      SERVICES: 1\n      TASKS: 1\n      NETWORKS: 1\n      NODES: 1\n"
+)
+
+
 def no_hash(skfence):
     return skfence.get("DASHBOARD_AUTH_HASH", "") == ""
 
@@ -56,7 +75,8 @@ def intended_render(name, old_text, skfence):
     """The frozen render of `name` with the v2.26.40 dashboard change applied."""
     if name == "skfence.yml.j2":
         assert old_text.count(OLD_STACK_COMMENT) == 1, "the frozen stack file lost its hash comment"
-        return old_text.replace(OLD_STACK_COMMENT, NEW_STACK_COMMENT)
+        assert old_text.count(OLD_PROXY_ENV) == 1, "the frozen stack file lost its socket-proxy env block"
+        return old_text.replace(OLD_STACK_COMMENT, NEW_STACK_COMMENT).replace(OLD_PROXY_ENV, NEW_PROXY_ENV)
     if not no_hash(skfence):
         return old_text
     if name == "dynamic-middlewares.yml.j2":

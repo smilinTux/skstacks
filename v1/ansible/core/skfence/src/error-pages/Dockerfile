@@ -1,10 +1,10 @@
 FROM python:3.15-slim
 
-# Note: Docker CLI not needed - we mount /var/run/docker.sock and use subprocess
-# Docker socket is mounted at runtime for Docker API access
+# Note: no Docker client library or socket mount: cluster information is read
+# over HTTP from the read-only Docker API proxy named by SOCKET_PROXY_URL
 
 # Install Python dependencies
-RUN pip install --no-cache-dir psutil docker
+RUN pip install --no-cache-dir psutil
 
 # Create app directory
 WORKDIR /app

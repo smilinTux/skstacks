@@ -3,6 +3,9 @@ version: '3.8'
 services:
   portainer:
     image: portainer/portainer-ce:2.45.3
+    # Portainer takes its Docker endpoint from -H (not from DOCKER_HOST), and only
+    # when no environment is registered yet. See README.md "Security".
+    command: ["-H", "tcp://socket-proxy:2375"]
     env_file:
       - /var/data/config/skport-staging/skport.env
     volumes:
@@ -11,8 +14,8 @@ services:
       - /var/data/skport-staging/data:/data
       - /etc/localtime:/etc/localtime:ro
       # No Docker socket bind mount: Docker access goes through this
-      # stack's own socket-proxy service via DOCKER_HOST (see skport.env.j2
-      # and README.md "Security").
+      # stack's own socket-proxy service (see the command above and
+      # README.md "Security").
     networks:
       - cloud-public-staging
       - docker-api

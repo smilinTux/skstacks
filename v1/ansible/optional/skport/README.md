@@ -6,7 +6,7 @@ Portainer CE, a web UI for managing this Docker Swarm cluster.
 
 SKPort deploys Portainer Community Edition as a single-replica service
 constrained to a manager node. It never mounts `/var/run/docker.sock`
-directly: it reaches the Swarm API over `DOCKER_HOST` through the
+directly: it reaches the Swarm API (endpoint passed with `-H`) through the
 `socket-proxy` service in its own stack (`skport-<env>_socket-proxy`). That
 proxy has the access Portainer needs to manage the cluster, sits on a private
 internal overlay network (`skport-<env>_docker-api`) that only Portainer and
@@ -63,12 +63,21 @@ skport:
 `portainer_version` defaults to `2.45.4@sha256:18616fff...` (Portainer CE, the tag pinned to its multi-arch index digest; bump deliberately), the
 tag, so a fresh deploy never pulls a moving `:latest` image.
 
+## Upgrading an existing install
+
+Portainer keeps its environment URL in its own database and uses `-H` only when
+no environment exists yet. An install that registered the old shared proxy
+(`tcp://tasks.<skfence|skfenceha>-<env>_socket-proxy:2375`) must be pointed at the
+new one after the skport redeploy: in Portainer, Environments, set the local
+environment URL to `tcp://socket-proxy:2375`. Installs that already use
+`tcp://socket-proxy:2375` keep working, and fresh installs get it from `-H`.
+
 ## Networks
 
 | Network | Purpose |
 |---|---|
 | `cloud-public-<env>` | Traefik ingress (framework-shared subnet) |
-| `skport-<env>_docker-api` | Private internal network between Portainer and its socket-proxy, created by the stack deploy (pinned subnet) |
+| `skport-<env>_docker-api` | Private internal network between Portainer and its socket-proxy, created by the stack deploy (pinned subnet, override with `skport.DOCKER_API_SUBNET`) |
 | `skport-<env>` | Service-local overlay, allocated from the reserved `172.16.250.0/24`-`172.16.254.0/24` band |
 
 ## Verification

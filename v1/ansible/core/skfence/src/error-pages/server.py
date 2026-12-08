@@ -33,13 +33,6 @@ import psutil
 import urllib.request
 import urllib.error
 
-# Try to import docker library, fallback to HTTP requests if not available
-try:
-    import docker
-    DOCKER_AVAILABLE = True
-except ImportError:
-    DOCKER_AVAILABLE = False
-
 # Docker Socket Proxy Configuration
 def get_socket_proxy_url():
     """Get the docker-socket-proxy URL based on environment"""

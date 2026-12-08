@@ -121,8 +121,9 @@ services:
     environment:
       API_VERSION: 1.44
       # Read-only: Traefik only reads Swarm state. Only the sections its providers call
-      # are on (swarm provider); VERSION and EVENTS are on by default in the proxy image.
+      # are on (swarm provider polls, so EVENTS is off); VERSION is on by default in the proxy image.
       POST: 0
+      EVENTS: 0
       SERVICES: 1
       TASKS: 1
       NETWORKS: 1

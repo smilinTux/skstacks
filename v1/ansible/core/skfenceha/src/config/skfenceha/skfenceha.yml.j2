@@ -301,8 +301,6 @@ services:
     networks:
       - cloud-public-{{ env }}
       - error-pages-docker
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
 
   traefik-certs-dumper:
     # Dumps the ACME master's acme.json into PEM files other services can
@@ -446,7 +444,7 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: {{ _error_pages_api_subnet.get(env, '172.16.209.112/28') }}
+        - subnet: {{ skfenceha.ERROR_PAGES_DOCKER_SUBNET | default(_error_pages_api_subnet.get(env, '172.16.209.112/28'), true) }}
   cloud-edge-{{ env }}:
     external: true
   cloud-public-{{ env }}:

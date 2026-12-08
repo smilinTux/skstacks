@@ -66,7 +66,7 @@ tag yet.
 | [skpatch-hosts](#skpatch-hosts) | optional | Linux update/patch dashboard (SSH, holds a key per estate); host half of the [skpatch program](./skpatch-program.md) | linux-update-dashboard `2026.11.6` (upstream, digest-pinned) | skfence or skfenceha; sksso for default `AUTH_MODE: sso` | `skpatch-hosts[-env].<cluster>.<domain>` | `skpatch-hosts-<env>/data` | `LUDASH_ENCRYPTION_KEY`, `SSH_PUBLIC_KEY` (provisioning) | `AUTH_MODE` (sso), `ALLOW_ACTIONS` (false, enforced by `provision_skpatch_hosts_nodes.yml`, not this deploy), `DATA_NODE` (floating) | pending |
 | [skpdf](#skpdf) | optional | Stirling-PDF toolkit | Stirling-PDF `3.5.0` | sksso (forward auth by default, `SSO_MIDDLEWARE: none` opts out) | `skpdf[-env].<cluster>.<domain>` | `skpdf-<env>/{trainingData,customFiles}` | `CLUSTERNAME`, `DOMAIN`; `SECURITY_INITIAL_PASSWORD` if login on | `SECURITY_ENABLELOGIN` (false) | v2.13.0 |
 | [skpeek](#skpeek) | optional | SearXNG metasearch engine | SearXNG (digest-pinned) + Valkey `8-alpine` | sksso (forward auth by default, `SSO_MIDDLEWARE: none` opts out) | `skpeek[-env].<cluster>.<domain>` | `skpeek-<env>/etc` | `SECRET_KEY` | none notable | v2.16.0 |
-| [skport](#skport) | optional | Portainer CE (Swarm web UI) | Portainer CE `2.45.4` | skfence or skfenceha (socket-proxy) | `skport[-env].<cluster>.<domain>` | `skport-<env>/data` | `CLUSTERNAME`, `DOMAIN` | none (no baked admin password) | v2.19.0 |
+| [skport](#skport) | optional | Portainer CE (Swarm web UI) | Portainer CE `2.45.4` | none (its own socket-proxy in the stack) | `skport[-env].<cluster>.<domain>` | `skport-<env>/data` | `CLUSTERNAME`, `DOMAIN` | none (no baked admin password) | v2.19.0 |
 | [skpods](#skpods) | optional | Solid pod hosting (WebID + storage per user); engine `nextcloud`: a slim standalone Nextcloud with only the Solid app | instance-built engine image (official Nextcloud + Solid app, digest-pinned), Postgres `17.7`, Redis `8.10.3` | skfence or skfenceha | `pods[-env].<cluster>.<domain>` | `skpods-<env>/{html,config,data}`, `runtime/skpods-<env>/{postgres,redis}` | `NEXTCLOUD_IMAGE`, `ADMIN_PASSWORD`, `DB_PASSWORD` | `ENGINE` (nextcloud), `INGRESS_NETWORK`, `REGISTRY_LOGIN`, `SEED_USERS`, `DATA_NODE` (floating) | pending |
 | [skpulse](#skpulse) | optional | Uptime Kuma status monitoring | Uptime Kuma `2.5.5` | sksso (Authentik forward auth, `AUTH_MODE: sso`, the default) | `skpulse[-env].<cluster>.<domain>` | `skpulse-<env>/uptime-kuma` | `CLUSTERNAME`, `DOMAIN` | `AUTH_MODE` (sso/local), `SSO_MIDDLEWARE`, `METRICS_BYPASS_SSO`, manual `discover-traefik-frontends.sh` helper | v2.16.0 (AUTH_MODE: v2.26.11) |
 | [skreg](#skreg) | optional | Docker Registry v2 | `registry:2` (floating) | none | `:5000` (no Traefik/TLS) | `skreg-<env>/data` | `vault_skreg_registry_http_secret` | none | v2.14.0 |
@@ -1288,9 +1288,10 @@ match this service's own `deploy_skpeek-<env>.yml` allocation exactly.
 
 Portainer CE, a web UI for the Swarm cluster itself.
 
-**Prerequisites**: skfence or skfenceha already deployed (skport reaches the
-Swarm API through the existing socket-proxy service, never a direct
-`docker.sock` mount).
+**Prerequisites**: none beyond the swarm. skport reaches the Swarm API through
+a socket-proxy service in its own stack (private internal network, never a
+direct `docker.sock` mount in Portainer), so it does not depend on which edge
+stack is deployed.
 
 **Minimal vault snippet**:
 
