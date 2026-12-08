@@ -22,12 +22,13 @@ recommended value and refuses below the minimum.
 | | Minimum (preflight refuses below) | Recommended (preflight warns below) |
 |---|---|---|
 | CPUs | 2 | 4 |
-| RAM, GiB | 3 | 4 |
+| RAM, GiB | 3 | 3.5 |
 | Free disk on `/var/data`, GiB | 10 | 20 |
 
 - **RAM** is the total the kernel reports, which is a little under the size a hosting plan
-  advertises. A machine sold as 4 GiB can show the low-memory warning. The warning does not
-  stop anything.
+  advertises, so the warning sits at 3.5 GiB and a machine sold as 4 GiB normally passes. Buy at least
+  4 GiB for the starter estate alone, and 8 GiB once you add apps of your own (see
+  [REQUIREMENTS.md](./REQUIREMENTS.md)). The warning does not stop anything.
 - **Disk:** the starter estate itself takes about 5 GiB (Docker 4.9 to 5.0 GiB, `/var/data`
   92 MiB, after the first `up`). The free-disk figures leave room for image updates and growth.
 - **Architecture:** `x86_64` or `aarch64` (the tool's check). The lab ran `x86_64` only.

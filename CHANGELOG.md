@@ -12,8 +12,10 @@ Each entry says what an instance must do, if anything.
   `docs/starter-estate/REQUIREMENTS.md` with per-service RAM and disk, the cost of the example
   apps, growth notes and a list of what was not measured. Numbers come from two clean lab runs on
   one virtual machine; the "Footprint" section now points there.
-- The preflight thresholds are unchanged (warn below 4 CPUs, 4 GiB, 20 GiB; refuse below 2 CPUs,
-  3 GiB, 10 GiB). The measured peak was about 1.7 to 1.8 GiB held by programs and about 5 GiB of
+- The RAM warning in preflight moves from 4 GiB to 3.5 GiB, because the kernel reports a little
+  less than the size a "4 GiB" machine is sold as, so such a machine no longer warns. The other
+  thresholds are unchanged (warn below 4 CPUs and 20 GiB free; refuse below 2 CPUs, 3 GiB and
+  10 GiB). REQUIREMENTS.md recommends 8 GiB of RAM once you add apps. The measured peak was about 1.7 to 1.8 GiB held by programs and about 5 GiB of
   disk, so the refuse levels keep headroom. A new test in `tools/test_sk_estate_docs.py` reads the
   documented table and fails if it differs from `preflight.CPUS`, `RAM_GIB` and `DISK_GIB`.
 - The README and the agent runbook in `AGENTS.md` point to the section; an agent confirms the

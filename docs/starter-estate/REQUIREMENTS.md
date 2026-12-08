@@ -132,6 +132,11 @@ then added two more (one public, one private).
   came from the other services settling (in R2, the gate's worker went from 303.5 to
   435.8 MiB at that point, and was back at 323.6 MiB after the reboot).
 
+**Recommended once you add apps: 8 GiB of RAM.** This is guidance, not a measurement: the
+starter estate alone held at most about 1.8 GiB, and a real app (and often its database) can
+easily need several GiB more. Preflight checks only the starter estate's own floor (refuse
+below 3 GiB, warn below 3.5 GiB), so it will not warn you about the apps you plan to add.
+
 Not measured, so do not size from this page: any real application, a database for your own
 app, the real Cloudflare connector, Tailscale's own footprint (it is inside the whole-machine
 figures, not separated), any optional stack outside the starter set, and `doctor` running.

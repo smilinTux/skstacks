@@ -199,7 +199,7 @@ check ends `pass`, `warn`, `fail` or `skip`; `warn` never fails the run.
 | Id | What it checks |
 |---|---|
 | `os.supported`, `arch.supported`, `python.version`, `host.root` | Ubuntu 24.04 or Debian 13, x86_64 or aarch64, Python 3.12 or later, running as root |
-| `cpu.count`, `ram.total`, `disk.free` | warn below 4 CPUs, 4 GiB, 20 GiB free; fail below 2 CPUs, 3 GiB, 10 GiB |
+| `cpu.count`, `ram.total`, `disk.free` | warn below 4 CPUs, 3.5 GiB, 20 GiB free; fail below 2 CPUs, 3 GiB, 10 GiB |
 | `ports.free` | 80, 443 and 8082 are free (or held by this estate's own edge) |
 | `time.sync` | the clock is synchronised |
 | `net.outbound` | Docker Hub, ghcr.io, the Docker apt repo, GitHub, the Cloudflare API, the ACME directory, and (with Tailscale) its package repo and control server |
