@@ -9,7 +9,7 @@ measured.
 
 Two consecutive clean runs of the starter lane, from a blank OS, on pure `main` (framework
 `be661190`) with every lab workaround off. Both used one lab virtual machine: Ubuntu 24.04.5,
-`x86_64`, 4 CPUs, 5925 MiB of RAM (5.8 GiB), a 38 GB disk, no swap.
+`x86_64`, 4 CPUs, 5925 MiB of RAM (5.8 GiB), a 38 GiB disk, no swap.
 
 | Short name | Run id |
 |---|---|
@@ -47,13 +47,15 @@ Notes on the table:
 
 - The "sum of the 12 service containers" row adds up the per-service values below (R1 from its
   driver record, R2 from the capture script).
+- The whole-machine memory row comes from R1's driver record and from R2's capture script. R2's
+  driver record, read a little earlier, says 1662 and 1778 MiB for the same two points.
 - The machine's memory in use is higher than the containers' sum because it includes the kernel,
   the Docker daemon and the other host services. That gap was not broken down.
-- The lowest free plus cache means at most about 1.7 to 1.8 GiB (5925 minus 4222, and minus
-  4138) was ever held by programs during the first `up`. Cache can be given back, so this is
+- The lowest free plus cache means at most about 1.7 GiB (1787 MiB in R1, 5925 minus 4138, and
+  1703 MiB in R2, 5925 minus 4222) was ever held by programs during the first `up`. Cache can be given back, so this is
   the figure that sets the RAM minimum.
-- The first `up` ran at about a tenth of the machine's CPU on average. One sample (R2, apps) showed the
-  gate's worker at 99.8% of one CPU while it settled after the apps were added.
+- The first `up` used about 12 to 16 percent of the machine's CPU on average (user plus
+  system). One sample (R2, apps) showed the gate's worker at 99.8% of one CPU while it settled after the apps were added.
 - Free disk before the first `up` was 35.6 GiB in both runs (preflight); `df` showed 31G free
   afterwards (rounded), so the first `up` used about 5 GiB. That agrees with Docker plus
   `/var/data` above.
@@ -61,7 +63,8 @@ Notes on the table:
 ## Per service
 
 Memory is the container's use in MiB. R1 and R2 columns are the "healthy" point.
-"Reboot" is R2 only. The limit is the container's memory limit.
+"Reboot" is R2 only. The limit is the container's memory limit. Limits are ceilings, not
+reservations: they add up to more than the machine's RAM, and the services use far less.
 
 | Group | Service | R1 healthy | R2 healthy | R2 reboot | Limit |
 |---|---|---|---|---|---|
@@ -84,7 +87,7 @@ image IDs after the run, on the same virtual machine with no image pulled or rem
 
 | Group | Service | Image size | Unique | Source |
 |---|---|---|---|---|
-| Edge | Traefik | 264 MB | 251.4 MB | R2 image map |
+| Edge | Traefik | 264 MB | 264.3 MB | R2 image map (unique size at the healthy point; a lab-only image shared 12.9 MB with it later) |
 | Edge | error-pages | 206 MB | 23.57 MB | R2 image map; built on the estate from a Python base image, whose 184 MB base is counted once (2.2 MB unique) |
 | Edge | socket-proxy | 83.7 MB | 83.65 MB | R2 image map |
 | Edge | certs-dumper | 103 MB | 103.4 MB | R2 image map |
@@ -102,7 +105,7 @@ the end of the runs; it came from a lab-only test and is not part of an estate, 
 out. `docker system df` showed 13 images and 4.928 GB at healthy in both runs (R1 and R2), and
 14 and 5.208 GB at the end, which includes that test image.
 
-Data under `/var/data`, per stack directory (`du`, R2; the same at healthy in R1 where R1 recorded it):
+Data under `/var/data`, per stack directory (`du`, R2):
 
 | Stack | Healthy | Apps | Reboot |
 |---|---|---|---|

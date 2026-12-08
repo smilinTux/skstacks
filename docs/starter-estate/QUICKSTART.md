@@ -26,18 +26,23 @@ recommended value and refuses below the minimum.
 | Free disk on `/var/data`, GiB | 10 | 20 |
 
 - **RAM** is the total the kernel reports, which is a little under the size a hosting plan
-  advertises, so the warning sits at 3.5 GiB and a machine sold as 4 GiB normally passes. Buy at least
-  4 GiB for the starter estate alone, and 8 GiB once you add apps of your own (see
+  advertises, so the warning sits at 3.5 GiB and a machine sold as 4 GiB normally passes. A
+  machine sold as 3 GiB usually shows about 2.9 GiB and is refused. Buy at least 4 GiB for the
+  starter estate alone, and 8 GiB once you add apps of your own (see
   [REQUIREMENTS.md](./REQUIREMENTS.md)). The warning does not stop anything.
 - **Disk:** the starter estate itself takes about 5 GiB (Docker 4.9 to 5.0 GiB, `/var/data`
   92 MiB, after the first `up`). The free-disk figures leave room for image updates and growth.
+  Preflight checks the filesystem that will hold `/var/data` (on a blank machine, the nearest
+  existing parent directory). Docker's own data goes to `/var/lib/docker`, so keep both on a
+  disk with the free space above.
 - **Architecture:** `x86_64` or `aarch64` (the tool's check). The lab ran `x86_64` only.
 - **Operating system:** Ubuntu 24.04 LTS or Debian 13 (the tool's check, with Python 3.12 or
   newer, which both ship). The lab ran Ubuntu 24.04 only.
 - **Time to healthy:** the first `up --execute` took 679 s and 742 s (about 11 to 12.5 minutes)
   from a blank OS to every service healthy, including the image pulls and the host packages
   `up` installs. That excludes creating the machine and `init`. Your network speed changes it.
-- **Not measured:** any machine below 4 CPUs or 5.8 GiB, `aarch64`, Debian 13, and growth over
+- **Not measured:** any machine below 4 CPUs or 5.8 GiB, `aarch64`, Debian 13, the real
+  Cloudflare connector (the lab used a stand-in for it), and growth over
   days or weeks. The minimums are guard rails with headroom over the measured peak, not
   measured machines.
 
