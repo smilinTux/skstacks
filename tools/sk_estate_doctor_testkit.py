@@ -290,7 +290,7 @@ class DoctorEnv:
         w.nft_loaded = True
         w._write("/etc/skhostfw/skhostfw.nft", 'table inet skhostfw\n  tcp dport 22 accept\n')
         w._write("/var/lib/sktailnet/facts.json", json.dumps({"backend_state": "Running", "ipv4": w.tailnet_ip, "ipv6": ""}))
-        sso, dash = f"sso.{s['domain']}", f"traefik.{s['domain']}"
+        sso, dash = f"{s['sso']['label']}.{s['domain']}", f"traefik.{s['domain']}"
         w.curl_override.clear()
         w.private_hosts = set()
         w.tailnet_codes = {}

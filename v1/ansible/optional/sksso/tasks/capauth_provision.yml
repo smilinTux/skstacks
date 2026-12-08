@@ -37,7 +37,7 @@
   vars:
     sksso_capauth_base: "{{ sksso.DOMAIN if (sksso.CLOUDFLARED | default(false)) else (sksso.CLUSTERNAME ~ '.' ~ sksso.DOMAIN) }}"
     sksso_capauth_host: "{{ sksso.CAPAUTH_HOST | default('capauth' ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_capauth_base) }}"
-    sksso_capauth_sso_host: "{{ sksso.CAPAUTH_SSO_HOST | default('sso' ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_capauth_base) }}"
+    sksso_capauth_sso_host: "{{ sksso.CAPAUTH_SSO_HOST | default((sksso.SSO_LABEL | default('sso', true)) ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_capauth_base) }}"
   no_log: true
 
 - name: Stage the CapAuth provisioner

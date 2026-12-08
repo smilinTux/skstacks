@@ -419,3 +419,18 @@ def test_down_keeps_the_firewall_tailnet_and_swarm_and_says_so(env):
     assert "kept: /var/data" in out.out and "host firewall" in out.out and "Swarm" in out.out
     assert "Swarm secrets of the removed stacks go with them" in out.out and "every Swarm secret" not in out.out
     assert env.world.nft_loaded and env.world.swarm == "active"
+
+
+def test_loading_apps_refuses_an_existing_file_that_takes_the_login_label(env):
+    from sk_estate import settings as settings_mod
+    from sk_estate.steps.base import load_apps
+    est = yaml.safe_load((env.inst / "estate.yml").read_text())
+    est["sso"]["label"] = "mylogin"
+    (env.inst / "estate.yml").write_text(yaml.safe_dump(est, sort_keys=False))
+    (env.inst / "apps" / "mylogin.yml").write_text(yaml.safe_dump(
+        {"schema": 1, "name": "mylogin", "kind": "container", "image": IMG, "port": 80, "visibility": "sso"}))
+    ctx = env.context() if hasattr(env, "context") else None
+    with pytest.raises(Exception) as exc:
+        load_apps(ctx)
+    assert "mylogin.example.com" in str(exc.value) and "login host" in str(exc.value)
+    assert settings_mod.sso_host(ctx.settings) == "mylogin.example.com"

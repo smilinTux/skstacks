@@ -394,6 +394,10 @@ def load_apps(ctx: Context) -> list[AppInfo]:
             problems.append(f"apps/{f.name}: {err}")
             continue
         label = data.get("hostname") or data["name"]
+        clash = settings_mod.framework_host_clash(s, label)
+        if clash:
+            problems.append(f"apps/{f.name}: its host would take {clash}")
+            continue
         out.append(AppInfo(
             name=data["name"], kind=data.get("kind", "container"),
             host=schema.fqdn(label, ENV, flat, s["domain"], s["cluster_name"]),

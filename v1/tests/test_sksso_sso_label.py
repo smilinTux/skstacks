@@ -3,8 +3,10 @@
 Unset renders byte-identical to before. Set, every template that names the login host
 (router rules, CSRF origins, CapAuth issuer default, deploy script messages) uses it.
 """
+import hashlib
 import json
 import pathlib
+import re
 
 import jinja2
 import pytest
@@ -27,6 +29,52 @@ def render(name, env="prod", **over):
     e.filters["to_json"] = json.dumps
     return e.from_string(FILES[name].read_text()).render(app="sksso", env=env, sksso=sk)
 
+
+# sha256 of each template rendered with no SSO_LABEL, taken from the templates on origin/main BEFORE
+# SSO_LABEL existed (same context as render() above). The unset render must still hash the same.
+GOLDEN_MAIN = {
+    ("yml", "dev"): "0d375934b204ba84117f08da07019b1302131bd634e53df431214e30626d8075",
+    ("yml", "staging"): "a17437d101aa05f7b3e2357a310a907c1cd842807dc69ae69c71febcda2c3ae5",
+    ("yml", "prod"): "9d1831c8422d4d0d2901c83e39ca19d9e75273100528e2cfbaf13bda11b86d57",
+    ("env", "dev"): "63552531a3a0ef0ce755b7f0180c0e2c55c9dde3e4ac59d70f25861334194b9d",
+    ("env", "staging"): "29222b1d7a53d0d1fecac34ba982000a9d909de9bf5d9254c4fe4ea7980f556d",
+    ("env", "prod"): "e522c0b49ffb066d1752eaf45015cb5092a224b5a728d041c77c0d3ece65220e",
+    ("capauth", "dev"): "8066452364855a72513951b1307936eb0f657e7030397ab01a16bb647cf2ed28",
+    ("capauth", "staging"): "6279fe54ce3959049d87f8c4f96fe2a9ba968dccfd599bc01a411f4164837c54",
+    ("capauth", "prod"): "2ca49c5d661834973911f3ca7af23da1f4af4f0835e58ea58a1dcc7b8e57a424",
+    ("deploy", "dev"): "4fa0e87101c0abe48caf0590e9ae8b610faf0256f3f7a730ff97939630552e6f",
+    ("deploy", "staging"): "fd6448e99159576e7be335be451f4985d19842e620e8190e1390054a5dab40a8",
+    ("deploy", "prod"): "e731bf2b8ad3bec159b3cca8b00be7867a5ee77d75f37af812c7e9c25971db37",
+}
+
+
+@pytest.mark.parametrize("name,env", sorted(GOLDEN_MAIN))
+@pytest.mark.parametrize("label", [None, "", "sso"])
+def test_unset_empty_or_default_matches_what_main_rendered(name, env, label):
+    over = {} if label is None else {"SSO_LABEL": label}
+    assert hashlib.sha256(render(name, env, **over).encode()).hexdigest() == GOLDEN_MAIN[(name, env)]
+
+
+@pytest.mark.parametrize("name", sorted(FILES))
+def test_an_empty_label_falls_back_to_sso(name):
+    assert render(name, SSO_LABEL="") == render(name)
+
+
+def test_every_playbook_refuses_a_bad_label():
+    rx = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+    assert rx.match("mylogin") and not rx.match("a.b")
+    for env in ("dev", "staging", "prod"):
+        text = (APP / f"deploy_sksso-{env}.yml").read_text()
+        assert "Fail closed on an invalid sksso.SSO_LABEL" in text and "is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')" in text
+
+
+def test_no_task_or_template_builds_the_login_host_from_a_bare_sso_literal():
+    bad = []
+    for f in list((APP / "tasks").glob("*.yml")) + list((APP / "src").rglob("*.j2")):
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if re.search(r"""default\('sso' ~|Host\(`sso|https://sso\{|\.\.\.https://sso""", line):
+                bad.append(f"{f.name}:{n}")
+    assert not bad, bad
 
 @pytest.mark.parametrize("name", sorted(FILES))
 @pytest.mark.parametrize("env", ["dev", "staging", "prod"])

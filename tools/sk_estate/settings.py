@@ -36,6 +36,8 @@ ROLES = ("skfence", "sksec", "sksso", "skdoor", "sktailnet", "skhostfw", "skapp"
 
 CLUSTER_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 DEFAULT_SSO_LABEL = "sso"
+# Names the skapp schema reserves for apps (RESERVED_NAMES there) plus the role names; `sso` itself stays allowed.
+RESERVED_LABELS = ("traefik", "www", "capauth") + ROLES
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 FRAMEWORK_REF_RE = re.compile(r"^skstacks-v\d+\.\d+\.\d+$")
@@ -202,6 +204,8 @@ def validate(d: Any) -> list[str]:
         errs.append("sso.label: one DNS label")
     elif sso_label == label:
         errs.append("sso.label: must differ from dashboard.label (both are planned host names)")
+    elif sso_label in RESERVED_LABELS:
+        errs.append(f"sso.label: {sso_label!r} is reserved (a framework hostname or role name)")
 
     ov = d.get("overrides", {})
     if not isinstance(ov, dict):
@@ -297,6 +301,16 @@ def fqdn(s: dict, label: str) -> str:
 
 def sso_host(s: dict) -> str:
     return fqdn(s, s["sso"]["label"])
+
+
+def framework_host_clash(s: dict, label: str) -> str | None:
+    """The framework host (login or dashboard) an app's one-label host would collide with, else None."""
+    host = fqdn(s, label)
+    if host == sso_host(s):
+        return f"the login host ({host}, sso.label)"
+    if host == dashboard_host(s):
+        return f"the dashboard host ({host}, dashboard.label)"
+    return None
 
 
 def dashboard_host(s: dict) -> str:

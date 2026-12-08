@@ -115,6 +115,9 @@ class FakeWorld(Runner):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(text)
 
+    def _sso_label(self) -> str:
+        return self._vault("sksso").get("SSO_LABEL") or "sso"
+
     def _vault(self, role: str) -> dict:
         tier = ROLES[role]
         return kit.decrypt(self.instance / "v1" / "ansible" / tier / "group_vars" / "prod" / f"{role}-prod_vault.yml")[role]
@@ -204,7 +207,8 @@ class FakeWorld(Runner):
             return Proc(7, "000 ")
         if host == "127.0.0.1":
             return Proc(0, "404 ")
-        if host.startswith("sso.") and "sksso-prod_server" in self.services:
+        # the login router answers only for the label the sksso vault carries (SSO_LABEL, default sso)
+        if host.startswith(self._sso_label() + ".") and "sksso-prod_server" in self.services:
             return Proc(0, "200 ")
         return Proc(0, "404 ")
 
@@ -352,7 +356,7 @@ class FakeWorld(Runner):
                 if vis == "public":
                     self.curl_override.setdefault((host, path), (200, ""))
                 elif vis == "sso":
-                    self.curl_override.setdefault((host, path), (302, "https://sso.example.com/outpost/start"))
+                    self.curl_override.setdefault((host, path), (302, f"https://{self._sso_label()}.example.com/outpost/start"))
         text = self._vault(role) if role in ROLES else {}
         self.deploy_log.append((role, app, dict(text)))
         changed = 0 if self.deployed.get(f"{role}:{app}") == json.dumps(text, sort_keys=True, default=str) else 3

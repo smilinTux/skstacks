@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import sk_estate_doctor_testkit as dk  # noqa: E402
 import sk_estate_testkit as kit  # noqa: E402
-from sk_estate import cli, doctor  # noqa: E402
+from sk_estate import EstateError, cli, doctor  # noqa: E402
 from sk_estate import settings as settings_mod  # noqa: E402
 from sk_estate.steps.final import Verify  # noqa: E402
 
@@ -1039,3 +1039,18 @@ def test_refused_check_fails_when_the_dashboard_is_exposed_to_a_local_client(env
     env.world.curl_override[("traefik.example.com", "/dashboard/")] = (302, "https://sso.example.com/outpost.goauthentik.io/start")
     r = env.run("private.refused_from_tunnel")
     assert r.status == FAIL and "traefik.example.com answered 302 to a client off the tailnet" in r.detail
+
+
+# ------------------------------------------------------------ sso.label ----
+
+def test_doctor_follows_a_custom_sso_label_and_refuses_an_app_that_takes_it(env):
+    d = yaml.safe_load((env.inst / "estate.yml").read_text())
+    d["sso"]["label"] = "mylogin"
+    env.edit_estate(sso=d["sso"])
+    env.heal()
+    r = env.run("gate.sso_up")
+    assert r.status == PASS and "answers" in r.title
+    env.app("mylogin")
+    with pytest.raises(EstateError) as exc:
+        env.run("public.listed")
+    assert "mylogin.example.com" in str(exc.value) and "login host" in str(exc.value)

@@ -84,6 +84,14 @@
           sksso.SERVER_BACKEND_SCHEME must be http (Authentik port 9000, the
           default) or https (port 9443), got {{ sksso.SERVER_BACKEND_SCHEME | default('http') }}.
 
+    - name: Fail closed on an invalid sksso.SSO_LABEL
+      assert:
+        that:
+          - (sksso.SSO_LABEL | default('', true) | string) == '' or (sksso.SSO_LABEL | string) is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+        fail_msg: >-
+          sksso.SSO_LABEL must be one lowercase DNS label (letters, digits and
+          hyphens), got {{ sksso.SSO_LABEL | default('') }}. Unset or empty keeps sso.
+
     - name: Define network variables from vault (idempotent network creation)
       # IMPORTANT: network subnets must match your instance's network
       # registry. Networks are created idempotently by create_networks.yml

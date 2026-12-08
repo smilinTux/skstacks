@@ -681,7 +681,7 @@ cluster_name=<cluster_name>
 | `private_client_cidrs` | list | `[<tailnet-v4-range>, <tailnet-v6-range>]` | |
 | `swarm.default_addr_pool` | CIDR | `""` (Docker's `10.0.0.0/8`) | passed to `docker swarm init --default-addr-pool`; required when a host address or route is inside `10.0.0.0/8` (preflight `net.subnets`) |
 | `dashboard.label` | string | `traefik` | one label |
-| `sso.label` | string | `sso` | one label; the login host is `<label>.<domain>`. Must differ from `dashboard.label`. Unset keeps `sso`, and every rendered file is unchanged. A value other than `sso` is passed to the sksso role as `SSO_LABEL` (needs a framework release that has it) |
+| `sso.label` | string | `sso` | one label; the login host is `<label>.<domain>`. Must differ from `dashboard.label` and may not be a name the framework reserves (`traefik`, `www`, `capauth`, a role name). An app or `hostname` that would take the login host is refused by `app add`, `up`, `doctor` and preflight. Unset keeps `sso`, and every rendered file is unchanged. A value other than `sso` is passed to the sksso role as `SSO_LABEL` (needs a framework release that has it) |
 | `overrides` | map role to map | `{}` | non-secret role keys merged last (advanced) |
 
 `secrets.vault.yml` keys: `cloudflare_api_token` (skdoor and the tool only: Tunnel

@@ -48,7 +48,7 @@
     sksso_fa_app_name: "{{ sksso.FORWARD_AUTH_APP_NAME | default('SKStacks forward auth (admin-only apps)', true) }}"
     sksso_fa_admin_group: "{{ sksso.FORWARD_AUTH_ADMIN_GROUP | default('skadmin', true) }}"
     sksso_fa_outpost: "{{ sksso.FORWARD_AUTH_OUTPOST | default('authentik Embedded Outpost', true) }}"
-    sksso_fa_host: "{{ sksso.FORWARD_AUTH_SSO_HOST | default(sksso.CAPAUTH_SSO_HOST | default('sso' ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_fa_base, true), true) }}"
+    sksso_fa_host: "{{ sksso.FORWARD_AUTH_SSO_HOST | default(sksso.CAPAUTH_SSO_HOST | default((sksso.SSO_LABEL | default('sso', true)) ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_fa_base, true), true) }}"
     sksso_fa_cookie_domain: "{{ (sksso.FORWARD_AUTH_COOKIE_DOMAIN | default(sksso_fa_base, true)) | string | lower }}"
 
 - name: Resolve the forward-auth public URL and the Authentik version it targets
