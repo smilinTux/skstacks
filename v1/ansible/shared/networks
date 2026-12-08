@@ -108,6 +108,9 @@ SUBNET                NETWORK                           DEFINED IN
 172.16.209.0/28       skfenceha-prod (internal)         core/skfenceha
 172.16.209.16/28      skfenceha-staging (internal)      core/skfenceha
 172.16.209.32/28      skfenceha-dev (internal)          core/skfenceha
+172.16.209.64/28      skfenceha-prod (internal)         core/skfenceha
+172.16.209.80/28      skfenceha-staging (internal)      core/skfenceha
+172.16.209.96/28      skfenceha-dev (internal)          core/skfenceha
 172.16.220.0/24       skbook-dev                        optional/skbook
 172.16.221.0/24       skbook-staging                    optional/skbook
 172.16.223.0/24       skmon-prod                        optional/skmon
@@ -145,6 +148,9 @@ SUBNET                NETWORK                           DEFINED IN
 172.16.252.128/25     skwhoami-prod                     optional/skwhoami
 172.16.253.0/25       skwrit-staging (internal)         optional/skwrit
 172.16.253.128/25     skwrit-dev (internal)             optional/skwrit
+172.16.254.0/28       skport-prod (internal)            optional/skport
+172.16.254.16/28      skport-staging (internal)         optional/skport
+172.16.254.32/28      skport-dev (internal)             optional/skport
 
 # Free /24s in 172.16.60.0 to 172.16.199.0 (no framework default touches them):
 #   172.16.60.0/24  172.16.61.0/24  172.16.72.0/24  172.16.73.0/24  172.16.74.0/24  172.16.75.0/24

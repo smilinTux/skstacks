@@ -48,17 +48,15 @@
       # IMPORTANT: Network subnets MUST match shared/networks registry
       # Reference: See shared/networks for all registered network subnets
       # Networks are created by create_networks.yml shared task (included below)
-      # cloud-public-dev and cloud-socket-proxy-dev use the framework's
-      # canonical subnets (shared with every other optional service and
-      # with skfence/skfenceha, which own cloud-socket-proxy-dev); only
+      # cloud-public-dev uses the framework's canonical subnet (shared with
+      # every other optional service); only
       # skport-dev is new, and it is allocated from the reserved
       # 172.16.250.0/24-172.16.254.0/24 band for services published after
       # 2026-09-26.
       set_fact:
         app_networks: "{{ skport_prod_networks | default([
           { 'name': 'skport-prod', 'subnet': '172.16.251.0/25' },
-          { 'name': 'cloud-public-prod', 'subnet': '172.16.200.0/24' },
-          { 'name': 'cloud-socket-proxy-prod', 'subnet': '172.16.208.0/24' }
+          { 'name': 'cloud-public-prod', 'subnet': '172.16.200.0/24' }
         ]) }}"
       tags:
         - networks
@@ -79,38 +77,6 @@
         - /var/data/{{ app }}-{{ env }}
         - /var/data/config/{{ app }}-{{ env }}
         - /var/data/{{ app }}-{{ env }}/data
-
-    - name: Detect socket-proxy stack (skfence or skfenceha)
-      # SKPort never mounts the Docker socket directly: it always talks to
-      # whichever of skfence (single-node) or skfenceha (HA) is deployed,
-      # through that stack's socket-proxy service on cloud-socket-proxy-{{ env }}.
-      # The service list is captured first and matched afterwards: piping
-      # `docker service ls` into `grep -q` under pipefail misfires on a busy
-      # cluster (grep exits at the match, docker takes SIGPIPE, the pipeline
-      # "fails") and used to fall through to the wrong proxy. No known proxy
-      # stops the deploy instead of guessing one.
-      shell: |
-        set -o pipefail
-        services=$(docker service ls --format "{{ '{{' }}.Name{{ '}}' }}") || {
-          echo "docker service ls failed; cannot find the socket-proxy service" >&2
-          exit 1
-        }
-        if grep -qx "skfenceha-{{ env }}_socket-proxy" <<<"$services"; then
-          echo "skfenceha"
-        elif grep -qx "skfence-{{ env }}_socket-proxy" <<<"$services"; then
-          echo "skfence"
-        else
-          echo "no socket-proxy service found (expected skfenceha-{{ env }}_socket-proxy or skfence-{{ env }}_socket-proxy); deploy skfenceha or skfence first" >&2
-          exit 1
-        fi
-      args:
-        executable: /bin/bash
-      register: socket_proxy_detection
-      changed_when: false
-
-    - name: Set socket_proxy_stack fact for template processing
-      set_fact:
-        socket_proxy_stack: "{{ socket_proxy_detection.stdout | trim }}"
 
     - name: Process {{ app }} environment templates
       ansible.builtin.template:

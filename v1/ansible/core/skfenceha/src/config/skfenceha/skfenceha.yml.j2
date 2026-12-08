@@ -206,22 +206,52 @@ services:
           memory: 32M
     environment:
       API_VERSION: "1.44"
+      # Read-only: Traefik only reads Swarm state. Only the sections its providers call
+      # are on (swarm and docker providers); VERSION and EVENTS are on by default in the proxy image.
+      POST: 0
       CONTAINERS: 1
       SERVICES: 1
       TASKS: 1
-      NODES: 1
       NETWORKS: 1
-      CONFIGS: 1
-      SECRETS: 1
-      VOLUMES: 1
-      SWARM: 1
-      INFO: 1
-      IMAGES: 1
-      POST: 1
+      NODES: 1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       cloud-socket-proxy-{{ env }}:
+
+  error-pages-docker-proxy:
+    # A read-only Docker API proxy for the error-pages dashboard alone, so
+    # Traefik's proxy above stays limited to what Traefik's providers call.
+    # error-pages only GETs these sections (see src/error-pages/server.py);
+    # it shares a private internal network with this service and nothing else.
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    deploy:
+      mode: global
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+        reservations:
+          cpus: '0.05'
+          memory: 32M
+    environment:
+      API_VERSION: "1.44"
+      POST: 0
+      CONTAINERS: 1
+      NODES: 1
+      SWARM: 1
+      SERVICES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - error-pages-docker
 
   error-pages:
     # Image is built by the deploy playbook before stack deploy (Swarm
@@ -267,9 +297,10 @@ services:
       - APP_ENV={{ env }}
       - CLUSTERNAME={{ skfenceha.CLUSTERNAME | default(cluster_name) }}
       - DOMAIN={{ skfenceha.DOMAIN | default(domain) }}
+      - SOCKET_PROXY_URL=http://tasks.error-pages-docker-proxy:2375
     networks:
       - cloud-public-{{ env }}
-      - cloud-socket-proxy-{{ env }}
+      - error-pages-docker
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
@@ -400,6 +431,7 @@ services:
       - /etc/timezone:/etc/timezone:ro
       - /etc/localtime:/etc/localtime:ro
 
+{% set _error_pages_api_subnet = {'prod': '172.16.209.64/28', 'staging': '172.16.209.80/28', 'dev': '172.16.209.96/28'} %}
 {% set _certs_watch_subnet = {'prod': '172.16.209.0/28', 'staging': '172.16.209.16/28', 'dev': '172.16.209.32/28'} %}
 networks:
   certs-watch:
@@ -408,6 +440,13 @@ networks:
     ipam:
       config:
         - subnet: {{ skfenceha.CERTS_WATCH_SUBNET | default(_certs_watch_subnet.get(env, '172.16.209.48/28'), true) }}
+  # error-pages and its read-only Docker API service only: internal (no route out), pinned subnet.
+  error-pages-docker:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: {{ _error_pages_api_subnet.get(env, '172.16.209.112/28') }}
   cloud-edge-{{ env }}:
     external: true
   cloud-public-{{ env }}:

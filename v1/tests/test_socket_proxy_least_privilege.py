@@ -1,0 +1,145 @@
+"""Each Docker socket proxy carries only the access its consumer needs.
+
+Traefik (skfence, skfenceha) only reads Swarm state, so its proxy is read-only
+(POST 0) and enables just the sections its swarm and docker providers call
+(checked against the pinned Traefik, pkg/provider/docker/{pswarm,pdocker}.go):
+
+  swarm provider  : GET /version, /services, /networks, /tasks, /nodes/{id}
+  docker provider : GET /version, /events, /containers/json, /containers/{id}/json
+
+/version and /events are on by default in the proxy image, so the flags below
+list SERVICES, TASKS, NETWORKS, NODES (and CONTAINERS where the docker
+provider runs). Nothing else reaches the Traefik proxy.
+
+The other consumers keep exactly the access they had, each on a proxy of its
+own so Traefik's proxy is never widened for them:
+  - skfenceha error-pages: GET-only dashboard, read-only proxy of its own;
+  - skport (Portainer): a management UI, same flags as before, private proxy.
+"""
+import pathlib
+
+import jinja2
+import pytest
+import yaml
+
+V1 = pathlib.Path(__file__).resolve().parents[1]
+CORE = V1 / "ansible/core"
+SKPORT = V1 / "ansible/optional/skport/src/config/skport"
+ENVS = ("dev", "staging", "prod")
+OFF_ALWAYS = {"SECRETS", "CONFIGS", "VOLUMES", "IMAGES", "BUILD", "COMMIT", "EXEC", "AUTH"}
+# Flags that are not API sections.
+NOT_SECTIONS = {"API_VERSION", "POST", "LOG_LEVEL"}
+
+
+def _render(path, app, env, **ctx):
+    e = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)
+    out = e.from_string(path.read_text()).render(
+        app=app, env=env, domain="example.test", cluster_name="render", **ctx)
+    return yaml.safe_load(out)
+
+
+def _services(which, env):
+    if which == "skfence":
+        path = CORE / "skfence/src/config/skfence/skfence.yml.j2"
+        return _render(path, "skfence", env, skfence={})["services"]
+    if which == "skfenceha":
+        path = CORE / "skfenceha/src/config/skfenceha/skfenceha.yml.j2"
+        return _render(path, "skfenceha", env, skfenceha={"ACME_ENABLED": False})["services"]
+    path = SKPORT / "skport.yml.j2"
+    return _render(path, "skport", env, skport={})["services"]
+
+
+def _full(which, env):
+    if which == "skport":
+        path = SKPORT / "skport.yml.j2"
+        return _render(path, "skport", env, skport={})
+    path = CORE / f"{which}/src/config/{which}/{which}.yml.j2"
+    return _render(path, which, env, **{which: {"ACME_ENABLED": False}})
+
+
+def _env(service):
+    e = service.get("environment") or {}
+    if isinstance(e, list):
+        e = dict(x.split("=", 1) for x in e)
+    return {k: str(v) for k, v in e.items()}
+
+
+def _on(env):
+    return {k for k, v in env.items() if k not in NOT_SECTIONS and v == "1"}
+
+
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("which,expected", [
+    ("skfence", {"SERVICES", "TASKS", "NETWORKS", "NODES"}),
+    ("skfenceha", {"SERVICES", "TASKS", "NETWORKS", "NODES", "CONTAINERS"}),
+])
+def test_traefik_proxy_is_read_only_and_minimal(which, expected, env):
+    e = _env(_services(which, env)["socket-proxy"])
+    assert e.get("POST") == "0", e
+    assert not (_on(e) & OFF_ALWAYS), e
+    assert _on(e) == expected, e
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_skfenceha_error_pages_has_its_own_read_only_proxy(env):
+    svcs = _services("skfenceha", env)
+    ep = svcs["error-pages"]
+    # reaches a proxy that is not Traefik's
+    url = _env(ep).get("SOCKET_PROXY_URL", "")
+    host = url.split("//", 1)[-1].split(":", 1)[0].replace("tasks.", "")
+    assert host in svcs and host != "socket-proxy", (host, list(svcs))
+    proxy = svcs[host]
+    e = _env(proxy)
+    assert e.get("POST") == "0", e
+    assert _on(e) == {"CONTAINERS", "NODES", "SWARM", "SERVICES", "NETWORKS", "VOLUMES"}, e
+    # and only the error-pages service shares a network with it
+    nets = set(proxy["networks"])
+    assert len(nets) == 1
+    sharing = [n for n, s in svcs.items() if nets & set(s.get("networks") or [])]
+    assert sorted(sharing) == sorted([host, "error-pages"]), sharing
+    # Traefik's proxy network is no longer joined by error-pages
+    traefik_nets = set(svcs["socket-proxy"]["networks"])
+    assert not (traefik_nets & set(ep["networks"]))
+
+
+@pytest.mark.parametrize("which", ["skfence", "skfenceha"])
+@pytest.mark.parametrize("env", ENVS)
+def test_only_traefik_roles_join_the_traefik_proxy_network(which, env):
+    svcs = _services(which, env)
+    nets = set(svcs["socket-proxy"]["networks"])
+    sharing = {n for n, s in svcs.items() if nets & set(s.get("networks") or [])}
+    allowed = {"socket-proxy", "traefik"} if which == "skfence" else {"socket-proxy", "traefik-acme", "traefik-worker"}
+    assert sharing == allowed, sharing
+
+
+# What the shared proxy carried on main, and what Portainer was using through it.
+OLD_FLAGS = {"CONTAINERS": "1", "SERVICES": "1", "TASKS": "1", "NODES": "1", "NETWORKS": "1",
+             "CONFIGS": "1", "SECRETS": "1", "VOLUMES": "1", "SWARM": "1", "INFO": "1",
+             "IMAGES": "1", "POST": "1"}
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_skport_proxy_keeps_main_flags_on_a_private_network(env):
+    doc = _full("skport", env)
+    svcs = doc["services"]
+    proxy = svcs["socket-proxy"]
+    e = _env(proxy)
+    e.pop("API_VERSION", None)
+    assert e == OLD_FLAGS
+    (net,) = proxy["networks"]
+    assert doc["networks"][net].get("internal") is True
+    assert not doc["networks"][net].get("attachable")
+    assert not doc["networks"][net].get("external")
+    sharing = [n for n, s in svcs.items() if net in (s.get("networks") or [])]
+    assert sorted(sharing) == ["portainer", "socket-proxy"]
+    # Portainer no longer joins the framework proxy network
+    assert not any(n.startswith("cloud-socket-proxy") for n in svcs["portainer"]["networks"])
+    assert "cloud-socket-proxy-" + env not in doc["networks"]
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_skport_docker_host_points_at_its_own_proxy(env):
+    e = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    out = e.from_string((SKPORT / "skport.env.j2").read_text()).render(env=env, skport={})
+    line = next(l for l in out.splitlines() if l.startswith("DOCKER_HOST="))
+    assert line == "DOCKER_HOST=tcp://socket-proxy:2375"

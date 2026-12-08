@@ -22,6 +22,25 @@ Each entry says what an instance must do, if anything.
   requirements with the human before `init`.
 - **Instance action**: none. No threshold or behaviour changed.
 
+### skfence, skfenceha, skport: least-privilege Docker API proxies
+
+- The Traefik socket proxy is now read-only: no POST, and the secrets, configs, volumes, images,
+  info and swarm sections are off. It keeps only what Traefik's providers call: services, tasks,
+  networks and nodes (skfence), plus containers where the docker provider runs (skfenceha).
+- Consumers that used that proxy keep their access on proxies of their own:
+  - skport (Portainer) gets a `socket-proxy` service in its own stack with the same flags as
+    before, on a private internal network (`skport-<env>_docker-api`, pinned subnet) that only
+    Portainer and the proxy join. `DOCKER_HOST` points at it. The "detect skfence or skfenceha"
+    deploy step is gone: skport no longer depends on which edge stack is deployed.
+  - skfenceha `error-pages` gets a read-only proxy (`error-pages-docker-proxy`: containers, nodes,
+    swarm, services, networks, volumes) on its own internal network, so its cluster panel keeps
+    working. It reads `SOCKET_PROXY_URL`.
+- **Instance action**: takes effect on the next deploy. Redeploy skport first, then skfence or
+  skfenceha: Portainer then moves to its own proxy before the shared one turns read-only, so it
+  never loses write access. Deploying the edge stack first leaves Portainer read-only until skport
+  is redeployed. skport no longer joins `cloud-socket-proxy-<env>`; instances that overrode
+  `skport_<env>_networks` can drop that entry.
+
 ## skstacks-v2.26.45 - 2026-12-08
 
 ### skai: context compaction on by default, fetched pages capped
