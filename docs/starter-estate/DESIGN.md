@@ -887,7 +887,7 @@ fails when it equals the API token), `cf.zone`,
 `cf.tunnel_access` (tunnel and api), `cf.dns_access`, `dns.conflicts` (planned names
 that already have a record the kit does not own), `tailscale.control`.
 Thresholds for `ram.total`, `cpu.count` and `disk.free` come from SE-08's
-measurements; until then: warn below 4 GiB RAM, fail below 3 GiB; warn below 4
+measurements (docs/starter-estate/REQUIREMENTS.md): warn below 3.5 GiB RAM, fail below 3 GiB; warn below 4
 CPUs, fail below 2; warn below 20 GiB free, fail below 10 GiB.
 
 `doctor` checks: `swarm.single_node`, `services.replicas`, `images.pinned` (a running

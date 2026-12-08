@@ -13,6 +13,42 @@ against stand-ins, but a run from a blank machine against a live Cloudflare zone
 tailnet is not recorded yet. Expect rough edges and read "What the kit does not do" below
 before you trust it with anything you cannot rebuild.
 
+## Requirements
+
+One machine, as measured in the lab on one virtual machine (Ubuntu 24.04, x86_64, 4 CPUs,
+5.8 GiB of RAM). `sk-estate preflight` checks the same numbers: it warns below the
+recommended value and refuses below the minimum.
+
+| | Minimum (preflight refuses below) | Recommended (preflight warns below) |
+|---|---|---|
+| CPUs | 2 | 4 |
+| RAM, GiB | 3 | 3.5 |
+| Free disk on `/var/data`, GiB | 10 | 20 |
+
+- **RAM** is the total the kernel reports, which is a little under the size a hosting plan
+  advertises, so the warning sits at 3.5 GiB and a machine sold as 4 GiB normally passes. A
+  machine sold as 3 GiB usually shows about 2.9 GiB and is refused. Buy at least 4 GiB for the
+  starter estate alone, and 8 GiB once you add apps of your own (see
+  [REQUIREMENTS.md](./REQUIREMENTS.md)). The warning does not stop anything.
+- **Disk:** the starter estate itself takes about 5 GiB (Docker 4.9 to 5.0 GiB, `/var/data`
+  92 MiB, after the first `up`). The free-disk figures leave room for image updates and growth.
+  Preflight checks the filesystem that will hold `/var/data` (on a blank machine, the nearest
+  existing parent directory). Docker's own data goes to `/var/lib/docker`, so keep both on a
+  disk with the free space above.
+- **Architecture:** `x86_64` or `aarch64` (the tool's check). The lab ran `x86_64` only.
+- **Operating system:** Ubuntu 24.04 LTS or Debian 13 (the tool's check, with Python 3.12 or
+  newer, which both ship). The lab ran Ubuntu 24.04 only.
+- **Time to healthy:** the first `up --execute` took 679 s and 742 s (about 11 to 12.5 minutes)
+  from a blank OS to every service healthy, including the image pulls and the host packages
+  `up` installs. That excludes creating the machine and `init`. Your network speed changes it.
+- **Not measured:** any machine below 4 CPUs or 5.8 GiB, `aarch64`, Debian 13, the real
+  Cloudflare connector (the lab used a stand-in for it), and growth over
+  days or weeks. The minimums are guard rails with headroom over the measured peak, not
+  measured machines.
+
+The per-service numbers, what the example apps cost and what was not measured are in
+[REQUIREMENTS.md](./REQUIREMENTS.md).
+
 ## What you get
 
 - Traefik as the front door (TLS certificates, one hostname per service).
@@ -34,8 +70,7 @@ backup (see the limits below).
 - Root access (`sudo`). Every `sk-estate` command must run as root.
 - A machine you can afford to rebuild. The tool installs Docker, turns on Swarm and loads
   firewall rules. Do not run it on a machine that already hosts other Docker workloads.
-- Size: the tool warns below 4 CPUs, 4 GiB of RAM or 20 GiB of free disk, and refuses below
-  2 CPUs, 3 GiB or 10 GiB. These are guard rails, not measured needs (see "Footprint").
+- Size: see "Requirements" above.
 - Free ports 80, 443 and 8082, and outbound HTTPS to Docker Hub, ghcr.io, download.docker.com,
   github.com, pypi.org, files.pythonhosted.org, galaxy.ansible.com (and the download host it redirects to), api.cloudflare.com,
   Let's Encrypt and, with Tailscale, Tailscale's servers.
@@ -234,7 +269,7 @@ Docker, Swarm, the data folders, Tailscale, the host firewall, the edge (Traefik
 door (the tunnel and DNS records), your apps and a final check.
 
 Time: it pulls several container images and starts a database, so expect it to be the
-longest step: about 11 minutes on the lab machine (see "Footprint"). It prints progress as it
+longest step: about 11 to 12.5 minutes on the lab machine (see "Requirements"). It prints progress as it
 goes and writes each stage's full output to `.sk-estate/runs/<time>-up/<step>.log`.
 
 Things to know while it runs:
@@ -467,30 +502,13 @@ Read these before you rely on it.
 
 ## Footprint (measured in the lab)
 
-Measured on one lab virtual machine with 4 CPUs, 5.8 GiB of RAM and a 40 GB disk, in two
-clean runs from a blank OS. The estate was the starter set: the edge, the shield, the gate, the
-door (a Cloudflare tunnel) and up to three small example apps. The runs used two lab-only
-patches for known issues, so they are close to, but not exactly, this release.
-
-| Measure | Result |
-|---|---|
-| First `up --execute` to healthy (image pulls and the host packages that `up` installs are included; creating the machine and `init` are not) | 658 s and 675 s |
-| RAM in use once healthy | 1.6 to 2.0 GiB |
-| Lowest free memory (free plus cache) during the first `up` | 3.9 GiB |
-| CPU during the first `up`, averaged | about 9% user, 3% system |
-| Load at idle | about 0.5 |
-| Disk used after `up` | 7.3 to 7.4 GiB on `/`, of which Docker 4.9 GiB and `/var/data` 92 MiB |
-
-The largest users of memory are the gate's server (about 470 to 690 MiB) and its worker
-(about 300 MiB).
-
-Not measured yet: growth over days of use, the time of each stage and of a re-run, `doctor`, and any
-machine smaller than the one above. The sizes `preflight` checks (warn below 4 CPUs, 4 GiB of
-RAM and 20 GiB free; refuse below 2 CPUs, 3 GiB and 10 GiB) are guard rails, and the numbers
-above fit inside the warning level.
+The measured numbers now live in [REQUIREMENTS.md](./REQUIREMENTS.md): RAM and disk for each
+service, what the example apps cost, growth notes and what was not measured. The short version
+is in "Requirements" near the top of this page.
 
 ## Where to read more
 
+- [REQUIREMENTS.md](./REQUIREMENTS.md): the measured footprint, service by service.
 - [DESIGN.md](./DESIGN.md): why it is built this way, and every interface.
 - [tools/README.md](../../tools/README.md#sk-estate): every command, flag, check and exit code.
 - [v1/ansible/optional/skapp/README.md](../../v1/ansible/optional/skapp/README.md): the app file.

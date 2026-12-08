@@ -32,8 +32,9 @@ SUPPORTED_OS = {("ubuntu", "24.04"), ("debian", "13")}
 SUPPORTED_ARCH = {"x86_64", "aarch64"}
 MIN_PYTHON = (3, 12)
 GIB = 1024 ** 3
-# (warn below, fail below); until SE-08 measures the real footprint
-RAM_GIB = (4, 3)
+# (warn below, fail below). RAM warns at 3.5 GiB, not 4: the kernel reports a little less than
+# the size a "4 GiB" machine is sold as. See docs/starter-estate/REQUIREMENTS.md.
+RAM_GIB = (3.5, 3)
 CPUS = (4, 2)
 DISK_GIB = (20, 10)
 PORTS = (80, 443, 8082)
@@ -301,7 +302,7 @@ def check_cpu(ctx: Context) -> CheckResult:
 
 
 def check_ram(ctx: Context) -> CheckResult:
-    return _threshold("ram.total", "Memory", ctx.host.mem_total_bytes() / GIB, "GiB", RAM_GIB, "use a machine with 4 GiB of RAM or more")
+    return _threshold("ram.total", "Memory", ctx.host.mem_total_bytes() / GIB, "GiB", RAM_GIB, "use a machine with 4 GiB of RAM or more (8 GiB once you add apps)")
 
 
 def check_disk(ctx: Context) -> CheckResult:

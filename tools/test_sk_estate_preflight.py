@@ -103,7 +103,7 @@ HOST_FAILS = [
     ("host.root", {"uid": 1000}, "fail"),
     ("cpu.count", {"cpus": 3}, "warn"),
     ("cpu.count", {"cpus": 1}, "fail"),
-    ("ram.total", {"mem_gib": 3.5}, "warn"),
+    ("ram.total", {"mem_gib": 3.2}, "warn"),
     ("ram.total", {"mem_gib": 2.0}, "fail"),
     ("disk.free", {"disk_gib": 15}, "warn"),
     ("disk.free", {"disk_gib": 5}, "fail"),
@@ -136,6 +136,7 @@ HOST_PASSES = [
     ("host.root", {"uid": 0}),
     ("cpu.count", {"cpus": 4}),
     ("ram.total", {"mem_gib": 4.0}),
+    ("ram.total", {"mem_gib": 3.6}),
     ("disk.free", {"disk_gib": 20}),
     ("ports.free", {}),
     ("ports.free", {"busy_ports": {80, 443, 8082}, "edge": True}),
@@ -156,7 +157,7 @@ def test_host_check_passes(cid, attrs):
 
 
 def test_thresholds_are_the_documented_ones():
-    assert preflight.RAM_GIB == (4, 3) and preflight.CPUS == (4, 2) and preflight.DISK_GIB == (20, 10)
+    assert preflight.RAM_GIB == (3.5, 3) and preflight.CPUS == (4, 2) and preflight.DISK_GIB == (20, 10)
     assert preflight.PORTS == (80, 443, 8082)
 
 

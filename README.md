@@ -25,7 +25,8 @@ Tunnel or Tailscale door, your own apps) with `tools/sk-estate`. Start with the
 **[quickstart](./docs/starter-estate/QUICKSTART.md)**; the reasoning and every interface are in
 **[DESIGN.md](./docs/starter-estate/DESIGN.md)**, and agents follow the runbook in
 **[AGENTS.md](./AGENTS.md)**. It is new, single node, and has no off-machine backup yet: the
-quickstart lists the limits.
+quickstart lists the limits. Check the
+**[hardware requirements](./docs/starter-estate/QUICKSTART.md#requirements)** first.
 
 ---
 
