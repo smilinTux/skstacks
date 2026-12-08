@@ -46,6 +46,7 @@ release's `backend/open_webui/config.py` and `env.py` (v0.13.4).
 |---|---|
 | Models | `ENABLE_OLLAMA_API=false`, `OPENAI_API_BASE_URL` / `OPENAI_API_KEY` (gateway), `DEFAULT_MODELS` (`DEFAULT_MODEL`), `TASK_MODEL_EXTERNAL` and `TASK_MODEL` (`TASK_MODEL`: titles, tags, follow-ups, search query generation) |
 | Web search | `ENABLE_WEB_SEARCH`, `WEB_SEARCH_ENGINE=searxng`, `SEARXNG_QUERY_URL`, `ENABLE_SEARCH_QUERY_GENERATION=true`, `WEB_SEARCH_RESULT_COUNT` (6), `WEB_SEARCH_CONCURRENT_REQUESTS` (4), `WEB_LOADER_CONCURRENT_REQUESTS` (6), `BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL=false` (fetched pages are chunked, embedded and reranked, not pasted whole) |
+| Long chats | `ENABLE_CONTEXT_COMPACTION` (`CONTEXT_COMPACTION`, default true), `CONTEXT_COMPACTION_TOKEN_THRESHOLD` (60000; keep it under the default model's context), optional `CONTEXT_COMPACTION_TOKEN_CAP` (ceiling for per-model thresholds), `WEB_FETCH_MAX_CONTENT_LENGTH` (20000 characters per fetched page; 0 = no limit) |
 | Retrieval | `RAG_EMBEDDING_ENGINE=openai`, `RAG_OPENAI_API_BASE_URL` / `RAG_OPENAI_API_KEY` / `RAG_EMBEDDING_MODEL` (skembed), `VECTOR_DB=pgvector`, `PGVECTOR_DB_URL`, `ENABLE_RAG_HYBRID_SEARCH=true`, `RAG_RERANKING_MODEL`, optional `RAG_RERANKING_ENGINE=external` + `RAG_EXTERNAL_RERANKER_URL`, `RAG_TOP_K`, `RAG_TOP_K_RERANKER`, `ENABLE_RETRIEVAL_QUERY_GENERATION=true` |
 | Tool server | `ENABLE_TOOL_SERVERS=true`, `TOOL_SERVER_CONNECTIONS` (below) |
 | Sign-in | `ENABLE_OAUTH_SIGNUP`, `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET`, `OPENID_PROVIDER_URL`, `OPENID_REDIRECT_URI`, `OAUTH_PROVIDER_NAME`, `OAUTH_SCOPES`, `ENABLE_OAUTH_ROLE_MANAGEMENT=true`, `OAUTH_ROLES_CLAIM=groups`, `OAUTH_ADMIN_ROLES`, `OAUTH_ALLOWED_ROLES`, `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=false`, `ENABLE_LOGIN_FORM=false`, `ENABLE_SIGNUP=false` |
@@ -200,6 +201,10 @@ skai:
   RERANK_URL: ""                    # optional external reranker endpoint instead of the local model
   RERANK_API_KEY: ""
   RAG_TOP_K: 8
+  CONTEXT_COMPACTION: true          # summarise older turns past the threshold (Open WebUI context compaction)
+  CONTEXT_COMPACTION_TOKEN_THRESHOLD: 60000
+  CONTEXT_COMPACTION_TOKEN_CAP: ""  # optional ceiling for per-model thresholds
+  WEB_FETCH_MAX_CONTENT_LENGTH: 20000  # characters per fetched page, 0 = no limit
   RAG_TOP_K_RERANKER: 5
   # corpus tool server and presets
   CORPUS_URL: ""                    # default http://skcorpus-<env>_skcorpus:8000

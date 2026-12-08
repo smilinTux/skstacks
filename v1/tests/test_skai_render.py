@@ -86,6 +86,20 @@ def test_env_contract_models_search_rag(base_out):
     assert e["DATABASE_URL"] == f"postgresql://skai:{BASE['DB_PASSWORD']}@db:5432/skai" == e["PGVECTOR_DB_URL"]
     assert "TOOL_SERVER_CONNECTIONS" not in e  # no CORPUS_TOKEN, no tool server
     assert "AUDIO_STT_ENGINE" not in e
+    assert e["ENABLE_CONTEXT_COMPACTION"] == "true"
+    assert e["CONTEXT_COMPACTION_TOKEN_THRESHOLD"] == "60000"
+    assert "CONTEXT_COMPACTION_TOKEN_CAP" not in e
+    assert e["WEB_FETCH_MAX_CONTENT_LENGTH"] == "20000"
+
+
+def test_context_compaction_knobs(tmp_path):
+    out = rs.ok(tmp_path, "skai", {**BASE, "CONTEXT_COMPACTION": False, "CONTEXT_COMPACTION_TOKEN_THRESHOLD": 100000,
+                                   "CONTEXT_COMPACTION_TOKEN_CAP": 200000, "WEB_FETCH_MAX_CONTENT_LENGTH": 0}, "prod")
+    e = rs.env_file(cfg(out) / "skai.env")
+    assert e["ENABLE_CONTEXT_COMPACTION"] == "false"
+    assert e["CONTEXT_COMPACTION_TOKEN_THRESHOLD"] == "100000"
+    assert e["CONTEXT_COMPACTION_TOKEN_CAP"] == "200000"
+    assert "WEB_FETCH_MAX_CONTENT_LENGTH" not in e
 
 
 def test_oidc_with_group_admin(base_out):

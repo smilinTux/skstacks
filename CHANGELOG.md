@@ -6,6 +6,21 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased (v2.26.45)
 
+### skai: context compaction on by default, fetched pages capped
+
+- `skai.env` now sets `ENABLE_CONTEXT_COMPACTION=true` (`skai.CONTEXT_COMPACTION`, default true)
+  and `CONTEXT_COMPACTION_TOKEN_THRESHOLD=60000` (Open WebUI's own defaults are off and 80000).
+  Past the threshold Open WebUI summarises the older turns with the task model and the chat
+  carries on, instead of growing until the gateway refuses the request body. Optional
+  `CONTEXT_COMPACTION_TOKEN_CAP` caps per-model thresholds.
+- `WEB_FETCH_MAX_CONTENT_LENGTH=20000` (characters per page from the built-in fetch tool), so one
+  page cannot fill the context and be resent on every later turn. `0` leaves the variable unset,
+  which Open WebUI reads as no limit.
+- With `ENABLE_PERSISTENT_CONFIG=false` (the skai default) the environment is the only source, so
+  these take effect on the next skai deploy. Tests: `v1/tests/test_skai_render.py`.
+- **Instance action**: redeploy skai. Keep the threshold under the smallest context of the models
+  people chat with; set `CONTEXT_COMPACTION: false` to keep the old behaviour.
+
 ### skmem-pg: Postgres 18 image variant, with a dump and restore runbook
 
 - New `v1/ansible/optional/skmem-pg/image/Dockerfile.pg18` (`pgvector/pgvector:0.8.7-pg18-bookworm`
