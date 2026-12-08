@@ -370,6 +370,13 @@ def test_dns_conflicts_use_the_hostname_scheme():
     assert "sso.estate.example.com" in preflight.planned_names(make_ctx(s))
 
 
+def test_planned_names_use_the_sso_label():
+    s = base_settings()
+    s["sso"]["label"] = "mylogin"
+    names = preflight.planned_names(make_ctx(s))
+    assert "mylogin.example.com" in names and "sso.example.com" not in names
+
+
 @pytest.mark.parametrize("cid", CF_CHECKS[:3] + CF_CHECKS[4:])
 def test_unreadable_secrets_fail_cleanly(cid):
     def boom():

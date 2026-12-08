@@ -92,6 +92,17 @@ def test_app_add_refuses_a_reserved_name_and_a_bad_name(env):
     assert env.main("app", "add", "Not_A_Name", "--image", IMG, "--port", "80")[0] == 65
 
 
+def test_app_add_refuses_the_configured_sso_and_dashboard_labels(env):
+    est = yaml.safe_load((env.inst / "estate.yml").read_text())
+    est["sso"]["label"] = "mylogin"
+    est["dashboard"]["label"] = "panel"
+    (env.inst / "estate.yml").write_text(yaml.safe_dump(est, sort_keys=False))
+    for name in ("mylogin", "panel"):
+        assert env.main("app", "add", name, "--image", IMG, "--port", "80")[0] == 65
+    assert env.main("app", "add", "other", "--hostname", "mylogin", "--image", IMG, "--port", "80")[0] == 65
+    assert env.main("app", "add", "other", "--image", IMG, "--port", "80")[0] == 0
+
+
 def test_app_add_will_not_overwrite_without_force(env):
     assert env.main("app", "add", "notes", "--image", IMG, "--port", "80")[0] == 0
     code, obj, _ = env.main("app", "add", "notes", "--image", IMG, "--port", "81")

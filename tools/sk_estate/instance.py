@@ -220,6 +220,8 @@ def render_role_vaults(s: dict, sec: dict, app_hosts: list[dict] | None = None) 
             "AUTHENTIK_BOOTSTRAP_TOKEN": sec["sksso_bootstrap_token"],
         },
     }
+    if s["sso"]["label"] != settings_mod.DEFAULT_SSO_LABEL:  # unset keeps the role's own sso[-env] name
+        sso["SSO_LABEL"] = s["sso"]["label"]
     hosts = [{"name": settings_mod.sso_host(s), "visibility": sso_vis},
              {"name": settings_mod.dashboard_host(s), "visibility": dash_vis}]
     hosts += [dict(h) for h in (app_hosts or [])]

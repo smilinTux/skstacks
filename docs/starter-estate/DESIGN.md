@@ -92,7 +92,7 @@ What the starter sets (`hostnames: flat`):
 
 | Service | Host | Knob |
 |---|---|---|
-| sksso | `sso.<domain>` | `sksso.CLOUDFLARED: true` (existing) |
+| sksso | `<sso label>.<domain>`, default `sso.<domain>` | `sksso.CLOUDFLARED: true` (existing), `sksso.SSO_LABEL` when the label is not `sso` |
 | skfence dashboard | `<dashboard label>.<domain>`, default `traefik.<domain>` | `skfence.DASHBOARD_HOST` (existing) |
 | skapp apps | `<hostname or name>.<domain>` | `skapp.CLOUDFLARED: true` (new role, same meaning) |
 
@@ -681,6 +681,7 @@ cluster_name=<cluster_name>
 | `private_client_cidrs` | list | `[<tailnet-v4-range>, <tailnet-v6-range>]` | |
 | `swarm.default_addr_pool` | CIDR | `""` (Docker's `10.0.0.0/8`) | passed to `docker swarm init --default-addr-pool`; required when a host address or route is inside `10.0.0.0/8` (preflight `net.subnets`) |
 | `dashboard.label` | string | `traefik` | one label |
+| `sso.label` | string | `sso` | one label; the login host is `<label>.<domain>`. Must differ from `dashboard.label`. Unset keeps `sso`, and every rendered file is unchanged. A value other than `sso` is passed to the sksso role as `SSO_LABEL` (needs a framework release that has it) |
 | `overrides` | map role to map | `{}` | non-secret role keys merged last (advanced) |
 
 `secrets.vault.yml` keys: `cloudflare_api_token` (skdoor and the tool only: Tunnel

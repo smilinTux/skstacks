@@ -21,7 +21,10 @@ gate.
 ## Traefik integration
 
 - Routes: `Host(\`sso[-<env>].<domain>\`)`, entrypoint `websecure`, TLS via
-  `main` cert resolver.
+  `main` cert resolver. `SSO_LABEL` (optional, default `sso`) is the one DNS label of that
+  host: `SSO_LABEL: login` serves `login[-<env>].<domain>`. It also feeds the CSRF trusted
+  origins, the CapAuth issuer default and the deploy script's messages. Unset renders
+  byte-identical to before. Publish DNS and the `skdoor` host for the new name yourself.
 - Backend port: 9000 (Authentik's own HTTP listener; Traefik does the TLS).
 - Sticky session cookie: `authentik-session`.
 - **Forward-auth**: for services with no native SSO support, add
