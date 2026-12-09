@@ -73,6 +73,25 @@ Each entry says what an instance must do, if anything.
   - skport no longer joins `cloud-socket-proxy-<env>`; instances that overrode
     `skport_<env>_networks` can drop that entry.
 
+### sk-estate, sksso: configurable SSO host label (`sso.label`, `sksso.SSO_LABEL`, default `sso`)
+
+- The starter estate tool takes `sso.label` in `estate.yml`: one DNS label for the login host, like
+  `dashboard.label` does for the dashboard. It is validated with the same rule, and refused when it
+  equals `dashboard.label` or a reserved name (`traefik`, `www`, `capauth`, a role name). An app whose
+  host would be the login or dashboard host is refused by `sk-estate apps add`, `up`, `doctor` and the
+  `dns.conflicts` preflight check, including an `apps/<label>.yml` that already exists. The login host in `skdoor.HOSTS`, the preflight DNS plan, `status`, `doctor`, the
+  gate checks and the outpost host all follow it.
+- The sksso role has a new optional `SSO_LABEL` (default `sso`): the Traefik router rules, the CSRF
+  trusted origins, the CapAuth issuer default, the forward-auth provider's external host, the access
+  check and the CapAuth provisioner, and the deploy script messages use it. An empty value means
+  `sso`; a value that is not one DNS label fails the deploy. The tool writes
+  it into the sksso vault only when the label is not `sso`.
+- **Instance action**: none. Unset (the default), every rendered file and the written `estate.yml`
+  are byte-identical to before (`v1/tests/test_sksso_sso_label.py`,
+  `tools/test_sk_estate_init.py::test_default_output_is_byte_identical_to_before_sso_label`). To use a
+  label, pin a release that contains this entry first, then set `sso.label`; the DNS record and the
+  Authentik tenant, outpost and OIDC redirect URIs that name the old host are yours to move.
+
 ## skstacks-v2.26.45 - 2026-12-08
 
 ### skai: context compaction on by default, fetched pages capped

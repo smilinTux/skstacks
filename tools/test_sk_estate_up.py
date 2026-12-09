@@ -1306,3 +1306,36 @@ def test_an_outpost_that_is_not_the_embedded_one_stops_gate_admin_clearly(env):
     assert len(outpost_calls(env, "set")) == 1        # refused is final: it is not retried like waiting
     assert "set authentik_host on that outpost in Authentik" in ga["next_action"]
     assert "FORWARD_AUTH_OUTPOST" in ga["next_action"]
+
+
+# ------------------------------------------------------------ sso.label ----
+
+def _label_env(env, label="mylogin"):
+    d = yaml.safe_load((env.inst / "estate.yml").read_text())
+    d["sso"]["label"] = label
+    env.edit_estate(sso=d["sso"])
+    return env
+
+
+def test_up_with_a_custom_sso_label_uses_it_everywhere(env):
+    _label_env(env)
+    env.app("hello")
+    code, obj, _ = env.up()
+    assert code == 0, (obj, env.last)
+    sso = env.world._vault("sksso")
+    assert sso["SSO_LABEL"] == "mylogin"
+    hosts = {h["name"] for h in env.world._vault("skdoor")["HOSTS"]}
+    assert "mylogin.example.com" in hosts and "sso.example.com" not in hosts
+    assert env.world.outpost_host == "https://mylogin.example.com/"
+    gate = [a for a in env.world.names() if a[0] == "curl" and "--resolve" in a and "mylogin.example.com/-/health/live/" in a[-1]]
+    assert gate and not [a for a in env.world.names() if "sso.example.com" in " ".join(a)]
+    # the fake sksso answers only for its own label: the sso apps redirect there and verify passes
+    assert env.steps(obj)["verify"]["status"] in ("done", "changed")
+
+
+def test_up_refuses_an_existing_app_that_takes_the_sso_label(env):
+    _label_env(env)
+    env.app("mylogin")
+    code, obj, out = env.up()
+    assert code != 0
+    assert "mylogin.example.com" in (out.out + out.err) and "login host" in (out.out + out.err)

@@ -146,8 +146,8 @@ for _ in $(seq 1 36); do
 done
 if [[ "$REPLICAS" == "1/1" ]]; then
     echo -e "${GREEN}${STACK_NAME} Authentik server is healthy and running.${NC}"
-    echo -e "${GREEN}SSO URL: https://sso{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}${NC}"
-    echo -e "${GREEN}Initial setup: https://sso{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}/if/flow/initial-setup/${NC}"
+    echo -e "${GREEN}SSO URL: https://{{ sksso.SSO_LABEL | default('sso', true) }}{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}${NC}"
+    echo -e "${GREEN}Initial setup: https://{{ sksso.SSO_LABEL | default('sso', true) }}{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}/if/flow/initial-setup/${NC}"
 else
     echo -e "${RED}${STACK_NAME} Authentik server health check: ${REPLICAS}${NC}"
     echo -e "${YELLOW}Recent logs:${NC}"

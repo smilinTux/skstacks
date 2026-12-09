@@ -543,6 +543,15 @@ def planned_names(ctx: Context) -> list[str]:
 def check_dns_conflicts(ctx: Context) -> CheckResult:
     title = "No planned name has a record the kit does not own"
     adopt = bool((ctx.settings["overrides"].get("skdoor") or {}).get("ADOPT_DNS"))
+    taken = []
+    for app in ctx.load_apps():
+        label = app.get("hostname") or app.get("name")
+        clash = settings_mod.framework_host_clash(ctx.settings, label) if isinstance(label, str) else None
+        if clash:
+            taken.append(f"apps/{app.get('name')}.yml would take {clash}")
+    if taken:
+        return _r("dns.conflicts", FAIL, "An app takes a framework host name", "; ".join(taken),
+                  "rename the app or set its hostname to another label, or change sso.label or dashboard.label")
 
     def run() -> CheckResult:
         cf = ctx.cf_factory(ctx.secrets().get("cloudflare_api_token") or "")

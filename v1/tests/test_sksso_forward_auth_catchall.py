@@ -264,6 +264,28 @@ def test_every_env_renders_it_with_its_own_sso_host(tmp_mod, env):
 
 
 @needs_ansible
+@pytest.mark.parametrize("env", ENVS)
+def test_sso_label_moves_the_forward_auth_external_host(tmp_mod, env):
+    out = ok(tmp_mod, {"SSO_LABEL": "mylogin"}, env=env)
+    host = "mylogin.render.example.test" if env == "prod" else f"mylogin-{env}.render.example.test"
+    assert provider(out, env)["attrs"]["external_host"] == f"https://{host}"
+    assert "https://sso" not in bp_path(out, env).read_text()
+
+
+@needs_ansible
+@pytest.mark.parametrize("label", ["", None, "sso"])
+def test_an_empty_or_default_sso_label_keeps_sso(tmp_mod, label):
+    out = ok(tmp_mod, {"SSO_LABEL": label})
+    assert provider(out)["attrs"]["external_host"] == "https://sso.render.example.test"
+
+
+@needs_ansible
+@pytest.mark.parametrize("label", ["a.b", "Login", "-x", "a" * 64, "my login"])
+def test_an_invalid_sso_label_refuses_the_deploy(tmp_mod, label):
+    assert "SSO_LABEL" in fails(tmp_mod, {"SSO_LABEL": label})
+
+
+@needs_ansible
 @pytest.mark.parametrize("flag", [False, "no", 0])
 def test_opt_out_renders_nothing_and_mounts_nothing(tmp_mod, flag):
     out = ok(tmp_mod, {"FORWARD_AUTH_ENABLED": flag})

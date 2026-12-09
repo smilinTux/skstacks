@@ -87,6 +87,10 @@ def _add(args: argparse.Namespace) -> Result:
         data["health"] = args.health
     schema = ctx.schema()
     errs = schema.validate(data, args.name)
+    if not errs:
+        clash = settings_mod.framework_host_clash(ctx.settings, data.get("hostname") or data["name"])
+        if clash:
+            errs = [f"name/hostname: would take {clash}"]
     eff, err = (None, None) if errs else _effective(ctx, data)
     if err:
         errs = [err]

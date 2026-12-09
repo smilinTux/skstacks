@@ -370,6 +370,22 @@ def test_dns_conflicts_use_the_hostname_scheme():
     assert "sso.estate.example.com" in preflight.planned_names(make_ctx(s))
 
 
+def test_planned_names_use_the_sso_label():
+    s = base_settings()
+    s["sso"]["label"] = "mylogin"
+    names = preflight.planned_names(make_ctx(s))
+    assert "mylogin.example.com" in names and "sso.example.com" not in names
+
+
+def test_dns_conflicts_fail_when_an_app_takes_the_login_or_dashboard_host():
+    s = base_settings()
+    s["sso"]["label"] = "mylogin"
+    for label in ("mylogin", "traefik"):
+        res = run("dns.conflicts", make_ctx(s, apps=[{"name": "x", "hostname": label}]))
+        assert res.status == "fail" and f"{label}.example.com" in res.detail
+    assert FakeCF.calls == [] or all(c[0] != "dns" for c in FakeCF.calls)
+
+
 @pytest.mark.parametrize("cid", CF_CHECKS[:3] + CF_CHECKS[4:])
 def test_unreadable_secrets_fail_cleanly(cid):
     def boom():

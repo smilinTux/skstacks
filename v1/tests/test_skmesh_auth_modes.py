@@ -214,7 +214,7 @@ def test_dev_hostnames_are_env_suffixed_everywhere(mode):
 
 def test_sso_hostname_matches_sksso_router():
     compose = (SKSSO / "src/config/sksso/sksso.yml.j2").read_text()
-    assert "Host(`sso{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}`)" in compose
+    assert "Host(`{{ sksso.SSO_LABEL | default('sso', true) }}{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}`)" in compose
 
 
 @pytest.mark.parametrize("mode", [BASE, AUTHENTIK])

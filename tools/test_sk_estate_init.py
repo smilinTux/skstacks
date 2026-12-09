@@ -541,3 +541,79 @@ def test_secret_role_keys_in_overrides_stop_init(env):
     with pytest.raises(EstateError) as exc:
         run_init(env, inst=inst, ref=None)
     assert exc.value.code == 65 and "test-token-not-real" not in str(exc.value)
+
+
+def _vaults(inst):
+    out = {}
+    for role, tier in [("skfence", "core"), ("sksec", "core"), ("sksso", "optional"), ("skdoor", "optional"),
+                       ("sktailnet", "optional"), ("skhostfw", "optional"), ("skapp", "optional")]:
+        out[role] = kit.decrypt(inst / f"v1/ansible/{tier}/group_vars/prod/{role}-prod_vault.yml")[role]
+    return out
+
+
+def test_default_sso_label_renders_exactly_what_it_did_before_the_setting(env):
+    """No sso.label: the sksso vault has no label key, and the only sso host is sso.<domain>."""
+    inst, _ = run_init(env)
+    v = _vaults(inst)
+    assert "SSO_LABEL" not in v["sksso"]
+    assert v["skdoor"]["HOSTS"] == [{"name": "sso.example.com", "visibility": "public"},
+                                    {"name": "traefik.example.com", "visibility": "private-sso"}]
+    est = (inst / "estate.yml").read_text()
+    assert "label: sso" not in est and "label: traefik" in est
+
+
+@pytest.mark.parametrize("hostnames,profile", [("flat", "tunnel"), ("cluster", "direct")])
+def test_a_custom_sso_label_reaches_every_rendered_place(env, hostnames, profile):
+    over = {"hostnames": hostnames, "profile": profile}
+    if profile == "direct":
+        over.update(tailscale={"enabled": False}, public_address={"ipv4": "192.0.2.10"})
+    inst, _ = run_init(env, **over)
+    est_path = inst / "estate.yml"
+    est = yaml.safe_load(est_path.read_text())
+    est["sso"]["label"] = "mylogin"
+    est_path.write_text(yaml.safe_dump(est, sort_keys=False))
+    from sk_estate import settings as settings_mod
+    s = settings_mod.load(est_path)
+    sec = kit.decrypt(inst / "secrets.vault.yml")
+    roles = instance.render_role_vaults(s, sec)
+    base = "example.com" if hostnames == "flat" else "estate.example.com"
+    assert roles["skdoor"]["skdoor"]["HOSTS"][0]["name"] == f"mylogin.{base}"
+    assert roles["sksso"]["sksso"]["SSO_LABEL"] == "mylogin"
+    text = yaml.safe_dump(roles)
+    assert f"sso.{base}" not in text and f"mylogin.{base}" in text
+
+
+# Digests taken from the code as it was BEFORE sso.label existed. With no sso section the rendered role
+# vaults and the written estate.yml must hash the same, so the default is byte-identical.
+GOLDEN_DEFAULT = {
+    "tunnel-flat": ({}, "7f4feacd99c21643eda8f79b176ccb83268e9afe57baea5380527bd6334efc86",
+                    "9e9f01d8ef33c6a3a35c27f7a347e9aa47ade5245aff9762b6ed46d9e2ec9585"),
+    "direct-cluster": ({"profile": "direct", "hostnames": "cluster", "tailscale": {"enabled": False},
+                        "public_address": {"ipv4": "192.0.2.10"}},
+                       "be42d9f7cbd4ca75e325ddfe3774e5f76f4a994dc8c09d748a81757afd63c05d",
+                       "842e33957ac91a8086be9a10c552703ef7f3daca8a413ff69818c20fe7626aa4"),
+    "tailnet": ({"profile": "tailnet"}, "45f3fa8b9608a88942ffba8b9d714c2633cb597c4c1ede1e8419ab474c9afd9b",
+                "e09bfc690a0c5cf5d221e9eafe83f0a6882e110d3ffcbadae9e033cae328c01c"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(GOLDEN_DEFAULT))
+def test_default_output_is_byte_identical_to_before_sso_label(case):
+    import copy
+    import hashlib
+    import json
+
+    from sk_estate import settings as settings_mod
+    mut, want_roles, want_dump = GOLDEN_DEFAULT[case]
+    raw = yaml.safe_load((HERE.parent / "templates/config-repo/starter/estate.yml.example").read_text())
+    assert "label" not in raw["sso"]
+    raw = copy.deepcopy(raw)
+    raw.update(mut)
+    s = settings_mod.normalize(raw)
+    sec = {"cloudflare_api_token": "a", "cloudflare_acme_token": "b", "cloudflare_tunnel_token": "",
+           "tailscale_auth_key": "c", "sksso_postgres_password": "p", "sksso_secret_key": "k",
+           "sksso_bootstrap_password": "w", "sksso_bootstrap_token": "t"}
+    roles = json.dumps(instance.render_role_vaults(s, sec, [{"name": "hello.example.com", "visibility": "sso"}]),
+                       sort_keys=True)
+    assert hashlib.sha256(roles.encode()).hexdigest() == want_roles
+    assert hashlib.sha256(settings_mod.dump(s).encode()).hexdigest() == want_dump

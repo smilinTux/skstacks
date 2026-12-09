@@ -35,6 +35,9 @@ ACCOUNT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 ROLES = ("skfence", "sksec", "sksso", "skdoor", "sktailnet", "skhostfw", "skapp")
 
 CLUSTER_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+DEFAULT_SSO_LABEL = "sso"
+# Names the skapp schema reserves for apps (RESERVED_NAMES there) plus the role names; `sso` itself stays allowed.
+RESERVED_LABELS = ("traefik", "www", "capauth") + ROLES
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 FRAMEWORK_REF_RE = re.compile(r"^skstacks-v\d+\.\d+\.\d+$")
@@ -46,7 +49,7 @@ PROFILES = ("tunnel", "tailnet", "direct")
 SCHEMA: dict[str, Any] = {
     "schema": None, "domain": None, "cluster_name": None, "env": None, "profile": None,
     "hostnames": None, "framework_ref": None, "vault_password_file": None, "acme_email": None,
-    "sso": {"admin_email", "image"},
+    "sso": {"admin_email", "image", "label"},
     "cloudflare": {"tunnel_source", "account_id", "dns_proxied"},
     "tailscale": {"enabled", "login", "login_server", "hostname", "accept_dns"},
     "ssh": {"tailnet_only"},
@@ -196,6 +199,14 @@ def validate(d: Any) -> list[str]:
     if not (isinstance(label, str) and LABEL_RE.match(label)):
         errs.append("dashboard.label: one DNS label")
 
+    sso_label = sect("sso").get("label", "sso")
+    if not (isinstance(sso_label, str) and LABEL_RE.match(sso_label)):
+        errs.append("sso.label: one DNS label")
+    elif sso_label == label:
+        errs.append("sso.label: must differ from dashboard.label (both are planned host names)")
+    elif sso_label in RESERVED_LABELS:
+        errs.append(f"sso.label: {sso_label!r} is reserved (a framework hostname or role name)")
+
     ov = d.get("overrides", {})
     if not isinstance(ov, dict):
         errs.append("overrides: a map of role to map")
@@ -230,7 +241,8 @@ def normalize(d: dict) -> dict:
         "framework_ref": d.get("framework_ref"),
         "vault_password_file": d.get("vault_password_file") or f"/etc/sk-estate/{cn}.vault-pass",
         "acme_email": d["acme_email"],
-        "sso": {"admin_email": sso["admin_email"], "image": sso.get("image", DEFAULT_SSO_IMAGE)},
+        "sso": {"admin_email": sso["admin_email"], "image": sso.get("image", DEFAULT_SSO_IMAGE),
+                "label": sso.get("label", DEFAULT_SSO_LABEL)},
         "cloudflare": {
             "tunnel_source": cf.get("tunnel_source", "api"),
             "account_id": cf.get("account_id", ""),
@@ -288,7 +300,17 @@ def fqdn(s: dict, label: str) -> str:
 
 
 def sso_host(s: dict) -> str:
-    return fqdn(s, "sso")
+    return fqdn(s, s["sso"]["label"])
+
+
+def framework_host_clash(s: dict, label: str) -> str | None:
+    """The framework host (login or dashboard) an app's one-label host would collide with, else None."""
+    host = fqdn(s, label)
+    if host == sso_host(s):
+        return f"the login host ({host}, sso.label)"
+    if host == dashboard_host(s):
+        return f"the dashboard host ({host}, dashboard.label)"
+    return None
 
 
 def dashboard_host(s: dict) -> str:
@@ -300,6 +322,8 @@ def dump(s: dict) -> str:
     body = {k: v for k, v in s.items() if not (k == "private_client_cidrs" and v is None)}
     if body.get("framework_ref") is None:
         body.pop("framework_ref", None)
+    if body.get("sso", {}).get("label") == DEFAULT_SSO_LABEL:  # the default is not written, so old files stay as they were
+        body["sso"] = {k: v for k, v in body["sso"].items() if k != "label"}
     header = (
         "# Starter estate settings (schema 1), written by `sk-estate init`.\n"
         "# Edit it, then run `sk-estate up --execute`. Plaintext and secret free:\n"

@@ -56,6 +56,19 @@ def test_the_shipped_example_is_valid_and_loads(raw):
     (lambda e: e["swarm"].update(default_addr_pool="198.51.100.5/24"), "default_addr_pool"),
     (lambda e: e.update(private_client_cidrs=["nope"]), "private_client_cidrs"),
     (lambda e: e["dashboard"].update(label="a.b"), "dashboard.label"),
+    (lambda e: e["sso"].update(label="a.b"), "sso.label: one DNS label"),
+    (lambda e: e["sso"].update(label="Login"), "sso.label: one DNS label"),
+    (lambda e: e["sso"].update(label=""), "sso.label: one DNS label"),
+    (lambda e: e["sso"].update(label="a" * 64), "sso.label: one DNS label"),
+    (lambda e: e["sso"].update(label=7), "sso.label: one DNS label"),
+    (lambda e: e["sso"].update(label="-x"), "sso.label: one DNS label"),
+    (lambda e: (e["sso"].update(label="same"), e["dashboard"].update(label="same")),
+     "sso.label: must differ from dashboard.label"),
+    (lambda e: e["sso"].update(label="traefik"), "sso.label: must differ from dashboard.label"),
+    (lambda e: (e["sso"].update(label="traefik"), e["dashboard"].update(label="panel")), "sso.label: 'traefik' is reserved"),
+    (lambda e: e["sso"].update(label="www"), "sso.label: 'www' is reserved"),
+    (lambda e: e["sso"].update(label="capauth"), "sso.label: 'capauth' is reserved"),
+    (lambda e: e["sso"].update(label="skfence"), "sso.label: 'skfence' is reserved"),
     (lambda e: e.update(profile="tailnet", firewall={"enabled": False}), "firewall.enabled"),
     (lambda e: e.update(profile="tailnet", tailscale={"enabled": False}), "tailscale.enabled"),
     (lambda e: e.update(profile="direct", tailscale={"enabled": False}), "public_address"),
@@ -293,3 +306,43 @@ def test_account_id_accepts_32_hex_or_empty_and_non_secret_overrides(raw):
     assert settings.validate(raw) == []
     raw["cloudflare"]["account_id"] = ""
     assert settings.validate(raw) == []
+
+
+def test_sso_label_defaults_to_sso_and_changes_nothing(raw):
+    assert "label" not in raw["sso"]
+    s = settings.normalize(raw)
+    assert s["sso"]["label"] == "sso"
+    assert settings.sso_host(s) == "sso.example.com"
+    s["hostnames"] = "cluster"
+    assert settings.sso_host(s) == "sso.estate.example.com"
+    # the written estate.yml is byte-identical to one from before the setting existed
+    assert "label: sso" not in settings.dump(settings.normalize(raw))
+
+
+def test_sso_label_is_used_in_both_schemes(raw):
+    raw["sso"]["label"] = "mylogin"
+    assert settings.validate(raw) == []
+    s = settings.normalize(raw)
+    assert settings.sso_host(s) == "mylogin.example.com" and settings.dashboard_host(s) == "traefik.example.com"
+    s["hostnames"] = "cluster"
+    assert settings.sso_host(s) == "mylogin.estate.example.com"
+    again = yaml.safe_load(settings.dump(settings.normalize(raw)))
+    assert again["sso"]["label"] == "mylogin" and settings.validate(again) == []
+
+
+def test_sso_label_may_not_take_the_dashboard_label_even_when_dashboard_is_default(raw):
+    raw["sso"]["label"] = "traefik"
+    assert any("sso.label" in x and "dashboard.label" in x for x in settings.validate(raw))
+    raw["sso"]["label"] = "mylogin"
+    raw["dashboard"]["label"] = "mylogin"
+    assert any("sso.label" in x for x in settings.validate(raw))
+
+
+def test_the_default_label_sso_is_not_reserved_and_the_clash_helper_sees_both_hosts(raw):
+    raw["sso"]["label"] = "sso"
+    assert settings.validate(raw) == []
+    raw["sso"]["label"] = "mylogin"
+    s = settings.normalize(raw)
+    assert "login host" in settings.framework_host_clash(s, "mylogin")
+    assert "dashboard host" in settings.framework_host_clash(s, "traefik")
+    assert settings.framework_host_clash(s, "hello") is None

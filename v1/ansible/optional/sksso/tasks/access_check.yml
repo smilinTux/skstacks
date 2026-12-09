@@ -39,7 +39,7 @@
       - --url
       - "http://{{ app }}-{{ env }}_server:9000"
       - --host
-      - "{{ sksso.CAPAUTH_SSO_HOST | default('sso' ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_access_check_base) }}"
+      - "{{ sksso.CAPAUTH_SSO_HOST | default((sksso.SSO_LABEL | default('sso', true)) ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ sksso_access_check_base) }}"
     stdin: "{{ sksso.api_token | default('') }}"
   vars:
     sksso_access_check_base: "{{ sksso.DOMAIN if (sksso.CLOUDFLARED | default(false)) else (sksso.CLUSTERNAME ~ '.' ~ sksso.DOMAIN) }}"

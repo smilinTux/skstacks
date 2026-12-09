@@ -249,7 +249,7 @@ services:
       labels:
         - "traefik.enable=true"
         - "traefik.swarm.network=cloud-public-{{ env }}"
-        - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.rule=Host(`sso{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}`)"
+        - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.rule=Host(`{{ sksso.SSO_LABEL | default('sso', true) }}{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}`)"
         - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.priority=5"
         - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.entrypoints=websecure"
         - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.tls=true"
@@ -280,7 +280,7 @@ services:
 {% set _ = _api_mw.append(_s) %}
 {% endif %}
 {% endfor %}
-        - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server-api.rule=Host(`sso{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}`) && (PathPrefix(`/application/o/`) || PathPrefix(`/api/v3/`) || PathPrefix(`/-/`) || PathPrefix(`/.well-known/`))"
+        - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server-api.rule=Host(`{{ sksso.SSO_LABEL | default('sso', true) }}{% if env != 'prod' %}-{{ env }}{% endif %}.${BASE_DOMAIN}`) && (PathPrefix(`/application/o/`) || PathPrefix(`/api/v3/`) || PathPrefix(`/-/`) || PathPrefix(`/.well-known/`))"
         - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server-api.entrypoints=websecure"
         - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server-api.tls=true"
         - "traefik.http.routers.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server-api.tls.certresolver=main"
