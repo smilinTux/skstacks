@@ -36,8 +36,13 @@ ROLES = ("skfence", "sksec", "sksso", "skdoor", "sktailnet", "skhostfw", "skapp"
 
 CLUSTER_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 DEFAULT_SSO_LABEL = "sso"
-# Names the skapp schema reserves for apps (RESERVED_NAMES there) plus the role names; `sso` itself stays allowed.
+# Names the skapp schema reserves for apps (RESERVED_NAMES there) plus the 7 roles this tool deploys; `sso` itself
+# stays allowed. This is deliberately narrower than the skapp schema's framework_role_names() (every directory under
+# v1/ansible/{core,optional}): validate() here is a pure function of the settings dict with no framework checkout in
+# reach, and loading app_schema needs one. A label that names another framework role (say `skmon`) is therefore
+# accepted by this check; an app that takes the login label is still refused where apps are loaded.
 RESERVED_LABELS = ("traefik", "www", "capauth") + ROLES
+# Always use LABEL_RE.fullmatch: `$` also matches before a final newline, so `match` would accept "login\n".
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 FRAMEWORK_REF_RE = re.compile(r"^skstacks-v\d+\.\d+\.\d+$")
@@ -91,7 +96,7 @@ def validate(d: Any) -> list[str]:
     if not isinstance(domain, str):
         errs.append("domain: required string")
     elif not (domain == domain.lower() and domain.count(".") >= 1
-              and all(LABEL_RE.match(x) for x in domain.split("."))):
+              and all(LABEL_RE.fullmatch(x) for x in domain.split("."))):
         errs.append("domain: lowercase, at least two labels")
     cn = d.get("cluster_name")
     if not isinstance(cn, str):
@@ -196,11 +201,11 @@ def validate(d: Any) -> list[str]:
             errs.append("swarm.default_addr_pool: an IPv4 CIDR (network address) or empty")
 
     label = sect("dashboard").get("label", "traefik")
-    if not (isinstance(label, str) and LABEL_RE.match(label)):
+    if not (isinstance(label, str) and LABEL_RE.fullmatch(label)):
         errs.append("dashboard.label: one DNS label")
 
     sso_label = sect("sso").get("label", "sso")
-    if not (isinstance(sso_label, str) and LABEL_RE.match(sso_label)):
+    if not (isinstance(sso_label, str) and LABEL_RE.fullmatch(sso_label)):
         errs.append("sso.label: one DNS label")
     elif sso_label == label:
         errs.append("sso.label: must differ from dashboard.label (both are planned host names)")
