@@ -31,13 +31,50 @@ networks:
    older image keeps the old target. Mounting /var/lib/postgresql/data under an 18 image would
    leave the real data dir on an anonymous volume. The default here must stay in step with the
    image default below (test_postgres18_guard.py). #}
+{# sksso.SENSITIVE_STORE (default env). swarm: the database password, the Authentik secret key, the SMTP
+   password and the backup sidecar's .pgpass are Swarm secrets (file sources under
+   /var/data/config/<stack>/secrets, written by the playbook, root only), and each service gets only the
+   ones it uses: postgres its password, server and worker the password, key and (with email) SMTP
+   password, the backup sidecar its .pgpass, redis none and no env_file at all. Secret names carry a
+   hash of the content (sksso_swarm_ids, from the playbook), so a rotated value rolls the services:
+   Swarm secrets are immutable. The AUTHENTIK_BOOTSTRAP_* pair cannot be read from a file by Authentik,
+   so it stays an env_file value, in sksso-bootstrap.env for server and worker only, and none at all
+   with sksso.BOOTSTRAP_RETIRED. Unset, nothing below renders and the file is what it always was. #}
+{% set _sec_swarm = (sksso.SENSITIVE_STORE | default('env', true)) == 'swarm' %}
+{% set _bs_keys = namespace(n=0) %}
+{% for _k in (sksso.extra_env | default({})).keys() %}
+{% if _k.startswith('AUTHENTIK_BOOTSTRAP_') %}
+{% set _bs_keys.n = _bs_keys.n + 1 %}
+{% endif %}
+{% endfor %}
+{% set _bs_file = _sec_swarm and _bs_keys.n > 0 and not ((sksso_bootstrap_retired | default(false))) %}
+{% set _sec_email = _sec_swarm and (sksso_swarm_email | default(false)) %}
 {% set _pg_data_mount = '/var/lib/postgresql' if ((sksso.POSTGRES_IMAGE | default('postgres:18')).split('@')[0].split('/')[-1].split(':')[-1].lstrip('pg').split('.')[0].split('-')[0] | int(0)) >= 18 else '/var/lib/postgresql/data' %}
+{% if _sec_swarm %}
+secrets:
+  {{ sksso_swarm_ids.db }}:
+    file: /var/data/config/{{ app }}-{{ env }}/secrets/pg_password
+  {{ sksso_swarm_ids.signing }}:
+    file: /var/data/config/{{ app }}-{{ env }}/secrets/secret_key
+{% if _sec_email %}
+  {{ sksso_swarm_ids.smtp }}:
+    file: /var/data/config/{{ app }}-{{ env }}/secrets/email_password
+{% endif %}
+  {{ sksso_swarm_ids.dump }}:
+    file: /var/data/config/{{ app }}-{{ env }}/secrets/backup_pgpass
+
+{% endif %}
 services:
   postgres:
     image: {{ sksso.POSTGRES_IMAGE | default('postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42') }}
-    env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
+    env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}{{ '-postgres' if _sec_swarm else '' }}.env
     environment:
       - PGTEMP=/var/lib/postgresql/data/tmp
+{% if _sec_swarm %}
+    secrets:
+      - source: {{ sksso_swarm_ids.db }}
+        target: pg_password
+{% endif %}
     deploy:
       mode: replicated
       replicas: {{ sksso.postgres_replicas | default(1) }}
@@ -75,6 +112,13 @@ services:
     env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}-backup.env
     environment:
       - PGTEMP=/dump/tmp
+{% if _sec_swarm %}
+    secrets:
+      # libpq ignores a .pgpass that is group or world accessible: 0400, owned by the user the sidecar runs as (root)
+      - source: {{ sksso_swarm_ids.dump }}
+        target: backup_pgpass
+        mode: 0400
+{% endif %}
     volumes:
       - /var/data/{{ app }}-{{ env }}/database-dump:/dump
       - /etc/localtime:/etc/localtime:ro
@@ -128,7 +172,9 @@ services:
 
   redis:
     image: {{ sksso.REDIS_IMAGE | default('docker.io/library/redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53') }}
+{% if not _sec_swarm %}
     env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
+{% endif %}
     command: redis-server --dir /data --save 60 1 --loglevel warning
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
@@ -159,8 +205,25 @@ services:
 
   server:
     image: "{{ sksso.IMAGE | default('ghcr.io/goauthentik/server:' ~ (sksso.authentik_version | default('2024.4.2'))) }}"
+{% if _bs_file %}
+    env_file:
+      - /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
+      - /var/data/config/{{ app }}-{{ env }}/{{ app }}-bootstrap.env
+{% else %}
     env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
+{% endif %}
     command: server
+{% if _sec_swarm %}
+    secrets:
+      - source: {{ sksso_swarm_ids.db }}
+        target: pg_password
+      - source: {{ sksso_swarm_ids.signing }}
+        target: secret_key
+{% if _sec_email %}
+      - source: {{ sksso_swarm_ids.smtp }}
+        target: email_password
+{% endif %}
+{% endif %}
     deploy:
       mode: replicated
       replicas: {{ sksso.server_replicas | default(1) }}
@@ -260,8 +323,25 @@ services:
 
   worker:
     image: "{{ sksso.IMAGE | default('ghcr.io/goauthentik/server:' ~ (sksso.authentik_version | default('2024.4.2'))) }}"
+{% if _bs_file %}
+    env_file:
+      - /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
+      - /var/data/config/{{ app }}-{{ env }}/{{ app }}-bootstrap.env
+{% else %}
     env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
+{% endif %}
     command: worker
+{% if _sec_swarm %}
+    secrets:
+      - source: {{ sksso_swarm_ids.db }}
+        target: pg_password
+      - source: {{ sksso_swarm_ids.signing }}
+        target: secret_key
+{% if _sec_email %}
+      - source: {{ sksso_swarm_ids.smtp }}
+        target: email_password
+{% endif %}
+{% endif %}
     deploy:
       mode: replicated
       replicas: {{ sksso.worker_replicas | default(1) }}

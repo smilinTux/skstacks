@@ -28,7 +28,7 @@ from sk_estate.steps.final import Verify  # noqa: E402
 
 PASS, WARN, FAIL, SKIP = "pass", "warn", "fail", "skip"
 ALL_IDS = ["swarm.single_node", "services.replicas", "images.pinned", "pins.framework", "tls.certs", "edge.dashboard_private",
-           "gate.sso_up", "gate.closed", "gate.admin_group", "public.listed", "private.refused_from_tunnel", "private.ingress_clean",
+           "gate.sso_up", "gate.closed", "gate.admin_group", "sso.bootstrap_retired", "public.listed", "private.refused_from_tunnel", "private.ingress_clean",
            "private.reachable_tailnet", "tunnel.healthy", "dns.records", "shield.bouncer_live", "shield.ban_enforced",
            "shield.real_ip", "ports.listening", "firewall.active", "ssh.exposure", "host_apps.bind", "secrets.files",
            "time.sync", "disk.free", "backups.status"]
@@ -49,6 +49,50 @@ def test_a_healthy_estate_has_no_failure_and_only_the_backup_warning(env):
     assert [k for k, v in by.items() if v == FAIL] == []
     assert [k for k, v in by.items() if v == WARN] == ["backups.status"]
     assert by["public.listed"] == PASS and by["host_apps.bind"] == SKIP
+
+
+# ------------------------------------------------- SSO bootstrap settings --
+
+def test_sso_bootstrap_retired_passes_when_the_specs_carry_none(env):
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == PASS
+
+
+def test_sso_bootstrap_retired_warns_by_name_and_never_prints_a_value(env):
+    env.world.service_env["sksso-prod_worker"] = ["TZ=UTC", "AUTHENTIK_BOOTSTRAP_TOKEN=live-token-value-not-real",
+                                                  "AUTHENTIK_BOOTSTRAP_PASSWORD=live-password-value-not-real"]
+    env.world.service_env["sksso-prod_server"] = ["AUTHENTIK_BOOTSTRAP_TOKEN=live-token-value-not-real"]
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == WARN
+    assert "sksso-prod_worker has AUTHENTIK_BOOTSTRAP_PASSWORD, AUTHENTIK_BOOTSTRAP_TOKEN" in r.detail
+    assert "sksso-prod_server has AUTHENTIK_BOOTSTRAP_TOKEN" in r.detail
+    assert "BOOTSTRAP_RETIRED" in (r.next_action or "")
+    assert "value-not-real" not in json.dumps(r.__dict__, default=str)
+
+
+def test_sso_bootstrap_retired_keeps_warning_while_the_token_object_exists(env):
+    env.world.bootstrap_token_rows = 1
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == WARN and "token still exists" in r.title and "retire-bootstrap-token" in (r.next_action or "")
+    argv, stdin = env.world.token_queries[-1]
+    assert "Bearer" in stdin and "@-" in argv
+    assert stdin.split("Bearer ")[1].strip() not in " ".join(argv)       # the token is on stdin, not in argv
+    env.world.bootstrap_token_rows = 0
+    assert env.run("sso.bootstrap_retired").status == PASS
+
+
+def test_sso_bootstrap_retired_degrades_when_the_api_does_not_answer(env):
+    env.world.token_api_up = False
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == PASS and "not checked" in r.detail
+    env.world.service_env["sksso-prod_worker"] = ["AUTHENTIK_BOOTSTRAP_TOKEN=x-not-real"]
+    assert env.run("sso.bootstrap_retired").status == WARN
+
+
+def test_sso_bootstrap_retired_is_skipped_when_sso_is_not_running(env):
+    for n in [n for n in env.world.services if n.startswith("sksso-prod_")]:
+        del env.world.services[n]
+    assert env.run("sso.bootstrap_retired").status == SKIP
 
 
 # ---------------------------------------------------------- swarm, services --

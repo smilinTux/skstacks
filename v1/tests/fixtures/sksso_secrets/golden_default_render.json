@@ -1,0 +1,30 @@
+{
+ "baseline_commit": "dff84c14f1443d4d0ad29513352e18aa8478fc9c",
+ "cases": {
+  "base-dev": {
+   "combined": "824a63a6bb3f39904dbaca8d",
+   "files": 16
+  },
+  "base-prod": {
+   "combined": "8c7695a1dc2442b683a340be",
+   "files": 16
+  },
+  "base-staging": {
+   "combined": "5eabba2ad765a3011347e09e",
+   "files": 16
+  },
+  "rich-dev": {
+   "combined": "9a219cec6556af433768781e",
+   "files": 23
+  },
+  "rich-prod": {
+   "combined": "84be5c02b99e9bd82ba4fe1e",
+   "files": 23
+  },
+  "starter-prod": {
+   "combined": "1aa614d2f4a62f024439c044",
+   "files": 16
+  }
+ },
+ "digest": "per case: number of rendered files, and the first 24 hex characters of sha256 over the sorted lines 'path<TAB>sha256(file)' (full per-file digests were taken on main at baseline_commit)"
+}

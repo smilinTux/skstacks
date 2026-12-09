@@ -5,6 +5,30 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### sksso: secrets as Swarm secrets (opt-in), and a way to retire the bootstrap token
+
+- Hardening: the database password, the Authentik secret key and the bootstrap values were literal
+  lines of one env file that postgres, redis, server and worker all read, and the backup sidecar had
+  `PGPASSWORD`, so anything that can read a service spec could read them. New role var
+  `sksso.SENSITIVE_STORE: env|swarm`. **Default `env`: unchanged**, the default render is byte-identical
+  (checked against digests taken from main before the change, `v1/tests/test_sksso_secrets_hardening.py`).
+- `swarm`: the password, the secret key and the SMTP password are Swarm secrets read through
+  Authentik's `file://` syntax and the Postgres image's `POSTGRES_PASSWORD_FILE`; the backup sidecar
+  reads a `.pgpass` secret (`PGPASSFILE`). Each service mounts only what it uses: postgres gets its own
+  env file, redis gets no env file and no secret. Secret names carry a hash of the content, so a rotated
+  value rolls the services. Authentik cannot read `AUTHENTIK_BOOTSTRAP_*` or the OIDC client secrets
+  (`!Env` in blueprints) from files: the bootstrap pair moves to `sksso-bootstrap.env` on server and
+  worker only; the OIDC client secrets stay in `sksso.env`.
+- New `sksso.BOOTSTRAP_RETIRED: true` (either mode) drops `AUTHENTIK_BOOTSTRAP_*` from the services
+  once the first admin sign-in works, and `src/sksso/retire-bootstrap-token.sh` deletes the
+  non-expiring bootstrap token object that outlives the variable (after making sure the automation
+  token holds the same key). `sk-estate doctor` has a new warning, `sso.bootstrap_retired`, while a
+  bootstrap value is still in the SSO service specs.
+- **Instance action**: none required. To opt in, set `SENSITIVE_STORE: swarm` and redeploy (README
+  "Secrets as Swarm secrets"); after the first admin sign-in, set `BOOTSTRAP_RETIRED: true`, redeploy
+  and run the retire script (README "Retiring the bootstrap token"). A starter estate can set both
+  under `overrides.sksso` in `estate.yml`; `sk-estate init` does not turn them on.
+
 ### starter estate: hardware requirements, measured
 
 - New "Requirements" section near the top of `docs/starter-estate/QUICKSTART.md` (minimum and

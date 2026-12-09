@@ -61,6 +61,90 @@
         (sksso.CLUSTERNAME | default('')) == '' or
         (sksso.DOMAIN | default('')) == ''
 
+    - name: Fail closed on an unknown sksso.SENSITIVE_STORE
+      # env (the default) keeps every secret in the env files, exactly as before; swarm moves them
+      # into Swarm secrets (README "Secrets as Swarm secrets").
+      assert:
+        that:
+          - (sksso.SENSITIVE_STORE | default('env', true)) in ['env', 'swarm']
+        fail_msg: >-
+          sksso.SENSITIVE_STORE must be env (the default) or swarm, got {{ sksso.SENSITIVE_STORE | default('env', true) }}.
+        quiet: true
+
+    - name: Work out whether the bootstrap values are retired (sksso.BOOTSTRAP_RETIRED)
+      set_fact:
+        sksso_bootstrap_retired: "{{ sksso.BOOTSTRAP_RETIRED | default(false) | bool }}"
+      tags:
+        - always
+
+    - name: Fail closed on a secret with leading or trailing whitespace (sksso.SENSITIVE_STORE swarm)
+      # Authentik strips whitespace from a file:// value, the Postgres image strips only trailing newlines:
+      # a value with edge whitespace would mean two different passwords.
+      assert:
+        that:
+          - (sksso.postgres_password | string) == (sksso.postgres_password | string | trim)
+          - (sksso.authentik_secret_key | string) == (sksso.authentik_secret_key | string | trim)
+          - (sksso.email_password | default('', true) | string) == (sksso.email_password | default('', true) | string | trim)
+        fail_msg: >-
+          sksso.postgres_password, authentik_secret_key and email_password must not start or end with whitespace
+          when sksso.SENSITIVE_STORE is swarm.
+        quiet: true
+      when: (sksso.SENSITIVE_STORE | default('env', true)) == 'swarm'
+
+    - name: Work out the Swarm secrets (sksso.SENSITIVE_STORE swarm)
+      # Swarm secrets are immutable: each name carries a KEYED hash of the content (the salt is another
+      # secret of this vault, so the suffix cannot be used to confirm a guessed value from a service
+      # spec), so a rotated value gets a new name and rolls the services that mount it. The .pgpass line escapes backslash
+      # and colon as libpq requires. An empty value (no SMTP password) is not a secret and is
+      # skipped below. Values never reach a log (no_log).
+      set_fact:
+        sksso_secrets_swarm: true
+        sksso_swarm_email: "{{ sksso.email_host is defined and (sksso.email_password | default('', true) | string | length > 0) }}"
+        sksso_secret_values:
+          db:
+            salt: "{{ sksso.authentik_secret_key | string }}"
+            file: pg_password
+            value: "{{ sksso.postgres_password | string }}"
+          signing:
+            salt: "{{ sksso.postgres_password | string }}"
+            file: secret_key
+            value: "{{ sksso.authentik_secret_key | string }}"
+          smtp:
+            salt: "{{ sksso.authentik_secret_key | string }}"
+            file: email_password
+            value: "{{ sksso.email_password | default('', true) | string }}"
+          dump:
+            salt: "{{ sksso.authentik_secret_key | string }}"
+            file: backup_pgpass
+            value: >-
+              postgres:5432:{{ sksso.postgres_db | default('authentik') | string | replace("\\", "\\\\") | replace(":", "\\:") }}:{{ sksso.postgres_user | string | replace("\\", "\\\\") | replace(":", "\\:") }}:{{ sksso.postgres_password | string | replace("\\", "\\\\") | replace(":", "\\:") }}
+      when: (sksso.SENSITIVE_STORE | default('env', true)) == 'swarm'
+      no_log: true
+      tags:
+        - always
+
+    - name: Name the Swarm secrets after their content
+      set_fact:
+        sksso_swarm_ids: >-
+          {{ sksso_swarm_ids | default({}) | combine({item.key: app ~ '-' ~ env ~ '-' ~ item.value.file ~ '-' ~ ((item.value.salt ~ ':' ~ item.value.file ~ ':' ~ item.value.value) | hash('sha256') | truncate(12, True, ''))}) }}
+      loop: "{{ sksso_secret_values | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: (sksso_secrets_swarm | default(false)) and (item.value.value | length > 0)
+      no_log: true
+      tags:
+        - always
+
+    - name: Decide whether the bootstrap env file is written (sksso.SENSITIVE_STORE swarm)
+      set_fact:
+        sksso_bootstrap_file: >-
+          {{ (sksso.extra_env | default({})).keys() | select('match', '^AUTHENTIK_BOOTSTRAP_') | list | length > 0
+             and not sksso_bootstrap_retired }}
+      when: sksso_secrets_swarm | default(false)
+      no_log: true
+      tags:
+        - always
+
     - name: Fail closed on local database paths without a pinned data node
       # A path outside /var/data is local disk on one node. Without DATA_NODE
       # swarm may reschedule postgres or redis elsewhere and start them on an
@@ -158,6 +242,32 @@
         group: "{{ sksso.authentik_uid | default(1000) }}"
         mode: '0755'
 
+    - name: Create the {{ app }} secrets directory (root only; sksso.SENSITIVE_STORE swarm)
+      file:
+        path: /var/data/config/{{ app }}-{{ env }}/secrets
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: sksso_secrets_swarm | default(false)
+      tags:
+        - templates
+
+    - name: Write the {{ app }} secret files (docker secret sources, root only; sksso.SENSITIVE_STORE swarm)
+      copy:
+        content: "{{ item.value.value }}"
+        dest: "/var/data/config/{{ app }}-{{ env }}/secrets/{{ item.value.file }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop: "{{ sksso_secret_values | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      no_log: true
+      when: (sksso_secrets_swarm | default(false)) and (item.value.value | length > 0)
+      tags:
+        - templates
+
     - name: Process {{ app }} environment templates
       template:
         src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item.src }}"
@@ -169,6 +279,40 @@
         - { src: "{{ app }}.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env", mode: "0600" }
         - { src: "{{ app }}.sh.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env", mode: "0640" }
         - { src: "{{ app }}-backup.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}-backup.env", mode: "0600" }
+      tags:
+        - templates
+
+    - name: Process the {{ app }} postgres environment template (sksso.SENSITIVE_STORE swarm)
+      # postgres gets its own env file: no Authentik settings, only its password file.
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}-postgres.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}-postgres.env"
+        owner: root
+        group: root
+        mode: '0600'
+      when: sksso_secrets_swarm | default(false)
+      tags:
+        - templates
+
+    - name: Process the {{ app }} bootstrap environment template (sksso.SENSITIVE_STORE swarm, until retired)
+      # Mounted by server and worker only, and written only while the bootstrap values are set and
+      # sksso.BOOTSTRAP_RETIRED is not.
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}-bootstrap.env.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}-bootstrap.env"
+        owner: root
+        group: root
+        mode: '0600'
+      when: (sksso_secrets_swarm | default(false)) and (sksso_bootstrap_file | default(false))
+      tags:
+        - templates
+
+    - name: Remove the {{ app }} bootstrap env file once it is retired or no longer set (sksso.SENSITIVE_STORE swarm)
+      # The services stop referencing it in the same deploy; the values must not stay behind on disk.
+      file:
+        path: /var/data/config/{{ app }}-{{ env }}/{{ app }}-bootstrap.env
+        state: absent
+      when: (sksso_secrets_swarm | default(false)) and not (sksso_bootstrap_file | default(false))
       tags:
         - templates
 

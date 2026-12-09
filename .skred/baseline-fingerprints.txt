@@ -20,3 +20,35 @@ abbebd122b19006884a27719c964bf7abd02ff27:v1/ansible/optional/skorch/src/gpg-sign
 # skdoor.set.yml:6 is the render test's fake TUNNEL_TOKEN: base64 JSON of an all-zero account and tunnel id and the
 # secret not-a-secret (it must be base64 JSON to test the decode). Any-commit form; keep the value on line 6.
 *:v1/tests/render/vars/skdoor.set.yml:generic-api-key:6
+# sksso golden render digests (v1/tests/fixtures/sksso_secrets): sha256 file digests of rendered files, not credentials.
+# Only the first commit of that PR stored them as bare 64-hex values; the file now holds short combined digests.
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:5
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:13
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:14
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:15
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:23
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:31
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:32
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:33
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:41
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:49
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:50
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:51
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:59
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:60
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:68
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:69
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:70
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:75
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:76
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:84
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:85
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:93
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:94
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:95
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:100
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:101
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:109
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:117
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:118
+*:v1/tests/fixtures/sksso_secrets/golden_default_render.json:generic-api-key:119

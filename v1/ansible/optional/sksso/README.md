@@ -116,6 +116,11 @@ sksso:
   # services that register themselves with Authentik (skmesh AUTH_MODE:
   # authentik). Not rendered into sksso itself; see "Automation API token".
   api_token: "..."                 # openssl rand -hex 32
+
+  # Secrets out of the service specs - optional, default off; see
+  # "Secrets as Swarm secrets" and "Retiring the bootstrap token"
+  SENSITIVE_STORE: env                # env (default, unchanged) | swarm
+  BOOTSTRAP_RETIRED: false         # true: the AUTHENTIK_BOOTSTRAP_* variables leave the services
 ```
 
 ## Branding
@@ -397,6 +402,100 @@ copy and checks on `DATA_NODE`, which mounts both.
 for that target, and postgres starts `initdb` on an empty anonymous volume.
 Do the `--mount-rm` and `--mount-add` in separate updates, or (better)
 redeploy the stack from the template.
+
+## Secrets as Swarm secrets (opt-in)
+
+By default (`sksso.SENSITIVE_STORE: env`, or unset) the database password, the Authentik secret key and
+the bootstrap values are literal lines of one env file that postgres, redis, server and worker all read,
+and the backup sidecar has `PGPASSWORD`. Anything that can read a service spec (`docker service inspect`,
+the Docker API) gets them. `SENSITIVE_STORE: swarm` moves them out. The default render is byte-identical
+to what it was before the mode existed (`v1/tests/test_sksso_secrets_hardening.py` compares it against
+digests taken from main beforehand).
+
+With `SENSITIVE_STORE: swarm`:
+
+| Value | Where it goes | Mounted by |
+|---|---|---|
+| `postgres_password` | secret `pg_password`; postgres reads `POSTGRES_PASSWORD_FILE`, Authentik `AUTHENTIK_POSTGRESQL__PASSWORD=file:///run/secrets/pg_password` | postgres, server, worker |
+| `authentik_secret_key` | secret `secret_key`; `AUTHENTIK_SECRET_KEY=file:///run/secrets/secret_key` | server, worker |
+| `email_password` (when set) | secret `email_password`; `AUTHENTIK_EMAIL__PASSWORD=file:///run/secrets/email_password` | server, worker |
+| the backup sidecar's password | a `.pgpass` line as secret `backup_pgpass` (mode 0400), `PGPASSFILE=/run/secrets/backup_pgpass`; no `PGPASSWORD` | postgres-db-backup |
+| `AUTHENTIK_BOOTSTRAP_*` (from `extra_env`) | `sksso-bootstrap.env`, see below | server, worker (env_file only) |
+
+- Each service mounts only the secrets it uses. Redis has no `env_file`, no `environment` and no secret.
+  Postgres has its own `sksso-postgres.env` (user, database, `POSTGRES_PASSWORD_FILE`) and no Authentik
+  setting.
+- The secret files are written by the playbook under `/var/data/config/sksso-<env>/secrets/`
+  (directory 0700, files 0600, root) and declared as `file:` secrets, the same way skstor and skpods
+  do. Swarm secrets are immutable, so each name carries a hash of the content: a rotated value
+  becomes a new secret and the services that mount it roll in the same deploy. The old
+  secret is left behind unreferenced; remove it with `docker secret rm` when the new one is up.
+- Authentik reads `file://` for every `AUTHENTIK_*` configuration value. It does **not** for the
+  `AUTHENTIK_BOOTSTRAP_*` variables (they are read by a blueprint with `!Env`), nor for the client
+  secrets the OIDC blueprints read with `!Env` (`SKFLOW_OIDC_CLIENT_SECRET` and the like). Those stay
+  environment values in `sksso.env` on server and worker. They are not covered by this mode.
+- `extra_env` no longer reaches postgres in swarm mode: postgres reads only `sksso-postgres.env`
+  (user, database, timezone, the password file). A variable you added through `extra_env` for the
+  database container must be moved to the role's own settings or dropped.
+- Secrets must not start or end with whitespace (the play refuses): Authentik strips whitespace from a
+  `file://` value and the Postgres image strips only trailing newlines, so such a value would be two
+  different passwords. The secret files are written without a trailing newline.
+- Secret names carry a keyed hash of the value (the key is another secret of the vault), so the name
+  does not let anyone with access to the specs test a guessed password.
+- To ROTATE `postgres_password` first change it in the database
+  (`ALTER ROLE <postgres_user> PASSWORD '<new>'`, from `psql` in the postgres container), then change the
+  vault value and deploy; postgres never applies the variable to an existing data directory.
+- Changing the mode does not change the database password: postgres only reads it when it creates a
+  new data directory, so an existing database keeps working with the same value.
+
+### Moving an existing instance to swarm mode
+
+1. Redeploy first on the framework tag that has the mode, with the mode unset. Nothing changes.
+2. Set `SENSITIVE_STORE: swarm` in the sksso vault, keep every other value. Run the playbook with
+   `--check` first if you like: the play then reports what it would write (secrets directory, files, new
+   env files) without writing anything.
+3. Deploy. The stack redeploys postgres, server, worker and the backup sidecar with the new specs
+   (a short SSO blip while server and worker restart; redis restarts too, since its env file is gone).
+4. Check: `docker service inspect sksso-<env>_postgres --format '{{ json .Spec.TaskTemplate.ContainerSpec.Env }}'`
+   must show no password, and `docker service logs sksso-<env>_postgres-db-backup` a good dump
+   after the next run.
+5. Rollback: set the mode back to `env` and deploy. The secret files under `secrets/` are left in
+   place (root only); delete the directory when you are sure.
+
+## Retiring the bootstrap token
+
+`AUTHENTIK_BOOTSTRAP_PASSWORD` (the first admin's password) and `AUTHENTIK_BOOTSTRAP_TOKEN` are used by
+Authentik's bootstrap blueprint, which creates the admin and the token only if they do not exist and
+never updates them (in practice that is the first start; but an upgrade re-applies the blueprint, so
+while the variable is still set the token is recreated after you delete it). Leaving the variables in the service spec afterwards only keeps the
+values readable. The token is an ordinary database object (identifier `authentik-bootstrap-token`,
+non-expiring), so it outlives the variable: removing the variable does not revoke it.
+
+After the first admin sign-in works (and the admin has set a password of their own in the Authentik UI):
+
+1. **Drop the variables from the services.** Set `BOOTSTRAP_RETIRED: true` in the sksso vault (works
+   in both modes; in `swarm` mode the bootstrap env file is deleted from the node too) and redeploy.
+   Nothing else about the instance changes; `extra_env` can keep the values until step 2 if you
+   still need them to name the token.
+2. **Revoke the token object.** `src/sksso/retire-bootstrap-token.sh <env>` on a node running an
+   sksso worker, `sksso.api_token` on stdin (same way as `ensure-api-token.sh`):
+
+   ```bash
+   D=$(ssh <node> mktemp -d)
+   scp framework/v1/ansible/optional/sksso/src/sksso/{ensure-api-token,retire-bootstrap-token}.sh <node>:$D/
+   ansible-vault view --vault-password-file <pass> <sksso vault> \
+     | python3 -c 'import sys,yaml; print(yaml.safe_load(sys.stdin)["sksso"]["api_token"])' \
+     | ssh <node> "sudo bash $D/retire-bootstrap-token.sh <env>"
+   ```
+
+   It refuses while `AUTHENTIK_BOOTSTRAP_TOKEN` is still set in the container. It first makes sure the automation token `skstacks-automation-api` holds the same key (so
+   `sksso.api_token` keeps working for the other roles), then deletes the bootstrap token object. It
+   refuses to delete when the automation token does not hold the key. It is idempotent. Or delete
+   the token in the Authentik admin UI (Directory, Tokens and App passwords).
+3. Remove the three `AUTHENTIK_BOOTSTRAP_*` entries from the vault's `extra_env`.
+
+`sk-estate doctor` (`sso.bootstrap_retired`) warns while a bootstrap value is still in the SSO service
+specs.
 
 ## Deployment
 
