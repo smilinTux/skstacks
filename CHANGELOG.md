@@ -188,13 +188,15 @@ Each entry says what an instance must do, if anything.
   - sk-estate: use `overrides.skapp` and `overrides.skhostfw` (an override of
     `skfence.EXTRA_NETWORKS` replaces the tunnel profile's entry, so list it too). Fresh estates do
     not opt in by default yet.
+
 ### Small follow-ups: label newline, sksso doctor and docs, neutral wording
 
 - `sk-estate`: the one-label checks (`sso.label`, `dashboard.label`, each part of `domain`) now use `fullmatch`.
   `$` also matches before a final newline, so a YAML block scalar such as `login` plus a newline passed and
   rendered a broken `Host()` rule. The sksso `SSO_LABEL` assert in the three playbooks is anchored with `\Z` for
   the same reason (tested through real Ansible: a trailing newline is refused; unset, empty, null and a plain
-  label still deploy). Renders are unchanged. `sso.label` keeps the narrower reserved list (the roles this tool
+  label still deploy). `cluster_name`, `framework_ref`, the two email addresses, `sso.image` and
+  `cloudflare.account_id` get the same fix (`fullmatch`). Renders are unchanged. `sso.label` keeps the narrower reserved list (the roles this tool
   deploys); a test pins it.
 - `sk-estate doctor`: `sso.bootstrap_retired` is now `skip`, not `pass`, when the Authentik token API cannot be
   asked, and the admin token is only sent to an edge whose certificate verifies (no `curl -k`).

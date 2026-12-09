@@ -42,7 +42,7 @@ DEFAULT_SSO_LABEL = "sso"
 # reach, and loading app_schema needs one. A label that names another framework role (say `skmon`) is therefore
 # accepted by this check; an app that takes the login label is still refused where apps are loaded.
 RESERVED_LABELS = ("traefik", "www", "capauth") + ROLES
-# Always use LABEL_RE.fullmatch: `$` also matches before a final newline, so `match` would accept "login\n".
+# Always use fullmatch with these patterns: `$` also matches before a final newline, so `match` would accept "login\n".
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 FRAMEWORK_REF_RE = re.compile(r"^skstacks-v\d+\.\d+\.\d+$")
@@ -101,7 +101,7 @@ def validate(d: Any) -> list[str]:
     cn = d.get("cluster_name")
     if not isinstance(cn, str):
         errs.append("cluster_name: required string")
-    elif not CLUSTER_RE.match(cn):
+    elif not CLUSTER_RE.fullmatch(cn):
         errs.append("cluster_name: must match ^[a-z][a-z0-9-]{1,30}$")
     if d.get("env", "prod") != "prod":
         errs.append("env: only prod")
@@ -114,26 +114,26 @@ def validate(d: Any) -> list[str]:
     elif profile == "tunnel" and hostnames != "flat":
         errs.append("hostnames: the tunnel profile requires flat")
     ref = d.get("framework_ref")
-    if ref is not None and not (isinstance(ref, str) and FRAMEWORK_REF_RE.match(ref)):
+    if ref is not None and not (isinstance(ref, str) and FRAMEWORK_REF_RE.fullmatch(ref)):
         errs.append("framework_ref: a released skstacks-vX.Y.Z tag")
     vpf = d.get("vault_password_file")
     if vpf is not None and not (isinstance(vpf, str) and vpf.startswith("/")):
         errs.append("vault_password_file: an absolute path")
     for key in ("acme_email",):
-        if not (isinstance(d.get(key), str) and EMAIL_RE.match(d[key])):
+        if not (isinstance(d.get(key), str) and EMAIL_RE.fullmatch(d[key])):
             errs.append(f"{key}: required, an email address")
 
     sso = sect("sso")
-    if not (isinstance(sso.get("admin_email"), str) and EMAIL_RE.match(sso["admin_email"])):
+    if not (isinstance(sso.get("admin_email"), str) and EMAIL_RE.fullmatch(sso["admin_email"])):
         errs.append("sso.admin_email: required, an email address")
-    if "image" in sso and not (isinstance(sso["image"], str) and AUTHENTIK_RE.match(sso["image"])):
+    if "image" in sso and not (isinstance(sso["image"], str) and AUTHENTIK_RE.fullmatch(sso["image"])):
         errs.append("sso.image: ghcr.io/goauthentik/server:<version>@sha256:<digest>")
 
     cf = sect("cloudflare")
     if cf.get("tunnel_source", "api") not in ("api", "token"):
         errs.append("cloudflare.tunnel_source: api | token")
     acct = cf.get("account_id", "")
-    if not (isinstance(acct, str) and (acct == "" or ACCOUNT_ID_RE.match(acct))):
+    if not (isinstance(acct, str) and (acct == "" or ACCOUNT_ID_RE.fullmatch(acct))):
         errs.append("cloudflare.account_id: 32 hex characters or empty")
     if not isinstance(cf.get("dns_proxied", False), bool):
         errs.append("cloudflare.dns_proxied: bool")
