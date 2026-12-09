@@ -41,7 +41,7 @@ def _skmail(name, env="prod", **overrides):
 def _fence(name, **overrides):
     return _j2().from_string((FENCE / name).read_text()).render(
         app="skfenceha", env="prod", skfenceha={"ACME_ENABLED": False, **overrides},
-        cluster_name="test", domain="example.test")
+        cluster_name="test", domain="example.test", error_pages_src_tag="src-0123456789ab")
 
 
 def _mail_service(**overrides):

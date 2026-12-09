@@ -5,6 +5,31 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skfence, skfenceha: rebuild the error-pages image when its source changes
+
+- The error-pages image is built on the deploy node and used to be tagged `:latest` and built only
+  when missing (or with `force_rebuild_error_pages`), so a framework upgrade that changed its source
+  (the Dockerfile, `server.py` or the page template) kept running the old image. The playbooks now
+  hash the build context on the node (file names and contents, fixed order, not mtimes), tag the
+  image `<stack>-error-pages:src-<12 hex>`, and the stack file references that tag. An unchanged
+  source reuses the image already on the node; a changed source builds a new one and the stack
+  update rolls the service. `force_rebuild_error_pages=true` still rebuilds the same tag.
+- The source copy, the hash and the build are tagged `always` in the playbooks, and the stack
+  template has no `latest` fallback: a tag-limited run (`--tags compose,deploy`) resolves the same
+  source tag, and a render without it fails instead of naming a stale image.
+- The image still exists only on the node that built it, and error-pages is still pinned there.
+  skfenceha now builds on the manager that holds the ACME-master label (read after the sticky
+  label task), which can differ from the manager selected for the run (`ACME_MASTER_NODE` pinned
+  elsewhere, or after a failover). skfence builds on its own node, as before.
+- After the stack deploy, the playbooks remove the stack's other error-pages images (`:latest` and
+  all `src-` tags except the current one and the newest other one, kept for rollback) from the
+  build node, without `-f`: an image still in use stays, and a failed removal is ignored.
+- The rendered stack file differs in exactly one line: the error-pages image tag.
+- **Instance action**: none beyond deploying this version. The source tag is new, so the first
+  deploy builds the image and rolls the service, which also replaces an image left over from before
+  the read-only socket proxy change (#657). Passing `-e force_rebuild_error_pages=true` is not
+  needed, and tag-limited runs of this version work too. The old image is removed after that deploy.
+
 ### sksso: secrets as Swarm secrets (opt-in), and a way to retire the bootstrap token
 
 - Hardening: the database password, the Authentik secret key and the bootstrap values were literal

@@ -27,7 +27,7 @@ import pathlib
 import jinja2
 import pytest
 
-from skfence_legacy_support import DEFAULT_FALLBACK, intended_render
+from skfence_legacy_support import DEFAULT_FALLBACK, ERROR_PAGES_SRC_TAG, intended_render
 
 V1 = pathlib.Path(__file__).resolve().parents[1]
 CFG = V1 / "ansible/core/skfence/src/config/skfence"
@@ -58,7 +58,7 @@ def _render(path, env, skfence):
     return _template(path).render(
         env=env, app="skfence", domain="example.test", cluster_name="demo",
         NODE_HOSTNAME="web-01", skfence=skfence,
-        skfence_build_node=_Result(),
+        skfence_build_node=_Result(), error_pages_src_tag=ERROR_PAGES_SRC_TAG,
         traefik_crowdsec_plugin_bundle="crowdsec-bouncer-traefik-plugin-v0.0.0")
 
 
@@ -111,6 +111,10 @@ def test_fixture_holds_exactly_the_changed_templates():
 
 
 # The Traefik socket proxy became read-only (POST 0, only the sections the swarm provider calls).
+def ERROR_PAGES_IMAGE_DIFF(env):
+    return [f"-    image: skfence-{env}-error-pages:latest", f"+    image: skfence-{env}-error-pages:{ERROR_PAGES_SRC_TAG}"]
+
+
 SOCKET_PROXY_DIFF = [
     "+      # Read-only: Traefik only reads Swarm state. Only the sections its providers call",
     "+      # are on (swarm provider polls, so EVENTS is off); VERSION is on by default in the proxy image.",
@@ -196,7 +200,8 @@ def test_the_intended_change_is_exactly_the_dashboard_gate(env):
             "+#   - skfence.DASHBOARD_AUTH_HASH (htpasswd string; empty: LAN-only dashboard)",
         ], knobs
         # difflib orders the moved NETWORKS line by position; compare the rest as a set
-        assert sorted(d[2:]) == sorted(SOCKET_PROXY_DIFF), knobs
+        # the socket proxy env block, plus the error-pages image tag (frozen :latest to the source tag)
+        assert sorted(d[2:]) == sorted(SOCKET_PROXY_DIFF + ERROR_PAGES_IMAGE_DIFF(env)), knobs
 
 
 @pytest.mark.parametrize("name", TEMPLATES)

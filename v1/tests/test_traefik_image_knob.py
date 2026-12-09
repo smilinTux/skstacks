@@ -32,7 +32,8 @@ def skfence_services(**overrides):
     skfence = {"ACME_ENABLED": False}
     skfence.update(overrides)
     out = _env().from_string(SKFENCE.read_text()).render(
-        app="skfence", env="prod", skfence=skfence, cluster_name="test", domain="example.com")
+        app="skfence", env="prod", skfence=skfence, cluster_name="test", domain="example.com",
+        error_pages_src_tag="src-0123456789ab")
     return yaml.safe_load(out)["services"]
 
 
@@ -40,7 +41,8 @@ def skfenceha_services(**overrides):
     skfenceha = {"ACME_ENABLED": False}
     skfenceha.update(overrides)
     out = _env().from_string(SKFENCEHA.read_text()).render(
-        app="skfenceha", env="prod", skfenceha=skfenceha, cluster_name="test", domain="example.com")
+        app="skfenceha", env="prod", skfenceha=skfenceha, cluster_name="test", domain="example.com",
+        error_pages_src_tag="src-0123456789ab")
     return yaml.safe_load(out)["services"]
 
 
