@@ -79,15 +79,7 @@ def test_only_framework_packs_ship():
 
 
 def _pack_files():
-    return [f for f in PACK.rglob("*") if f.is_file()]
-
-
-def test_no_ip_addresses_or_typographic_dashes_in_pack():
-    ipv4 = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
-    for f in _pack_files():
-        text = f.read_text()
-        assert not ipv4.search(text), f
-        assert "\u2014" not in text and "\u2013" not in text, f
+    return sorted(f for f in PACK.rglob("*") if f.is_file())
 
 
 def _denylist_patterns():
@@ -99,14 +91,51 @@ def _denylist_patterns():
     return [re.compile(ln, re.I) for ln in lines if ln and not ln.startswith("#")]
 
 
+def _scan(rx_list):
+    """Return safe failure strings only: file and line, plus the entry number.
+
+    The patterns, the compiled regexes, the matched text and the file content stay inside this
+    helper, so neither a failure message nor a traceback can print them (CI masks exact secret
+    values only)."""
+    out = []
+    for f in _pack_files():
+        rel = f.relative_to(PACK)
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            for i, rx in enumerate(rx_list, 1):
+                if rx.search(line):
+                    out.append(f"{rel}:{n} matched denylist entry {i}")
+    return out
+
+
+_IPV4 = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
+_DASHES = re.compile("[\u2013\u2014]")
+
+
+def _scan_generic():
+    out = []
+    for f in _pack_files():
+        rel = f.relative_to(PACK)
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if _IPV4.search(line):
+                out.append(f"{rel}:{n} has an IPv4 address")
+            if _DASHES.search(line):
+                out.append(f"{rel}:{n} has an em or en dash")
+    return out
+
+
+def test_no_ip_addresses_or_typographic_dashes_in_pack():
+    hits = _scan_generic()
+    if hits:
+        pytest.fail("; ".join(hits), pytrace=False)
+
+
 def test_no_estate_identifiers_in_pack():
     patterns = _denylist_patterns()
     if not patterns:
         pytest.skip("ESTATE_DENYLIST is not set; the CI denylist gate covers this check")
-    for f in _pack_files():
-        text = f.read_text()
-        for rx in patterns:
-            assert not rx.search(text), f
+    hits = _scan(patterns)
+    if hits:
+        pytest.fail("; ".join(hits), pytrace=False)
 
 
 # --- sksso.branding_dir: instance-owned packs -------------------------------
