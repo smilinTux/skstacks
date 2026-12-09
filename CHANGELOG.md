@@ -63,9 +63,11 @@ Each entry says what an instance must do, if anything.
 - The fetch now proves the tag resolves (`rev-parse --verify <ref>^{commit}`) and otherwise stops
   at the fetch, naming the ref and the remote, with git's trimmed stderr (credentials removed) and a
   hint (with a shallow-mirror remedy when git says so). Input errors (missing vault
-  password file, missing secrets) are found first, in memory; then the pin runs; only then are the
-  secrets vault, role vaults and `estate.yml` written, so on any failure those and the checked-out
-  framework stay exactly as they were. A fresh init that fails at checkout can be re-run: `.gitmodules`
+  password file, missing secrets, an existing role vault that does not decrypt) are found first, in
+  memory; then the pin runs; only then are the secrets vault, role vaults and `estate.yml` written, so
+  an input or pin failure leaves those and the checked-out framework as they were. A disk or encrypt
+  error during the writes themselves can still leave some files updated, but the framework and
+  `estate.yml` stay consistent. A fresh init that fails at checkout can be re-run: `.gitmodules`
   is no longer taken for a foreign file. Credentials in the remote URL (also an unencoded `@` in a
   password) are stripped from the message.
 - **Instance action**: none.
