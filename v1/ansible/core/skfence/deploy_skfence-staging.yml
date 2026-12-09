@@ -305,6 +305,8 @@
         mode: '0600'
 
     - name: Deploy error-pages source files
+      tags:
+        - always
       copy:
         src: "{{ playbook_dir }}/src/error-pages/{{ item }}"
         dest: "/var/data/config/{{ app }}-{{ env }}/error-pages/{{ item }}"
@@ -316,6 +318,8 @@
         - server.py
 
     - name: Copy error-pages HTML template (server.py fills it per request)
+      tags:
+        - always
       copy:
         src: "{{ playbook_dir }}/src/error-pages/error.html.j2"
         dest: "/var/data/config/{{ app }}-{{ env }}/error-pages/error.html"
@@ -329,6 +333,8 @@
     # reuses the image already on this node. The hash covers file names and
     # contents only, in a fixed order, never mtimes.
     - name: Hash the error-pages build context
+      tags:
+        - always
       shell: |
         set -o pipefail
         cd "/var/data/config/{{ app }}-{{ env }}/error-pages"
@@ -341,6 +347,8 @@
       failed_when: error_pages_src_hash.rc != 0 or (error_pages_src_hash.stdout | trim | length) != 12
 
     - name: Name the error-pages image after its source
+      tags:
+        - always
       set_fact:
         error_pages_src_tag: "src-{{ error_pages_src_hash.stdout | trim }}"
 
@@ -348,6 +356,8 @@
     # force_rebuild_error_pages is set (to refresh the same source, for example
     # its base image).
     - name: Build error-pages Docker image
+      tags:
+        - always
       community.docker.docker_image:
         name: "{{ app }}-{{ env }}-error-pages:{{ error_pages_src_tag }}"
         source: build
@@ -521,6 +531,27 @@
 
     - name: Show deploy output
       debug: var=deploy_output.stdout_lines
+      tags:
+        - deploy
+
+    # Drop old error-pages images once the stack is deployed: keep the current
+    # source tag and the newest other one (a rollback target), remove the rest
+    # and :latest. No -f: an image a container still uses stays, and a failed
+    # removal is ignored.
+    - name: Remove superseded error-pages images
+      shell: |
+        repo="{{ app }}-{{ env }}-error-pages"
+        cur="{{ error_pages_src_tag }}"
+        keep=$(docker image ls "$repo" --format '{{ '{{.CreatedAt}}|{{.Tag}}' }}' | sort -r | cut -d'|' -f2 | grep '^src-' | grep -vx "$cur" | head -n 1)
+        for tag in $(docker image ls "$repo" --format '{{ '{{.Tag}}' }}'); do
+          [ "$tag" = "$cur" ] && continue
+          [ -n "$keep" ] && [ "$tag" = "$keep" ] && continue
+          docker image rm "$repo:$tag" >/dev/null 2>&1 || true
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+      failed_when: false
       tags:
         - deploy
 

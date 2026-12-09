@@ -135,7 +135,7 @@ services:
 
   error-pages:
     # Built locally by the playbook (Swarm stacks can't build in-line).
-    image: skfence-{{ env }}-error-pages:{{ error_pages_src_tag | default('latest') }}
+    image: skfence-{{ env }}-error-pages:{{ error_pages_src_tag }}
     deploy:
       mode: replicated
       replicas: 1

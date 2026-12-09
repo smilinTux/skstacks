@@ -30,7 +30,8 @@ def render_compose(**overrides):
     skfenceha.update(overrides)
     env = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)
     out = env.from_string(COMPOSE.read_text()).render(
-        app="skfenceha", env="dev", skfenceha=skfenceha, cluster_name="test", domain="example.com"
+        app="skfenceha", env="dev", skfenceha=skfenceha, cluster_name="test", domain="example.com",
+        error_pages_src_tag="src-0123456789ab",
     )
     return yaml.safe_load(out)
 

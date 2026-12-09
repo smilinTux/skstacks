@@ -273,57 +273,102 @@
       tags:
         - labels
 
-    - name: Deploy error-pages source files
-      copy:
-        src: "{{ playbook_dir }}/src/error-pages/{{ item }}"
-        dest: "/var/data/config/{{ app }}-{{ env }}/error-pages/{{ item }}"
-        owner: root
-        group: root
-        mode: '0644'
-      loop:
-        - Dockerfile
-        - server.py
-
-    - name: Copy error-pages HTML template (server.py fills it per request)
-      copy:
-        src: "{{ playbook_dir }}/src/error-pages/error.html.j2"
-        dest: "/var/data/config/{{ app }}-{{ env }}/error-pages/error.html"
-        owner: root
-        group: root
-        mode: '0644'
-
-    # The image is tagged with a hash of the build context, so a changed
-    # Dockerfile, server.py or template builds a new image (and the stack file,
-    # which references this tag, rolls the service) while an unchanged source
-    # reuses the image already on this node. The hash covers file names and
-    # contents only, in a fixed order, never mtimes.
-    - name: Hash the error-pages build context
+    # error-pages is pinned to the node that holds the ACME-master label, and the
+    # image exists only on the node that built it. The label holder can differ
+    # from this run's selected manager (ACME_MASTER_NODE pinned elsewhere, or
+    # after a failover), so the source copy, the hash and the build run on the
+    # holder. These tasks are tagged always: a tag-limited run (--tags compose or
+    # deploy) must still resolve the source tag, never fall back to a stale image.
+    - name: Find the ACME master label holder (error-pages is built there)
       shell: |
-        set -o pipefail
-        cd "/var/data/config/{{ app }}-{{ env }}/error-pages"
-        find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12
-      args:
-        executable: /bin/bash
-      register: error_pages_src_hash
+        set -u
+        found=""
+        for n in {{ (groups[target_manager_group] | default([])) | join(' ') }}; do
+          [ "$(docker node inspect "$n" --format '{{ '{{ index .Spec.Labels "traefik.acme.master" }}' }}' 2>/dev/null)" = "true" ] && found="$found $n"
+        done
+        set -- $found
+        [ $# -eq 1 ] || { echo "expected exactly one manager labeled traefik.acme.master=true, found:${found:- none}" >&2; exit 1; }
+        echo "$1"
+      register: error_pages_label_holder
       changed_when: false
       check_mode: false
-      failed_when: error_pages_src_hash.rc != 0 or (error_pages_src_hash.stdout | trim | length) != 12
+      tags:
+        - always
 
-    - name: Name the error-pages image after its source
-      set_fact:
-        error_pages_src_tag: "src-{{ error_pages_src_hash.stdout | trim }}"
+    - name: Build error-pages on the ACME master label holder
+      delegate_to: "{{ error_pages_label_holder.stdout | trim }}"
+      tags:
+        - always
+      block:
+        - name: Create the error-pages build directory on the label holder
+          file:
+            path: "/var/data/config/{{ app }}-{{ env }}/error-pages"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
 
-    # Built only when this tag is not on the node yet, or when
-    # force_rebuild_error_pages is set (to refresh the same source, for example
-    # its base image).
-    - name: Build error-pages Docker image
-      community.docker.docker_image:
-        name: "{{ app }}-{{ env }}-error-pages:{{ error_pages_src_tag }}"
-        source: build
-        build:
-          path: "/var/data/config/{{ app }}-{{ env }}/error-pages"
-          dockerfile: Dockerfile
-        force_source: "{{ force_rebuild_error_pages | default(false) }}"
+        - name: Deploy error-pages source files
+          tags:
+            - always
+          copy:
+            src: "{{ playbook_dir }}/src/error-pages/{{ item }}"
+            dest: "/var/data/config/{{ app }}-{{ env }}/error-pages/{{ item }}"
+            owner: root
+            group: root
+            mode: '0644'
+          loop:
+            - Dockerfile
+            - server.py
+
+        - name: Copy error-pages HTML template (server.py fills it per request)
+          tags:
+            - always
+          copy:
+            src: "{{ playbook_dir }}/src/error-pages/error.html.j2"
+            dest: "/var/data/config/{{ app }}-{{ env }}/error-pages/error.html"
+            owner: root
+            group: root
+            mode: '0644'
+
+        # The image is tagged with a hash of the build context, so a changed
+        # Dockerfile, server.py or template builds a new image (and the stack file,
+        # which references this tag, rolls the service) while an unchanged source
+        # reuses the image already on this node. The hash covers file names and
+        # contents only, in a fixed order, never mtimes.
+        - name: Hash the error-pages build context
+          tags:
+            - always
+          shell: |
+            set -o pipefail
+            cd "/var/data/config/{{ app }}-{{ env }}/error-pages"
+            find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12
+          args:
+            executable: /bin/bash
+          register: error_pages_src_hash
+          changed_when: false
+          check_mode: false
+          failed_when: error_pages_src_hash.rc != 0 or (error_pages_src_hash.stdout | trim | length) != 12
+
+        - name: Name the error-pages image after its source
+          tags:
+            - always
+          set_fact:
+            error_pages_src_tag: "src-{{ error_pages_src_hash.stdout | trim }}"
+
+        # Built only when this tag is not on the node yet, or when
+        # force_rebuild_error_pages is set (to refresh the same source, for example
+        # its base image).
+        - name: Build error-pages Docker image
+          tags:
+            - always
+          community.docker.docker_image:
+            name: "{{ app }}-{{ env }}-error-pages:{{ error_pages_src_tag }}"
+            source: build
+            build:
+              path: "/var/data/config/{{ app }}-{{ env }}/error-pages"
+              dockerfile: Dockerfile
+            force_source: "{{ force_rebuild_error_pages | default(false) }}"
 
     - name: Process {{ app }} environment templates
       template:
@@ -539,6 +584,28 @@
 
     - name: Show deploy output
       debug: var=deploy_output.stdout_lines
+      tags:
+        - deploy
+
+    # Drop old error-pages images once the stack is deployed: keep the current
+    # source tag and the newest other one (a rollback target), remove the rest
+    # and :latest. No -f: an image a container still uses stays, and a failed
+    # removal is ignored.
+    - name: Remove superseded error-pages images
+      shell: |
+        repo="{{ app }}-{{ env }}-error-pages"
+        cur="{{ error_pages_src_tag }}"
+        keep=$(docker image ls "$repo" --format '{{ '{{.CreatedAt}}|{{.Tag}}' }}' | sort -r | cut -d'|' -f2 | grep '^src-' | grep -vx "$cur" | head -n 1)
+        for tag in $(docker image ls "$repo" --format '{{ '{{.Tag}}' }}'); do
+          [ "$tag" = "$cur" ] && continue
+          [ -n "$keep" ] && [ "$tag" = "$keep" ] && continue
+          docker image rm "$repo:$tag" >/dev/null 2>&1 || true
+        done
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ error_pages_label_holder.stdout | trim }}"
+      changed_when: false
+      failed_when: false
       tags:
         - deploy
 

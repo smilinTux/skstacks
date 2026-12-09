@@ -22,7 +22,7 @@ def _render(**extra):
     env = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)
     env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).lower() in ("yes", "true", "1", "on")
     out = env.from_string(TEMPLATE.read_text()).render(
-        app="skfence", env="prod", skfence={"ACME_ENABLED": False}, cluster_name="test", domain="example.com", **extra)
+        app="skfence", env="prod", skfence={"ACME_ENABLED": False}, cluster_name="test", domain="example.com", error_pages_src_tag="src-0123456789ab", **extra)
     return yaml.safe_load(out)["services"]
 
 
