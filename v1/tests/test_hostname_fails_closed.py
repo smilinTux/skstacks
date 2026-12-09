@@ -11,8 +11,8 @@ override and no inventory fallback, rendering its router Host rule must
 either raise (the value chain bottoms out on a genuinely undefined variable,
 matching Ansible's default error_on_undefined_vars=True behavior) or the
 service's env playbooks must assert the vars are set before deploying.
-Falling back to the inventory host vars (cluster_name/domain - e.g. NAM's
-sksec) is fine and must keep working; only the literal default is not.
+Falling back to the inventory host vars (cluster_name/domain - e.g. a
+production instance's sksec) is fine and must keep working; only the literal default is not.
 """
 import pathlib
 import re

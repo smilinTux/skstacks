@@ -263,7 +263,7 @@ services:
     # task on a manager that never built the image, which rejected it
     # ("failed to resolve reference ... not found") and rescheduled forever
     # -- found 2026-10-03/04 (release-gate run, skfenceha hung 5h+), same
-    # class NAM hit 2026-10-01. If the label moves after a build, the next
+    # class an HA estate hit 2026-10-01. If the label moves after a build, the next
     # deploy rebuilds on the new holder.
     image: {{ app }}-{{ env }}-error-pages:{{ error_pages_src_tag }}
     deploy:
@@ -308,7 +308,7 @@ services:
     # Dumps the ACME master's acme.json into PEM files other services can
     # bind-mount (e.g. a mail server that needs its cert outside Traefik).
     #
-    # Live-parity note (skstack01, 2026-09): prod also runs a second
+    # Live-parity note (2026-09): a production instance also runs a second
     # traefik-certs-dumper-mail service dumping a separate acme-mail.json
     # into this same output dir. Left instance-only, not modeled here:
     # acme-mail.json comes from a second ACME resolver the framework does
@@ -375,7 +375,7 @@ services:
   # Why every node runs its own copy instead of one shared instance: the
   # dynamic config directory this writes into is shared NFS, and NFS gives
   # no change notification to a DIFFERENT node than the one that wrote the
-  # file (confirmed on the NAM estate, 2026-10-24: a write on node A never
+  # file (confirmed on a production estate, 2026-10-24: a write on node A never
   # fired node B's inotify watch, see CHANGELOG). Running this on every
   # node turns that limitation to our advantage instead of fighting it:
   # each node's own write is always a LOCAL write as far as that SAME
@@ -420,8 +420,8 @@ services:
       start_period: 30s
     # Needs no network at all, but a swarm service always joins one (Swarm
     # refuses `none`). Left unnamed it got an implicit <stack>_default overlay
-    # from the swarm's 10.0.0.0/8 pool, which on nam was 10.0.0.0/24, the
-    # estate LAN. So: its own internal overlay, pinned subnet, reaches nothing.
+    # from the swarm's 10.0.0.0/8 pool, which can collide with a LAN in that range.
+    # So: its own internal overlay, pinned subnet, reaches nothing.
     networks:
       - certs-watch
     volumes:

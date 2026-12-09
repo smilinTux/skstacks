@@ -2,7 +2,7 @@
 
 It used to match process command lines for `manage` or `celery`. From Authentik
 2026.5 the worker is `ak worker`, so that check failed on a working worker and
-Swarm killed it every few minutes (seen upgrading nor on 2026-11-06). Matching
+Swarm killed it every few minutes (seen upgrading one estate on 2026-11-06). Matching
 `ak` instead would always pass, because PID 1 is `dumb-init -- ak worker`."""
 import pathlib
 

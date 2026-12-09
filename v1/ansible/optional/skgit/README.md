@@ -121,7 +121,7 @@ its own git home at startup, so every repack, gc and upload-pack it spawns is
 bounded: `pack.threads = 1`, `pack.windowMemory = 256m`,
 `pack.deltaCacheSize = 64m`, `core.deltaBaseCacheLimit = 64m`, `gc.auto = 0`
 (Forgejo's own cron runs housekeeping). Without these, concurrent repacks of
-large repositories took nor's Forgejo past its memory limit (OOM, 2026-11-11).
+large repositories took one estate's Forgejo past its memory limit (OOM, 2026-11-11).
 `skgit.GIT_CONFIG` is an optional dict of git config `key: value`; a key there
 replaces the default or adds a new one. Check live with
 `docker exec <forgejo> git config --global --list | grep -E 'pack|gc'`.

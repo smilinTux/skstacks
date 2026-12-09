@@ -1,5 +1,5 @@
 """skha's per-check health-check script (skha_check.sh.j2) can only SKIP a
-check when its container_pattern is absent, never fail it. NAM's old
+check when its container_pattern is absent, never fail it. One estate's old
 per-node health scripts ASSERTED certain containers were present (VRRP
 should fail over if the local Traefik/mail container is missing) for 2 of
 its 4 checks. `require: true` on a health_checks entry closes that gap:

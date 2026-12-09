@@ -51,7 +51,7 @@ services:
       HTTP_CONTROL_SERVER_ADDRESS: ":8000"
       # Refresh the provider server list daily. PIA reuses IPs under new server
       # names, and a stale list makes the port-forward API fail its TLS name
-      # check (x509 "valid for Server-N-13a, not Server-N-8a"). That left nor
+      # check (x509 "valid for Server-N-13a, not Server-N-8a"). That left one estate
       # with no inbound peers and ~10 KB/s torrents from 2026-11-21 to 11-25.
       UPDATER_PERIOD: {{ skfetch.GLUETUN_UPDATER_PERIOD | default('24h') | to_json }}
       UPDATER_VPN_SERVICE_PROVIDERS: {{ skfetch.VPN_SERVICE_PROVIDER | default('private internet access') | to_json }}

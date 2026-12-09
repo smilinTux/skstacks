@@ -1,6 +1,6 @@
 """skstream: cli_debrid release pin and Plex watchlist sources as code.
 
-Prod (nor, 2026-11) ran six "Other Plex Watchlist" sources (managed Plex Home
+Prod (one estate, 2026-11) ran six "Other Plex Watchlist" sources (managed Plex Home
 profiles), a friends RSS source and a hand-patched plex_watchlist.py, none of
 them in the repo: the DUMB and cli_debrid configs are seeded once and then
 owned by the apps, so a deploy could neither reproduce them nor carry a new
@@ -131,14 +131,14 @@ def test_pins_cli_debrid_to_a_clyde_commit_and_turns_release_and_branch_off():
 
 @pytest.mark.parametrize("bad", ["v0.7.81", "v0.9.7", "main", PIN[:12], PIN.upper()])
 def test_a_release_tag_or_short_sha_is_refused(bad):
-    # A release tag installs clyde's Windows-only asset and cli_debrid never starts (nor 2026-11-28).
+    # A release tag installs clyde's Windows-only asset and cli_debrid never starts (one estate, 2026-11-28).
     with pytest.raises(ValueError):
         sc.converge_dumb({"cli_debrid": {}}, bad)
 
 
 def test_a_pin_points_cli_debrid_at_the_real_data_paths():
     # A pinned release is reinstalled into /cli_debrid on every start and the
-    # /cli_debrid/data symlink did not survive it on nor (PermissionError).
+    # /cli_debrid/data symlink did not survive it on one estate (PermissionError).
     cfg = {"cli_debrid": {"config_file": "/cli_debrid/data/config/config.json",
                           "env": {"USER_CONFIG": "/cli_debrid/data/config/", "CLI_DEBRID_PORT": "5000"}}}
     assert sc.converge_dumb(cfg, PIN)
@@ -158,7 +158,7 @@ def test_empty_version_leaves_dumb_alone():
 
 def test_a_pin_switches_off_the_standalone_battery():
     # cli_debrid >= v0.7.29 has no cli_battery/main.py; DUMB's own battery service
-    # then crashes and holds cli_debrid back (seen on nor 2026-11-08).
+    # then crashes and holds cli_debrid back (seen on one estate 2026-11-08).
     cfg = {"cli_debrid": {"enabled": True, "release_version_enabled": True,
                           "release_version": PIN, "branch_enabled": False},
            "cli_battery": {"enabled": True, "process_name": "CLI Battery"}}
@@ -372,7 +372,7 @@ def test_absent_score_knobs_change_nothing():
 
 
 def test_an_equal_int_and_float_is_not_a_change():
-    # nor's live config carries 1000 (int) and 1.0; a deploy must not rewrite it.
+    # a live config carries 1000 (int) and 1.0; a deploy must not rewrite it.
     cfg = seed_cli()
     cfg["Scraping"] = {"minimum_scrape_score": 1, "versions": {"1080p": {"foreign_language_penalty": 1000}}}
     assert not sc.converge_cli(cfg, {"versions": ["1080p"], "foreign_language_penalty": None,
@@ -386,7 +386,7 @@ def test_playbooks_pass_the_score_knobs(env):
     assert "'minimum_scrape_score': skstream.CLI_DEBRID_MINIMUM_SCRAPE_SCORE | default(None)" in text
 
 
-# ---- 3D / disc-image junk and multi-audio ranking (nor, 2026-11-15) ---------------
+# ---- 3D / disc-image junk and multi-audio ranking (one estate, 2026-11-15) ---------------
 
 @pytest.mark.parametrize("title,hit", [
     ("Ant-Man.2015.1080p.3D.BluRay.AVC.DTS-HD.MA.7.1-RARBG", True),

@@ -111,7 +111,7 @@ admin account once `disableAuth` is true, so create that account, THEN let
 the next deploy flip the setting). That "next deploy" does not have to be
 a full deploy: `--tags authmode` runs only the vault load, the AUTH_MODE
 resolve/assert/conflict checks and the `disableAuth` toggle itself (found
-2026-10-24, nor: an instance that had its admin account created after its
+2026-10-24, one estate: an instance that had its admin account created after its
 last deploy was stuck showing Kuma's own login behind Authentik until the
 next full redeploy; `--tags authmode` is the standalone fix for exactly
 that window, no redeploy, no other service touched). If the admin

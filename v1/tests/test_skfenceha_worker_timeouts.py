@@ -1,5 +1,5 @@
 """Live-parity hooks for skfenceha's worker-role Traefik (live_parity run,
-framework vs skstack01 prod). skstack01 prod's worker Traefik carries long
+framework vs a production instance). That instance's worker Traefik carries long
 transport timeouts so multi-GB skhub (Nextcloud) uploads and chunk assembly
 survive; the framework rendered Traefik's short defaults
 (responseHeaderTimeout 30s), which cuts those uploads off.

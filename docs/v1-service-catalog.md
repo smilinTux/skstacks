@@ -1842,7 +1842,7 @@ This catalog already used the framework's convention consistently for all
 pass*: `test_no_latest_images.py` now also rejects variant-only tags
 (`redis:alpine`) and major-only tags (`registry:2`, `postgres:16`) unless
 digest-pinned, and every image it now catches is pinned - to the exact
-version matching skstack01 prod's running digest where prod runs that
+version matching a production instance's running digest where it runs that
 image, otherwise to the current stable release. sksync's image is now an
 instance-overridable var (`sksync.SYNCTHING_VERSION`) like every other
 service.

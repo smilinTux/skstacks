@@ -1,4 +1,4 @@
-"""Live-parity hook: skpeek (SearXNG) on skstack01 sets INSTANCE_NAME,
+"""Live-parity hook: skpeek (SearXNG) on a production instance sets INSTANCE_NAME,
 SEARXNG_DEBUG, SEARXNG_PRIVACY, SEARXNG_SECRET_KEY, SEARXNG_THEME as
 container env vars (verified via docker service inspect skpeek-prod_skpeek,
 names only), while the framework moved instance_name/debug/theme into

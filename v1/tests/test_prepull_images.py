@@ -1,6 +1,6 @@
 """Pre-pull images before `docker stack deploy` (shared/tasks/prepull_images.yml).
 
-Incident, nor estate, 2026-11-27: an sksso deploy moved Authentik to a new
+Incident, one estate, 2026-11-27: an sksso deploy moved Authentik to a new
 ghcr.io digest and every task pull on the worker nodes was answered `denied`.
 The image existed and a manual `docker pull` worked on every node right after,
 but the stack deploy had already replaced the service spec, so server and worker

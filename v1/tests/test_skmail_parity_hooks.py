@@ -1,5 +1,5 @@
-"""Live-parity hooks for skmail (live_parity run, framework vs skstack01
-prod). Each hook defaults to the value previously hardcoded in the template,
+"""Live-parity hooks for skmail (live_parity run, framework vs a production
+instance). Each hook defaults to the value previously hardcoded in the template,
 so an instance that sets none of them renders unchanged:
 
 - skmail.RESOURCES_LIMITS_CPUS / RESOURCES_LIMITS_MEMORY /

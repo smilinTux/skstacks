@@ -29,7 +29,7 @@ skflow:
   WORKER_MEMORY_RESERVATION: "512M"
   NATIVE_WORKER_REPLICAS: 1
   # A tag-scoped pool, so a slow script does not starve the shared workers.
-  # Mirrors the live fwe talk_catchup pool on nam prod.
+  # Mirrors the live fwe talk_catchup pool on a production estate.
   TAGGED_WORKERS:
     - name: catchup
       tags: fwe-catchup

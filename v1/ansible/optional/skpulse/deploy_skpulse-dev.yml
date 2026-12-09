@@ -487,7 +487,7 @@
       # On by default (AUTHENTIK_TILE: true); opt out per instance with
       # AUTHENTIK_TILE: false. The fleet's convention until now was a
       # hand-made Authentik bookmark tile
-      # (see docs/runbooks/sksso.md "Portal tile icons" on the nor
+      # (see docs/runbooks/sksso.md "Portal tile icons" on a production
       # instance). This gives skpulse the same tile as code: a
       # provider-less core.Application bound to a group, so it shows
       # on the portal for admins without touching forward auth.

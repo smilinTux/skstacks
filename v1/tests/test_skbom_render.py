@@ -358,7 +358,7 @@ def test_postgres_18_pin_mounts_the_parent_dir(tmp_path):
 
 
 def test_postgres_first_init_start_period(base_out, tmp_path):
-    # First-boot initdb on NFS /var/data took ~2.5 min on nor (2026-11-21); a 30s start
+    # First-boot initdb on NFS /var/data took ~2.5 min on one estate (2026-11-21); a 30s start
     # period killed it half-way (exit 137), leaving a cluster without the pg_hba host line.
     hc = compose(base_out)["services"]["postgres"]["healthcheck"]
     assert hc["start_period"] == "300s", hc

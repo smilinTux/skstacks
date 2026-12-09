@@ -1,5 +1,5 @@
 """skfenceha closes the gap documented in docs/runbooks/skfence.md (private
-skstack01-prod repo, 2026-09-25): framework's skfence has no CrowdSec
+instance repo, 2026-09-25): framework's skfence has no CrowdSec
 bouncer wiring, no IP allowlisting, and a different dashboard-auth schema
 than the private skfenceha it was compared against. This test locks in that
 skfenceha (unlike skfence) actually renders all three, opt-in and
@@ -88,7 +88,7 @@ def test_cross_service_middlewares_present():
 
 
 def test_rate_limit_enabled_by_default():
-    # Framework default (true) is fine for a fresh instance; skstack01-prod
+    # Framework default (true) is fine for a fresh instance; a production instance
     # sets this false in its vault because its live config has never had
     # rate limiting (see docs/runbooks/skfenceha.md).
     mw = render()

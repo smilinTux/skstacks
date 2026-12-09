@@ -46,7 +46,7 @@ def test_skmesh_dashboard_defaults_to_the_upstream_digest_pin():
 
 
 def test_skmesh_dashboard_image_is_overridable_per_instance():
-    """NAM runs a private, unpublished ghcr.io/smilintux/skmesh fork as its
+    """One production estate runs a private, unpublished ghcr.io/smilintux/skmesh fork as its
     dashboard. The framework default must not silently swap that out from
     under an instance that depends on it - DASHBOARD_IMAGE lets an instance
     vault pin its own image (including a private one) instead."""

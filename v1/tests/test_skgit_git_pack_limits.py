@@ -1,6 +1,6 @@
 """skgit renders bounded git pack limits into app.ini [git.config].
 
-nor skgit was OOM-killed on 2026-11-11 by concurrent repacks. The fix was a
+one estate's skgit was OOM-killed on 2026-11-11 by concurrent repacks. The fix was a
 hand edit to the live app.ini, which the next re-render dropped, so the
 limits must come from the template. skgit.GIT_CONFIG overrides or adds keys.
 """

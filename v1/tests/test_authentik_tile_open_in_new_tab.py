@@ -2,7 +2,7 @@
 
 Both provisioners create their Authentik application without
 open_in_new_tab, so Authentik's default (False) applied, while the shared
-portal-tile helper defaults it to true. Found on gen 2026-11-17: the
+portal-tile helper defaults it to true. Found on one estate 2026-11-17: the
 skmesh and skrac tiles were the only two opening in the same tab.
 """
 import importlib.util

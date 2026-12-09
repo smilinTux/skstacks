@@ -48,7 +48,7 @@ OTHER = "Other Plex Watchlist"
 FRIENDS = "My Friends Plex RSS Watchlist"
 
 # Hard-reject foreign-dub releases. cli_debrid's language_code "en" plus
-# foreign_language_penalty only lowers a score, so on nor a cached Russian
+# foreign_language_penalty only lowers a score, so on one estate a cached Russian
 # season pack (The.Rainmaker.S02.1080p.Ru.Ultradox) still won S02E02/E03 over
 # plenty of English releases (2026-11-10), and a library scan found more
 # Russian-only audio (ViruseProject, ColdFilm, LostFilm, MegaPeer). Matches the
@@ -57,21 +57,21 @@ FRIENDS = "My Friends Plex RSS Watchlist"
 # treats a pattern with regex metacharacters as a case-insensitive regex.
 #
 # Second pattern: 3D Blu-ray ISO torrents. cli_debrid does not count an .iso as
-# video, so on nor (2026-11-15) Ant-Man and Captain America: The Winter Soldier
+# video, so on one estate (2026-11-15) Ant-Man and Captain America: The Winter Soldier
 # (both ...1080p.3D.BluRay...-RARBG ISOs) were "collected" as the 0 MB
 # RARBG.com.mp4 promo clip the torrent also carries. A bare "3D" is not matched
 # (Piranha 3D, Jackass 3D are titles), only 3D next to a disc or SBS tag, SBS,
 # BDMV, ISO, COMPLETE BLURAY and RARBG.com.
 #
 # Third pattern: RiffTrax releases, where comedians talk over the episode to
-# mock it and the riff track is the default audio. On nor (2026-11-22)
+# mock it and the riff track is the default audio. On one estate (2026-11-22)
 # Stranger.Things.s01e01.2016.1080p.Rifftrax.6ch.2ch.AVC.mkv was collected
 # next to the real BluRay S01E01. Its riff track is tagged English, so neither
 # the language filters nor skstream-langguard can tell it apart.
 #
 # Fourth pattern: AUDIONEW / NEW AUDIO, a theater cam rip with a cleaner audio
 # track laid over it. cli_debrid drops CAM/TS/TELESYNC only through PTT's
-# "trash" flag, and PTT does not know this tag, so on nor (2026-11-24)
+# "trash" flag, and PTT does not know this tag, so on one estate (2026-11-24)
 # You.Can.See.Everything.2026.AUDIONEW.1080P was collected as a 1080p release.
 # The same pattern hard-drops the unambiguous cam/telesync/screener tags (HDCAM,
 # HQCAM, CAMRip, HDTS, TELESYNC, TELECINE, HDTC, DVDScr, SCREENER, PDVD) and
@@ -91,7 +91,7 @@ DEFAULT_FILTER_OUT = [
 
 # Rank down, not drop, multi/dual-audio releases and the dub groups behind them.
 # They carry English but mark a foreign track as the default (Heart of the Beast
-# MULTi YTO: French default with French forced subs; a Plex scan on nor found
+# MULTi YTO: French default with French forced subs; a Plex scan on one estate found
 # ~1150 such files: iTA-ENG CYBER/NAHOM/Licdom/MIRCrew, MULTi VF2/TRUEFRENCH,
 # Hindi dual audio, LATINO), and cli_debrid's language detection exempts
 # MULTi/DUAL. 400 puts them near 240 against ~640 for a plain English release,
@@ -107,9 +107,9 @@ DEFAULT_PREFERRED_FILTER_OUT = [
 # than the version's (cli_debrid's own detection: subtitle tags, MULTi/DUAL/DL
 # and the title's original language are exempt). The Adding queue takes any
 # cached release before any uncached one whatever its score, so the stock
-# penalty (30) let a cached Russian pack beat uncached English releases on nor.
+# penalty (30) let a cached Russian pack beat uncached English releases on one estate.
 # The penalty is multiplied by language_weight (default 3): 1000 puts a tagged
-# release near -2350, while real releases scored 483-953 on nor, so a minimum
+# release near -2350, while real releases scored 483-953 on one estate, so a minimum
 # score of 1 drops exactly those. This is cli_debrid's documented way to drop
 # releases (see audio_description_penalty); minimum_scrape_score is global.
 DEFAULT_FOREIGN_LANGUAGE_PENALTY = 1000
@@ -137,7 +137,7 @@ def converge_dumb(cfg, version):
     '' leaves it alone. Only a full 40-hex commit SHA is accepted: cli_debrid was
     renamed clyde, and every release since then ships one Windows PyInstaller zip
     as its only asset. DUMB installs a release asset in preference to the source
-    archive, its validator then finds no main.py, and cli_debrid never starts (nor,
+    archive, its validator then finds no main.py, and cli_debrid never starts (one estate,
     2026-11-28 to 11-30, with release_version v0.7.81). A commit pin makes DUMB
     fetch the source archive of that exact commit instead.
 
@@ -163,7 +163,7 @@ def converge_dumb(cfg, version):
         changed = True
     # DUMB points cli_debrid at /cli_debrid/data, a symlink to /data/cli_debrid made
     # at container start. With a pin DUMB reinstalls /cli_debrid on every
-    # start, and on nor the link was gone by the time cli_debrid ran (PermissionError
+    # start, and on one estate the link was gone by the time cli_debrid ran (PermissionError
     # on /cli_debrid/data, every start). Point cli_debrid at the real paths instead.
     paths = {"config_file": f"{DATA}/config/config.json", "log_file": f"{DATA}/logs/debug.log"}
     env = {"USER_CONFIG": f"{DATA}/config/", "USER_LOGS": f"{DATA}/logs/",
@@ -258,7 +258,7 @@ def converge_cli(cfg, spec):
 
     # cli_debrid labels a file it did not scrape itself (Plex sync, reverse parser)
     # "<Reverse Parser default_version>**", and never matches the generic 1080p /
-    # 2160p names, so with an empty default (the seed) every such row on nor was a
+    # 2160p names, so with an empty default (the seed) every such row on one estate was a
     # bare "**". The rescrape route strips the stars to "", and an item with no
     # version is scraped with default settings: no filter_out, no penalties. That
     # is how a Russian Supersex pack and an Italian Tulsa King came back

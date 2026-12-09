@@ -291,7 +291,7 @@ def test_env_playbooks_differ_only_in_env_and_subnets():
 # TAGGED_WORKERS: a tag-scoped pool, so a slow or bursty script gets its own
 # workers instead of starving the shared ones.
 #
-# Added 2026-11-04 after comparing the live nam prod stack with this config.
+# Added 2026-11-04 after comparing a live production stack with this config.
 # The fwe talk_catchup pool existed only as a hand-made standalone service
 # (`docker service create skflow-catchup-worker`, no stack namespace label), so
 # it was invisible here: a rebuild from this config would simply not have it.

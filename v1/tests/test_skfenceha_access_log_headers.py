@@ -1,7 +1,7 @@
 """skfenceha's worker-role static Traefik config (traefik-worker.yml.j2,
 the role that handles all real traffic) shipped no accessLog.fields.headers
 block; the framework relied entirely on Traefik's own built-in default.
-NAM's old traefik-worker config explicitly listed headers to redact in
+One estate's old traefik-worker config explicitly listed headers to redact in
 access logs. `skfenceha.ACCESS_LOG_HEADERS` ({defaultMode, names}) renders
 a static accessLog.fields.headers block; the framework's own default
 (unset) redacts Authorization/Cookie/Set-Cookie/X-Api-Key/
