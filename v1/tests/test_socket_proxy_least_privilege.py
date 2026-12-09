@@ -34,7 +34,7 @@ NOT_SECTIONS = {"API_VERSION", "POST", "LOG_LEVEL"}
 def _render(path, app, env, **ctx):
     e = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)
     out = e.from_string(path.read_text()).render(
-        app=app, env=env, domain="example.test", cluster_name="render", **ctx)
+        app=app, env=env, domain="example.test", cluster_name="render", error_pages_src_tag="src-0123456789ab", **ctx)
     return yaml.safe_load(out)
 
 

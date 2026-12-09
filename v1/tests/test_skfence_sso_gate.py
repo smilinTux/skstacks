@@ -51,7 +51,7 @@ def _template(path):
 def _text(name, env="prod", **knobs):
     return _template(CFG / name).render(
         env=env, app="skfence", domain="example.test", cluster_name="demo",
-        NODE_HOSTNAME="web-01", skfence=knobs,
+        NODE_HOSTNAME="web-01", skfence=knobs, error_pages_src_tag="src-0123456789ab",
         traefik_crowdsec_plugin_bundle="crowdsec-bouncer-traefik-plugin-v0.0.0")
 
 
