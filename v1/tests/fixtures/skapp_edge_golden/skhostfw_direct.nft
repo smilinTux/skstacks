@@ -1,0 +1,42 @@
+# Managed by skstacks (optional/skhostfw). Do not edit: rerun the play.
+# Own table only. Docker's tables and DOCKER-USER are never touched and the
+# ruleset is never flushed. The first two statements make `nft -f` atomic and
+# re-runnable (create, then delete, then define the table afresh).
+table inet skhostfw
+delete table inet skhostfw
+table inet skhostfw {
+  # Anti-spoof: tailnet source ranges are only valid on the tailnet interface.
+  # `lo` is exempt: the host talks to its own tailnet address over loopback.
+  chain prerouting {
+    type filter hook prerouting priority raw; policy accept;
+  }
+
+  # Packets for the host itself (host processes, Swarm control ports, 8082).
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    ct state invalid drop
+    ct state { established, related } accept
+    iifname { "lo", "docker0", "docker_gwbridge", "br-*" } accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    meta nfproto ipv4 udp sport 67 udp dport 68 accept
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+    tcp dport 22 accept
+    tcp dport { 80, 443 } accept
+    ct state new drop
+  }
+
+  # Packets routed through the host, which is where published container ports
+  # arrive: Docker DNATs them in the nat table first, so the destination here
+  # is the container. `ct original proto-dst` is the port that was dialled, and
+  # `ct status dnat` limits the accepts to connections Docker translated, so a
+  # neighbour routing straight to a container address does not skip the edge.
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    ct state invalid drop
+    ct state { established, related } accept
+    iifname { "lo", "docker0", "docker_gwbridge", "br-*" } accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } accept
+    ct state new drop
+  }
+}

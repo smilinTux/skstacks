@@ -17,10 +17,13 @@
 {%   set _ = envs.update({var ~ '_FILE': '/run/secrets/' ~ var}) %}
 {% endfor %}
 {% set res = a.resources | default({}) %}
+{# shared (default): the one edge network cloud-public-<env>. per_app: only this app's own
+   edge network, which the Traefik service alone also joins (skfence.EXTRA_NETWORKS). #}
+{% set edge_net = (skapp_edge_network | default('', true)) if (skapp_network_mode | default('shared', true)) == 'per_app' else 'cloud-public-' ~ env %}
 version: '3.8'
 
 networks:
-  cloud-public-{{ env }}:
+  {{ edge_net }}:
     external: true
 {% if secret_vars %}
 
@@ -70,7 +73,7 @@ services:
 {% endfor %}
 {% endif %}
     networks:
-      - cloud-public-{{ env }}
+      - {{ edge_net }}
     logging:
       driver: json-file
       options:
@@ -89,7 +92,7 @@ services:
       labels:
         - "skapp.app={{ a.name }}"
         - "traefik.enable=true"
-        - "traefik.swarm.network=cloud-public-{{ env }}"
+        - "traefik.swarm.network={{ edge_net }}"
         - {{ ('traefik.http.routers.' ~ skapp_router ~ '.rule=' ~ skapp_rule) | to_json }}
         - "traefik.http.routers.{{ skapp_router }}.entrypoints=websecure"
         - "traefik.http.routers.{{ skapp_router }}.tls=true"

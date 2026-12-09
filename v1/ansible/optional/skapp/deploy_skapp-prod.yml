@@ -77,6 +77,8 @@
           skapp deploys one app per run: pass -e skapp_app=<name> (lower case letters, digits
           and '-') and -e skapp_apps_dir=<instance>/apps; skapp_state is present (default) or absent.
         quiet: true
+      tags:
+        - always
 
     - name: Resolve this app's paths
       set_fact:
@@ -84,6 +86,8 @@
         skapp_stack: "skapp-{{ skapp_app }}-{{ env }}"
         skapp_config_dir: "/var/data/config/skapp-{{ env }}/{{ skapp_app }}"
         skapp_route_file: "/var/data/config/skfence-{{ env }}/dynamic/skapp-{{ skapp_app }}.yml"
+      tags:
+        - always
 
     # ---------------------------------------------------------------- absent
     - name: Remove the app (its stack, its route and its secrets; its data stays)
@@ -137,15 +141,17 @@
           set_fact:
             skapp_def: "{{ lookup('ansible.builtin.file', skapp_app_path) | from_yaml }}"
           tags:
-            - config
+            - always
 
         - name: Resolve the estate's settings
           set_fact:
             skapp_vault: "{{ skapp | default({}) }}"
             skapp_cidrs: "{{ (skapp | default({})).PRIVATE_CLIENT_CIDRS | default(skapp_default_private_cidrs) }}"
             skapp_tailnet_only: "{{ (skapp | default({})).TAILNET_ONLY | default(false) | bool }}"
+            skapp_network_mode: "{{ (skapp | default({})).NETWORK_MODE | default('shared', true) }}"
+            skapp_app_subnets: "{{ (skapp | default({})).APP_SUBNETS | default({}, true) }}"
           tags:
-            - config
+            - always
 
         - name: Validate the app file and decide its effective visibility
           # Same file the sk-estate tool imports, so the rules exist once. It reads the app file
@@ -167,13 +173,19 @@
               - "{{ skapp_vault.DOMAIN | default(domain | default(''), true) }}"
               - --cluster
               - "{{ skapp_vault.CLUSTERNAME | default(cluster_name | default(''), true) }}"
+              - --network-mode
+              - "{{ skapp_network_mode }}"
+              - --app-subnets
+              - "{{ skapp_app_subnets | to_json }}"
+              - --registry
+              - "{{ playbook_dir }}/../../shared/networks"
           delegate_to: localhost
           become: false
           register: skapp_check
           changed_when: false
           failed_when: skapp_check.rc not in [0, 1]
           tags:
-            - config
+            - always
 
         - name: Refuse an invalid app file
           assert:
@@ -184,7 +196,7 @@
               {{ (skapp_check.stdout | from_json).errors | join('; ') }}
             quiet: true
           tags:
-            - config
+            - always
 
         - name: Show the app file's warnings
           debug:
@@ -318,8 +330,67 @@
         - name: Deploy a container app
           when: skapp_def.kind | default('container') == 'container'
           block:
+            - name: Refuse an unknown network mode, or per_app without a subnet for this app
+              assert:
+                that:
+                  - skapp_network_mode in ['shared', 'per_app']
+                  - skapp_network_mode != 'per_app' or skapp_app_subnets is mapping
+                  - skapp_network_mode != 'per_app' or skapp_def.name in skapp_app_subnets
+                fail_msg: >-
+                  skapp.NETWORK_MODE is shared (the default) or per_app. per_app needs
+                  skapp.APP_SUBNETS.{{ skapp_def.name }} (an RFC 1918 IPv4 /16 to /24 that no other network
+                  uses, for example 172.16.<free>.0/24; the app file check validates it), the same value that skfence.EXTRA_NETWORKS lists
+                  for this app's network.
+                quiet: true
+              tags:
+                - config
+                - networks
+
+            - name: Name this app's own edge network (per_app mode)
+              set_fact:
+                skapp_edge_network: "skapp-{{ skapp_def.name }}-{{ env }}-edge"
+              when: skapp_network_mode == 'per_app'
+              tags:
+                - config
+                - networks
+
             - name: Ensure the shared edge network exists
               include_tasks: ../../shared/tasks/create_networks.yml
+              when: skapp_network_mode == 'shared'
+              tags:
+                - networks
+
+            - name: Ensure this app's own edge network exists (per_app mode)
+              include_tasks: ../../shared/tasks/create_networks.yml
+              vars:
+                app_networks:
+                  - name: "{{ skapp_edge_network }}"
+                    subnet: "{{ skapp_app_subnets[skapp_def.name] }}"
+              when: skapp_network_mode == 'per_app'
+              tags:
+                - networks
+
+            - name: Check that Traefik is attached to this app's edge network (per_app mode)
+              shell: |
+                set -u
+                svc="skfence-{{ env }}_traefik"
+                if ! docker service ls --format '{{ '{{.Name}}' }}' | grep -qx "$svc"; then
+                  echo "per_app needs the skfence-{{ env }} Traefik service, which is not running here (skfenceha cannot join per-app networks)" >&2
+                  exit 3
+                fi
+                id=$(docker network inspect "{{ skapp_edge_network }}" --format '{{ '{{.Id}}' }}' 2>/dev/null || true)
+                if [ -z "$id" ]; then
+                  echo "network {{ skapp_edge_network }} does not exist or cannot be inspected" >&2
+                  exit 4
+                fi
+                if ! docker service inspect "$svc" --format '{{ '{{range .Spec.TaskTemplate.Networks}}{{.Target}} {{end}}' }}' | tr ' ' '\n' | grep -qx "$id"; then
+                  echo "Traefik is not attached to {{ skapp_edge_network }}: list it in skfence.EXTRA_NETWORKS ({name: {{ skapp_edge_network }}, subnet: {{ skapp_app_subnets[skapp_def.name] }}}) and redeploy skfence first" >&2
+                  exit 4
+                fi
+              args:
+                executable: /bin/bash
+              changed_when: false
+              when: skapp_network_mode == 'per_app' and not (skapp_skip_edge_check | default(false) | bool)
               tags:
                 - networks
 

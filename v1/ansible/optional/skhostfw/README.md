@@ -55,6 +55,8 @@ A change is applied with `systemctl reload`, so there is no moment without rules
 | `TAILNET_CIDRS` | list | Tailscale's CGNAT range and IPv6 prefix (see `vars/defaults.yml`) | Anti-spoof: a packet from one of these ranges that arrives on any interface other than `TAILNET_INTERFACE` (and `lo`) is dropped in `prerouting` at priority `raw`. |
 | `TAILNET_TCP_PORTS` | list of int | `[80, 443]` | The only new TCP connections accepted on the tailnet interface (input, and forward by `ct original proto-dst`), besides SSH and `EXTRA_ALLOW`. |
 | `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | New connections arriving on these are accepted. A trailing `*` is a wildcard. **Never the tailnet interface**: the play refuses any entry that covers it, wildcards included. |
+| `BRIDGE_POLICY` | `open`, `restricted` | `open` | `open` (the historical behaviour): every `TRUSTED_INTERFACES` entry is accepted wholesale on the input hook, so a container reaches host SSH, the Swarm manager port and any host listener. `restricted`: only `lo` is accepted wholesale; a container on a Docker bridge reaches sockets on the host itself only on the `BRIDGE_ALLOW` ports, never SSH, `PUBLIC_TCP_PORTS` or `EXTRA_ALLOW` (those accepts come after a bridge drop). Container ports published on the node's address are not host sockets: see "Container access to the host". The forward hook is unchanged either way, so container egress and container to container traffic stay open. See "Container access to the host". |
+| `BRIDGE_ALLOW` | list of `{proto, port, iface}` | DNS (53 udp and tcp) | `restricted` only: the ports a container may reach on the host. `iface` is optional and names one `TRUSTED_INTERFACES` entry (not `lo`); without it the rule covers every bridge entry. The play refuses `SSH_PORT`, 2377, 7946 and 4789 here. List the port of each `host`-kind skapp app with `iface: docker_gwbridge`. Listing it replaces the default, so keep the DNS entries if the host serves DNS to containers. Only ports listed here (and ICMP) are reachable from a bridge: SSH, `PUBLIC_TCP_PORTS` and `EXTRA_ALLOW` entries do not apply to bridges in restricted mode. |
 | `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | `proto` is `tcp` or `udp`, `port` 1 to 65535, `from` is `any`, `tailnet` (the tailnet interface only, needs `TAILNET_ENABLED`) or a CIDR (IPv4 or IPv6). |
 | `STATE` | `present`, `absent` | `present` | `absent` stops and disables the unit, deletes the table and removes the unit, the rules file and `/etc/skhostfw/`. |
 
@@ -113,6 +115,58 @@ the Swarm ports (2377, 7946, 4789), any host application bound to `0.0.0.0` and 
 container port published later. What stays open is exactly what you list, plus SSH and the
 trusted interfaces.
 
+## Container access to the host
+
+With `BRIDGE_POLICY: open` any container on the node reaches every host listener: SSH, the Swarm
+manager port 2377 and each `host`-kind skapp app on the `docker_gwbridge` gateway address. With
+`restricted`, the input hook accepts `lo` wholesale and, from the other `TRUSTED_INTERFACES`, only
+the `BRIDGE_ALLOW` ports (plus ICMP). Then a `ct state new drop` for those bridge interfaces comes
+before the SSH, `PUBLIC_TCP_PORTS` and `EXTRA_ALLOW` accepts. Those accepts do not look at the
+interface, so without that drop a container would still reach host SSH (the default
+`SSH_ALLOW_FROM: any`), every `PUBLIC_TCP_PORTS` port and every `EXTRA_ALLOW` entry with
+`from: any`. **In restricted mode a bridge reaches a socket on the host itself only if `BRIDGE_ALLOW` lists
+it**, whatever the rest of the configuration says (a `from: <cidr>` entry still matches a source
+address, so a container address inside that CIDR is dropped here all the same).
+
+**The limit covers host sockets only.** A container port published on the node's own address
+(Traefik's 80 and 443, a published metrics port; in the `direct` profile that is
+`PUBLIC_TCP_PORTS` 80 and 443) is not a host socket: Docker's DNAT rule translates the connection and it takes the forward hook,
+which this role leaves unchanged and which accepts bridges. So containers on `docker0` and user
+`br-*` networks still reach published container ports exactly as in open mode. The DNAT rule skips
+traffic that arrives on the published container's own bridge: for a Swarm host-mode published port
+(Traefik) that is `docker_gwbridge` (`! -i docker_gwbridge ... -j DNAT`), so a Swarm overlay
+container is not translated, lands on the input hook and is dropped unless listed; for a plain
+compose-published port it is that container's own `docker0` or `br-*`, so a container on the same
+bridge calling the node's address is dropped the same way. Restricting forwarded traffic is not
+part of this setting.
+
+- Swarm itself does not need bridge access: node to node traffic (2377/tcp, 7946/tcp and udp,
+  4789/udp VXLAN) arrives on the node's real interface, and the routing mesh DNATs inside the
+  ingress network namespace and forwards (the forward hook, unchanged), so none of it is
+  an input-hook accept from a bridge. Published ports reach containers through forward.
+- A host-kind app's route points at the `docker_gwbridge` gateway, which Traefik reaches from its
+  `docker_gwbridge` endpoint. Add its port to `BRIDGE_ALLOW` with `iface: docker_gwbridge` or the
+  route stops answering. Traefik cannot be told apart from other Swarm containers by source
+  address (they all sit on the same `docker_gwbridge` subnet), so the port is open to every
+  container that has a `docker_gwbridge` endpoint, not only to Traefik; containers on `docker0` or
+  a compose `br-*` network no longer reach it.
+- Check the result on a lab host before the first production run: `nft list chain inet skhostfw
+  input`, then a container-side `nc -vz <gateway> 22` must fail and the edge must still answer.
+
+**Known consumers that `restricted` breaks, and the line each needs** (add it to `BRIDGE_ALLOW`
+and rerun the play):
+
+| Consumer | Why it stops | `BRIDGE_ALLOW` entry |
+|---|---|---|
+| A container calling this node's own address on 443 (the host-mode Traefik), for example an app's OIDC back-channel to the SSO's public URL, in every profile that publishes 443 from the host-mode Traefik (direct, tunnel and tailnet) | A container on a Swarm overlay network reaches that address through `docker_gwbridge`, where Traefik's host-mode port lives and which Docker's DNAT rule skips, so the packet arrives on the input hook and is dropped (containers on `docker0` or a `br-*` network are translated and unaffected; a compose-published port is skipped only for containers on its own bridge) | `{proto: tcp, port: 443, iface: docker_gwbridge}` (add the same for 80 if used) where needed |
+| skmon's metrics scrape of the agent (Alloy) on the data node, from `docker_gwbridge` (skmon's own firewall script allows it, `AGENT_PORT`, default 12345) | New connections from the bridge fall to the bridge drop | `{proto: tcp, port: 12345, iface: docker_gwbridge}` (your `AGENT_PORT`) on the data node |
+| sknet's live path, where a container reaches the node's sknet proxy (see `sknet/live.yml`, "docker_gwbridge subnet") | Same | the proxy's port with `iface: docker_gwbridge` on the nodes that run it |
+| Any other host service a container uses on the bridge gateway (metrics exporter, local registry, database on the host) | Same | its port, with the narrowest `iface` that works |
+
+`sk-estate doctor` (`host_apps.bind`) warns, with the exact line, when `overrides.skhostfw` sets
+`BRIDGE_POLICY: restricted` and a `kind: host` app's port has no `BRIDGE_ALLOW` entry on
+`docker_gwbridge`; without it the app answers 503/504 while the firewall step reports success.
+
 ## Docker, nftables and UFW
 
 **Why UFW alone does not work.** Docker publishes a port with a DNAT rule in the `nat`
@@ -148,7 +202,8 @@ expected to behave and is what the lab check below exercises; no unit test can p
 
 **What it does not filter.**
 
-- Anything arriving on a trusted interface: container to host, container to container
+- Anything arriving on a trusted interface: container to host (only with `BRIDGE_POLICY: open`;
+  `restricted` limits it to `BRIDGE_ALLOW`), container to container
   across bridges and every outbound connection from a container. Trust is by interface
   name, so a host with another bridge technology (libvirt, LXC) needs that bridge in
   `TRUSTED_INTERFACES` or its guests are cut off from the network through this host.

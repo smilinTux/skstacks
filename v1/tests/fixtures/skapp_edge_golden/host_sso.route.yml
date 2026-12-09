@@ -1,0 +1,21 @@
+# skapp: a route to a process on the host (kind: host), for skfence's file provider.
+# Written to /var/data/config/skfence-<env>/dynamic/skapp-<name>.yml by deploy_skapp-<env>.yml.
+# The service URL is the docker_gwbridge gateway address (skapp_gateway), so only the edge
+# reaches it. Facts come from the play: skapp_router, skapp_rule, skapp_middlewares.
+http:
+  routers:
+    skapp-grafana:
+      rule: "Host(`grafana.example.com`)"
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: main
+      middlewares:
+        - "default@file"
+        - "authentik@file"
+      service: skapp-grafana
+  services:
+    skapp-grafana:
+      loadBalancer:
+        servers:
+          - url: "http://198.51.100.1:3000"

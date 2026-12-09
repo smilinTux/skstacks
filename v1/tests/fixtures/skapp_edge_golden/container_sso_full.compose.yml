@@ -1,0 +1,54 @@
+# skapp: one user app as one Swarm stack (kind: container). Rendered per app by
+# deploy_skapp-<env>.yml from the app file (skapp_def) and the facts that play computes
+# (skapp_stack, skapp_router, skapp_fqdn, skapp_rule, skapp_middlewares, skapp_secret_values).
+# The image comes from the app file; app_schema.py refuses a floating tag before this renders.
+# This file is not under src/config on purpose: v1/tests/test_compose_templates_schema.py renders
+# every src/config template with a generic context, which cannot supply an app file, so
+# test_skapp_render.py validates this one (compose schema, Swarm checks) with real app files.
+version: '3.8'
+
+networks:
+  cloud-public-prod:
+    external: true
+
+services:
+  app:
+    image: "ghcr.io/example/notes:1.4.2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    command:
+      - "serve"
+      - "--x"
+    environment:
+      LOG_LEVEL: "info"
+    volumes:
+      - "/var/data/skapp-prod/notes/data:/data"
+      - "/var/data/skapp-prod/notes/conf:/etc/x:ro"
+    networks:
+      - cloud-public-prod
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      mode: replicated
+      replicas: 2
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 1G
+      restart_policy:
+        condition: any
+        delay: 10s
+      labels:
+        - "skapp.app=notes"
+        - "traefik.enable=true"
+        - "traefik.swarm.network=cloud-public-prod"
+        - "traefik.http.routers.skapp-notes.rule=Host(`notes.example.com`)"
+        - "traefik.http.routers.skapp-notes.entrypoints=websecure"
+        - "traefik.http.routers.skapp-notes.tls=true"
+        - "traefik.http.routers.skapp-notes.tls.certresolver=main"
+        - "traefik.http.routers.skapp-notes.middlewares=default@file,authentik@file"
+        - "traefik.http.services.skapp-notes.loadbalancer.server.port=3000"
+        - "traefik.http.services.skapp-notes.loadbalancer.healthcheck.path=/healthz"
+        - "traefik.http.services.skapp-notes.loadbalancer.healthcheck.interval=30s"
+        - "traefik.http.services.skapp-notes.loadbalancer.healthcheck.timeout=5s"

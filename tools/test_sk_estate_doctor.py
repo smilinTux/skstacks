@@ -778,6 +778,22 @@ def test_host_apps_bind_warns_when_there_is_no_firewall(env):
     assert "bypass the gate" in env.run("host_apps.bind").detail
 
 
+def test_host_apps_bind_warns_when_restricted_bridges_lack_the_app_port(env):
+    (env.inst / "apps" / "dev.yml").write_text(yaml.safe_dump({"schema": 1, "name": "dev", "kind": "host", "port": 3000, "visibility": "sso"}))
+    env.heal()
+    env.world.listeners.append(f"{dk.GATEWAY}:3000")
+    assert env.run("host_apps.bind").status == PASS  # open policy: nothing to add
+    env.edit_estate(overrides={"skhostfw": {"BRIDGE_POLICY": "restricted"}})
+    r = env.run("host_apps.bind")
+    assert r.status == WARN and "{proto: tcp, port: 3000, iface: docker_gwbridge}" in r.detail
+    env.edit_estate(overrides={"skhostfw": {"BRIDGE_POLICY": "restricted", "BRIDGE_ALLOW": [{"proto": "tcp", "port": 3000, "iface": "docker0"}]}})
+    assert env.run("host_apps.bind").status == WARN
+    env.edit_estate(overrides={"skhostfw": {"BRIDGE_POLICY": "restricted", "BRIDGE_ALLOW": [{"proto": "tcp", "port": 3000, "iface": "docker_gwbridge"}]}})
+    assert env.run("host_apps.bind").status == PASS
+    env.edit_estate(overrides={"skhostfw": {"BRIDGE_POLICY": "restricted", "BRIDGE_ALLOW": [{"proto": "tcp", "port": 3000}]}})
+    assert env.run("host_apps.bind").status == PASS
+
+
 # ----------------------------------------------------------------- secrets ----
 
 def test_secrets_files(env):

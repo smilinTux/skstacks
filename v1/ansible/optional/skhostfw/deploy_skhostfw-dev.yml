@@ -69,6 +69,7 @@
           - fw.STATE in ['present', 'absent']
           - fw.SSH_PORT is integer and fw.SSH_PORT | int >= 1 and fw.SSH_PORT | int <= 65535
           - fw.SSH_ALLOW_FROM in ['any', 'tailnet']
+          - fw.BRIDGE_POLICY in ['open', 'restricted']
           - fw.TAILNET_INTERFACE is string and fw.TAILNET_INTERFACE is match('^[A-Za-z0-9_.:-]{1,15}$')
           - fw.TAILNET_ENABLED is boolean
           - fw.SSH_ALLOW_FROM != 'tailnet' or fw.TAILNET_ENABLED
@@ -77,6 +78,7 @@
         fail_msg: >-
           ERROR: skhostfw.STATE is present or absent, SSH_PORT 1-65535,
           SSH_ALLOW_FROM any or tailnet (tailnet needs TAILNET_ENABLED: true),
+          BRIDGE_POLICY open or restricted,
           TAILNET_INTERFACE an interface name of at most 15 characters,
           TAILNET_ENABLED a boolean and TAILNET_CIDRS a list of CIDRs.
       when: fw.STATE | default('present') == 'present'
@@ -118,6 +120,24 @@
           EXTRA_ALLOW (from: tailnet) instead.
       loop: "{{ fw.TRUSTED_INTERFACES }}"
       when: fw.STATE | default('present') == 'present' and fw.TRUSTED_INTERFACES is sequence and fw.TRUSTED_INTERFACES is not string
+      tags: [config]
+
+    - name: Validate BRIDGE_POLICY and BRIDGE_ALLOW
+      assert:
+        that:
+          - fw.BRIDGE_ALLOW is sequence and fw.BRIDGE_ALLOW is not string
+          - item is mapping
+          - item.proto | default('') in ['tcp', 'udp']
+          - item.port | default('') is integer and item.port | int >= 1 and item.port | int <= 65535
+          - item.port | default(0) | int not in [fw.SSH_PORT | int, 2377, 7946, 4789]
+          - item.iface | default('') == '' or item.iface in fw.TRUSTED_INTERFACES
+          - item.iface | default('') != 'lo'
+        fail_msg: >-
+          ERROR: skhostfw.BRIDGE_ALLOW entries are
+          {proto: tcp|udp, port: 1-65535, iface: <optional, one of TRUSTED_INTERFACES>}. A bridge
+          never gets SSH_PORT, 2377, 7946 or 4789 (got {{ item }}).
+      loop: "{{ fw.BRIDGE_ALLOW if (fw.BRIDGE_ALLOW is sequence and fw.BRIDGE_ALLOW is not string) else [{}] }}"
+      when: fw.STATE | default('present') == 'present'
       tags: [config]
 
     - name: Validate EXTRA_ALLOW

@@ -22,6 +22,20 @@ skhostfw_defaults:
   # New connections from these interfaces are accepted. Never the tailnet
   # interface (the play refuses it). A trailing * is a wildcard.
   TRUSTED_INTERFACES: [lo, docker0, docker_gwbridge, "br-*"]
+  # open: new connections from every TRUSTED_INTERFACES entry are accepted on the input hook (the
+  # historical behaviour, so a container reaches SSH, the Swarm manager port and host apps).
+  # restricted: only `lo` is accepted wholesale; a container reaches the host only on the
+  # BRIDGE_ALLOW ports (and ICMP): new bridge connections are dropped before the SSH,
+  # PUBLIC_TCP_PORTS and EXTRA_ALLOW accepts, which would otherwise ignore the interface. This covers
+  # sockets on the host itself; forwarded traffic (container egress, container to container, container
+  # ports published on the node address) is unchanged.
+  BRIDGE_POLICY: open
+  # restricted only: [{proto: tcp|udp, port: 1-65535, iface: <one TRUSTED_INTERFACES entry, optional>}].
+  # Never SSH_PORT, 2377, 7946 or 4789. Add the port of each host-kind skapp app here, with
+  # iface: docker_gwbridge (the interface the edge reaches the host on).
+  BRIDGE_ALLOW:
+    - {proto: udp, port: 53}
+    - {proto: tcp, port: 53}
   # [{proto: tcp|udp, port: 1-65535, from: any|tailnet|<cidr>}]
   EXTRA_ALLOW: []
   STATE: present
