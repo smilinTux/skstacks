@@ -72,6 +72,12 @@ def tree(out: Path) -> dict[str, str]:
             for p in sorted(out.rglob("*")) if p.is_file() and p.name != "_render_files.json"}
 
 
+def summary(files: dict[str, str]) -> dict:
+    """What the golden file stores (a short combined digest: a bare list of 64-hex values reads as keys to scanners)."""
+    lines = "".join(f"{k}\t{v}\n" for k, v in sorted(files.items()))
+    return {"files": len(files), "combined": hashlib.sha256(lines.encode()).hexdigest()[:24]}
+
+
 def compose(out: Path, env: str = "prod") -> dict:
     return yaml.safe_load((out / CFG.format(env=env) / "sksso.yml").read_text())
 
@@ -110,12 +116,12 @@ def test_default_render_is_byte_identical_to_main(case):
     """The golden digests come from main at GOLDEN['baseline_commit'], taken before this change."""
     vault, env = CASES[case]
     assert "SENSITIVE_STORE" not in vault and "BOOTSTRAP_RETIRED" not in vault
-    assert tree(render(vault, env)) == GOLDEN["cases"][case]
+    assert summary(tree(render(vault, env))) == GOLDEN["cases"][case]
 
 
 def test_an_explicit_env_mode_is_the_default_render():
     out = render(rp.deep_merge(BASE, {"SENSITIVE_STORE": "env"}), "prod")
-    assert tree(out) == GOLDEN["cases"]["base-prod"]
+    assert summary(tree(out)) == GOLDEN["cases"]["base-prod"]
 
 
 def test_the_default_still_carries_the_values_it_always_did():
@@ -226,11 +232,32 @@ def test_swarm_mode_secret_files_and_names(swarm):
     assert used == set(top)                                  # every declared secret is used, none is missing
 
 
+def test_swarm_secret_name_suffix_is_not_a_bare_hash_of_the_value(swarm):
+    """The suffix is keyed (by another secret of the vault): it is not sha256(value)[:12], so the spec does not
+    confirm a guessed value."""
+    top = compose(swarm)["secrets"]
+    for value in (LITERALS["pg"], LITERALS["key"], LITERALS["email"], secret_files(swarm)["backup_pgpass"]):
+        assert not [s for s in top if s.endswith("-" + hashlib.sha256(value.encode()).hexdigest()[:12])], value
+        assert not [s for s in top if s.endswith("-" + hashlib.sha256((value + "\n").encode()).hexdigest()[:12])]
+
+
+def test_swarm_mode_refuses_a_value_with_edge_whitespace():
+    tmp = Path(tempfile.mkdtemp(prefix="sksso-sec-"))
+    res, _ = rs.render(tmp, "sksso", rp.deep_merge(BASE, {"SENSITIVE_STORE": "swarm", "postgres_password": "abc "}), "prod")
+    assert res["status"] != "PASS" and "whitespace" in res["log"]
+
+
 def test_swarm_mode_a_rotated_value_gets_a_new_secret_name(swarm):
-    other = render(rp.deep_merge(SWARM, {"authentik_secret_key": "example-rotated-secret-key-not-a-secret"}))
+    other = render(rp.deep_merge(SWARM, {"email_password": "example-rotated-smtp-value-not-real"}))
     old, new = compose(swarm)["secrets"], compose(other)["secrets"]
-    changed = {k.rsplit("-", 1)[0] for k in set(new) ^ set(old)}
-    assert changed == {"sksso-prod-secret_key"}
+    assert {k.rsplit("-", 1)[0] for k in set(new) ^ set(old)} == {"sksso-prod-email_password"}
+    keyed = render(rp.deep_merge(SWARM, {"authentik_secret_key": "example-rotated-signing-value-not-real"}))
+    assert "sksso-prod-secret_key" in {k.rsplit("-", 1)[0] for k in set(compose(keyed)["secrets"]) ^ set(old)}
+
+
+def test_retire_script_refuses_while_the_variable_is_still_set():
+    text = (Path(rp.ANSIBLE) / "optional/sksso/src/sksso/retire-bootstrap-token.sh").read_text()
+    assert 'os.environ.get("AUTHENTIK_BOOTSTRAP_TOKEN")' in text and text.index("os.environ.get") < text.index(".delete()")
 
 
 def test_swarm_mode_secret_dir_is_root_only():
@@ -257,15 +284,15 @@ def test_bootstrap_retired_in_swarm_mode_drops_the_file_and_every_reference():
 def test_bootstrap_retired_in_env_mode_only_strips_the_bootstrap_variables():
     out = render(rp.deep_merge(RICH, {"BOOTSTRAP_RETIRED": True}))
     new = (out / CFG.format(env="prod") / "sksso.env").read_text().splitlines()
-    old_digest = GOLDEN["cases"]["rich-prod"]
-    assert tree(out)[f"{CFG.format(env='prod')}/sksso.yml"] == old_digest[f"{CFG.format(env='prod')}/sksso.yml"]
+    rel = f"{CFG.format(env='prod')}/sksso.yml"
+    assert (out / rel).read_bytes() == (render(RICH) / rel).read_bytes()     # the compose file is not touched
     assert not [l for l in new if "BOOTSTRAP" in l]
     assert "AUTHENTIK_EXAMPLE_FLAG=true" in new and any(l.startswith("POSTGRES_PASSWORD=") for l in new)
 
 
 def test_bootstrap_retired_is_a_noop_when_no_bootstrap_variable_is_set():
     out = render(rp.deep_merge(BASE, {"BOOTSTRAP_RETIRED": True}))
-    assert tree(out) == GOLDEN["cases"]["base-prod"]
+    assert summary(tree(out)) == GOLDEN["cases"]["base-prod"]
 
 
 # ---------------------------------------------------------------- bad input --

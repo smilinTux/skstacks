@@ -434,22 +434,54 @@ def bootstrap_in_spec(ctx: Context) -> dict[str, list[str]] | None:
     return found
 
 
+BOOTSTRAP_TOKEN_PATH = "/api/v3/core/tokens/?identifier=authentik-bootstrap-token"
+
+
+def bootstrap_token_exists(ctx: Context) -> bool | None:
+    """Does Authentik still hold the bootstrap token object? None when that cannot be told (no API token,
+    the API unreachable or refusing). The token goes to curl on stdin, never in an argument."""
+    token = (ctx.secrets() or {}).get("sksso_bootstrap_token")
+    if not token:
+        return None
+    host = settings_mod.sso_host(ctx.settings)
+    p = ctx.runner.run(["curl", "-sk", "--max-time", "15", "--resolve", f"{host}:443:127.0.0.1", "-H", "@-",
+                        f"https://{host}{BOOTSTRAP_TOKEN_PATH}"], input=f"Authorization: Bearer {token}\n", timeout=30)
+    if not p.ok:
+        return None
+    try:
+        data = json.loads(p.out)
+    except ValueError:
+        return None
+    results = data.get("results") if isinstance(data, dict) else None
+    return bool(results) if isinstance(results, list) else None
+
+
 def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
-    """The first admin's password and a non-expiring admin API token are only read at Authentik's first start."""
+    """The first admin's password and a non-expiring admin API token are created at Authentik's first start;
+    the token object stays in the database after the variable is gone."""
     if not any(n in service_replicas(ctx) for n in SSO_BOOTSTRAP_SERVICES):
         return _r("sso.bootstrap_retired", SKIP, "SSO is not running, so its bootstrap settings were not checked")
     found = bootstrap_in_spec(ctx)
     if found is None:
         return _r("sso.bootstrap_retired", SKIP, "The SSO service specs could not be read")
-    if not found:
-        return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs")
-    detail = "; ".join(f"{svc} has {', '.join(v)}" for svc, v in sorted(found.items()))
-    return _r("sso.bootstrap_retired", WARN, "The SSO bootstrap password or token is still deployed",
-              detail + " (Authentik reads them at first start only; anyone with Docker access can read them with "
-              "`docker service inspect`, and the token never expires)",
-              "after you have signed in as the admin: set overrides.sksso.BOOTSTRAP_RETIRED: true in estate.yml, run "
-              "`sk-estate up --execute --from gate`, then retire the token (v1/ansible/optional/sksso/README.md, "
-              "\"Retiring the bootstrap token\")", services=sorted(found))
+    token = bootstrap_token_exists(ctx)
+    nxt = ("after you have signed in as the admin: set overrides.sksso.BOOTSTRAP_RETIRED: true in estate.yml, run "
+           "`sk-estate up --execute --from gate`, then retire the token (v1/ansible/optional/sksso/README.md, "
+           "\"Retiring the bootstrap token\")")
+    if found:
+        detail = "; ".join(f"{svc} has {', '.join(v)}" for svc, v in sorted(found.items()))
+        return _r("sso.bootstrap_retired", WARN, "The SSO bootstrap password or token is still deployed",
+                  detail + " (anyone with Docker access can read them with `docker service inspect`, and the token "
+                  "never expires)", nxt, services=sorted(found), token_object=token)
+    if token:
+        return _r("sso.bootstrap_retired", WARN, "The SSO bootstrap token still exists in Authentik",
+                  "no service spec carries it any more, but the non-expiring admin token object "
+                  "`authentik-bootstrap-token` is still in the database", "run retire-bootstrap-token.sh (sksso README, "
+                  "\"Retiring the bootstrap token\")", token_object=True)
+    if token is None:
+        return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs",
+                  "the token object itself was not checked: the Authentik API did not answer or refused the API token")
+    return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs or in Authentik")
 
 
 def check_public_listed(ctx: Context, o: Opts) -> CheckResult:

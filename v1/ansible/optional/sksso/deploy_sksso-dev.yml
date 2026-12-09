@@ -71,9 +71,30 @@
           sksso.SENSITIVE_STORE must be env (the default) or swarm, got {{ sksso.SENSITIVE_STORE | default('env', true) }}.
         quiet: true
 
+    - name: Work out whether the bootstrap values are retired (sksso.BOOTSTRAP_RETIRED)
+      set_fact:
+        sksso_bootstrap_retired: "{{ sksso.BOOTSTRAP_RETIRED | default(false) | bool }}"
+      tags:
+        - always
+
+    - name: Fail closed on a secret with leading or trailing whitespace (sksso.SENSITIVE_STORE swarm)
+      # Authentik strips whitespace from a file:// value, the Postgres image strips only trailing newlines:
+      # a value with edge whitespace would mean two different passwords.
+      assert:
+        that:
+          - (sksso.postgres_password | string) == (sksso.postgres_password | string | trim)
+          - (sksso.authentik_secret_key | string) == (sksso.authentik_secret_key | string | trim)
+          - (sksso.email_password | default('', true) | string) == (sksso.email_password | default('', true) | string | trim)
+        fail_msg: >-
+          sksso.postgres_password, authentik_secret_key and email_password must not start or end with whitespace
+          when sksso.SENSITIVE_STORE is swarm.
+        quiet: true
+      when: (sksso.SENSITIVE_STORE | default('env', true)) == 'swarm'
+
     - name: Work out the Swarm secrets (sksso.SENSITIVE_STORE swarm)
-      # Swarm secrets are immutable: each name carries a hash of the content, so a rotated value
-      # gets a new name and rolls the services that mount it. The .pgpass line escapes backslash
+      # Swarm secrets are immutable: each name carries a KEYED hash of the content (the salt is another
+      # secret of this vault, so the suffix cannot be used to confirm a guessed value from a service
+      # spec), so a rotated value gets a new name and rolls the services that mount it. The .pgpass line escapes backslash
       # and colon as libpq requires. An empty value (no SMTP password) is not a secret and is
       # skipped below. Values never reach a log (no_log).
       set_fact:
@@ -81,15 +102,19 @@
         sksso_swarm_email: "{{ sksso.email_host is defined and (sksso.email_password | default('', true) | string | length > 0) }}"
         sksso_secret_values:
           db:
+            salt: "{{ sksso.authentik_secret_key | string }}"
             file: pg_password
             value: "{{ sksso.postgres_password | string }}"
           signing:
+            salt: "{{ sksso.postgres_password | string }}"
             file: secret_key
             value: "{{ sksso.authentik_secret_key | string }}"
           smtp:
+            salt: "{{ sksso.authentik_secret_key | string }}"
             file: email_password
             value: "{{ sksso.email_password | default('', true) | string }}"
           dump:
+            salt: "{{ sksso.authentik_secret_key | string }}"
             file: backup_pgpass
             value: >-
               postgres:5432:{{ sksso.postgres_db | default('authentik') | string | replace("\\", "\\\\") | replace(":", "\\:") }}:{{ sksso.postgres_user | string | replace("\\", "\\\\") | replace(":", "\\:") }}:{{ sksso.postgres_password | string | replace("\\", "\\\\") | replace(":", "\\:") }}
@@ -101,7 +126,7 @@
     - name: Name the Swarm secrets after their content
       set_fact:
         sksso_swarm_ids: >-
-          {{ sksso_swarm_ids | default({}) | combine({item.key: app ~ '-' ~ env ~ '-' ~ item.value.file ~ '-' ~ (item.value.value | hash('sha256') | truncate(12, True, ''))}) }}
+          {{ sksso_swarm_ids | default({}) | combine({item.key: app ~ '-' ~ env ~ '-' ~ item.value.file ~ '-' ~ ((item.value.salt ~ ':' ~ item.value.file ~ ':' ~ item.value.value) | hash('sha256') | truncate(12, True, ''))}) }}
       loop: "{{ sksso_secret_values | default({}) | dict2items }}"
       loop_control:
         label: "{{ item.key }}"
@@ -114,7 +139,7 @@
       set_fact:
         sksso_bootstrap_file: >-
           {{ (sksso.extra_env | default({})).keys() | select('match', '^AUTHENTIK_BOOTSTRAP_') | list | length > 0
-             and not (sksso.BOOTSTRAP_RETIRED | default(false) | bool) }}
+             and not sksso_bootstrap_retired }}
       when: sksso_secrets_swarm | default(false)
       no_log: true
       tags:

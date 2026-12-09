@@ -39,14 +39,19 @@ if [ "${#KEY}" -lt 32 ]; then
     exit 2
 fi
 
-# Step 1: the automation token holds the key (its own row), so step 2 cannot lock it out.
+# Step 1 (the check for a still-set variable is in step 2, before anything is deleted): the automation token holds the key (its own row), so step 2 cannot lock it out.
 printf '%s' "$KEY" | SKSSO_CONTAINER="$CONTAINER" bash "$HERE/ensure-api-token.sh" "$ENV_NAME"
 
 # Step 2: delete the bootstrap token object, only after the automation row is proven.
 printf '%s' "$KEY" | docker exec -i "$CONTAINER" ak shell -c '
+import os
 import sys
 from authentik.core.models import Token
 
+# Authentik applies its bootstrap blueprint again on upgrades and recreates the token while the
+# variable is still in the container environment: refuse until the services no longer carry it.
+if os.environ.get("AUTHENTIK_BOOTSTRAP_TOKEN"):
+    raise SystemExit("AUTHENTIK_BOOTSTRAP_TOKEN is still set in this container: deploy sksso.BOOTSTRAP_RETIRED first; the bootstrap token was NOT deleted")
 key = sys.stdin.read().strip()
 auto = Token.objects.filter(identifier="skstacks-automation-api").first()
 if auto is None or auto.key != key:

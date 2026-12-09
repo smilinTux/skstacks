@@ -70,6 +70,25 @@ def test_sso_bootstrap_retired_warns_by_name_and_never_prints_a_value(env):
     assert "value-not-real" not in json.dumps(r.__dict__, default=str)
 
 
+def test_sso_bootstrap_retired_keeps_warning_while_the_token_object_exists(env):
+    env.world.bootstrap_token_rows = 1
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == WARN and "token still exists" in r.title and "retire-bootstrap-token" in (r.next_action or "")
+    argv, stdin = env.world.token_queries[-1]
+    assert "Bearer" in stdin and "@-" in argv
+    assert stdin.split("Bearer ")[1].strip() not in " ".join(argv)       # the token is on stdin, not in argv
+    env.world.bootstrap_token_rows = 0
+    assert env.run("sso.bootstrap_retired").status == PASS
+
+
+def test_sso_bootstrap_retired_degrades_when_the_api_does_not_answer(env):
+    env.world.token_api_up = False
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == PASS and "not checked" in r.detail
+    env.world.service_env["sksso-prod_worker"] = ["AUTHENTIK_BOOTSTRAP_TOKEN=x-not-real"]
+    assert env.run("sso.bootstrap_retired").status == WARN
+
+
 def test_sso_bootstrap_retired_is_skipped_when_sso_is_not_running(env):
     for n in [n for n in env.world.services if n.startswith("sksso-prod_")]:
         del env.world.services[n]

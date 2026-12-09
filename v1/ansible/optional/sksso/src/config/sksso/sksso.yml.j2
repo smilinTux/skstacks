@@ -47,7 +47,7 @@ networks:
 {% set _bs_keys.n = _bs_keys.n + 1 %}
 {% endif %}
 {% endfor %}
-{% set _bs_file = _sec_swarm and _bs_keys.n > 0 and not ((sksso.BOOTSTRAP_RETIRED | default(false) | string | lower) in ['true', 'yes', 'on', '1']) %}
+{% set _bs_file = _sec_swarm and _bs_keys.n > 0 and not ((sksso_bootstrap_retired | default(false))) %}
 {% set _sec_email = _sec_swarm and (sksso_swarm_email | default(false)) %}
 {% set _pg_data_mount = '/var/lib/postgresql' if ((sksso.POSTGRES_IMAGE | default('postgres:18')).split('@')[0].split('/')[-1].split(':')[-1].lstrip('pg').split('.')[0].split('-')[0] | int(0)) >= 18 else '/var/lib/postgresql/data' %}
 {% if _sec_swarm %}
