@@ -78,8 +78,7 @@
           and '-') and -e skapp_apps_dir=<instance>/apps; skapp_state is present (default) or absent.
         quiet: true
       tags:
-        - config
-        - networks
+        - always
 
     - name: Resolve this app's paths
       set_fact:
@@ -88,8 +87,7 @@
         skapp_config_dir: "/var/data/config/skapp-{{ env }}/{{ skapp_app }}"
         skapp_route_file: "/var/data/config/skfence-{{ env }}/dynamic/skapp-{{ skapp_app }}.yml"
       tags:
-        - config
-        - networks
+        - always
 
     # ---------------------------------------------------------------- absent
     - name: Remove the app (its stack, its route and its secrets; its data stays)
@@ -143,8 +141,7 @@
           set_fact:
             skapp_def: "{{ lookup('ansible.builtin.file', skapp_app_path) | from_yaml }}"
           tags:
-            - config
-            - networks
+            - always
 
         - name: Resolve the estate's settings
           set_fact:
@@ -154,8 +151,7 @@
             skapp_network_mode: "{{ (skapp | default({})).NETWORK_MODE | default('shared', true) }}"
             skapp_app_subnets: "{{ (skapp | default({})).APP_SUBNETS | default({}, true) }}"
           tags:
-            - config
-            - networks
+            - always
 
         - name: Validate the app file and decide its effective visibility
           # Same file the sk-estate tool imports, so the rules exist once. It reads the app file
@@ -189,8 +185,7 @@
           changed_when: false
           failed_when: skapp_check.rc not in [0, 1]
           tags:
-            - config
-            - networks
+            - always
 
         - name: Refuse an invalid app file
           assert:
@@ -201,8 +196,7 @@
               {{ (skapp_check.stdout | from_json).errors | join('; ') }}
             quiet: true
           tags:
-            - config
-            - networks
+            - always
 
         - name: Show the app file's warnings
           debug:

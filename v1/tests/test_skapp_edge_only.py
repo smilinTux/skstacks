@@ -142,14 +142,19 @@ def test_the_play_hands_the_mode_subnets_and_registry_to_the_validator():
         assert flag in t
 
 
+FOUNDATION = ("Validate the inputs of this run", "Resolve this app's paths",
+              "Read the app file as data, nothing in it is ever templated", "Resolve the estate's settings",
+              "Validate the app file and decide its effective visibility", "Refuse an invalid app file")
+
+
 @pytest.mark.parametrize("env", ["dev", "staging", "prod"])
-def test_the_subnet_check_is_on_the_networks_tag_path(env):
-    """`--tags networks` must still run the strict APP_SUBNETS validation and what it needs."""
+def test_the_foundation_tasks_always_run(env):
+    """Every other task reads what these set (skapp_def, skapp_check, the paths), so no tag selection,
+    `--tags networks` or `--skip-tags networks` included, may leave them out."""
     t = tasks_named(env)
-    for name in ("Validate the inputs of this run", "Resolve this app's paths",
-                 "Read the app file as data, nothing in it is ever templated", "Resolve the estate's settings",
-                 "Validate the app file and decide its effective visibility", "Refuse an invalid app file",
-                 MODE_TASK, NAME_TASK):
+    for name in FOUNDATION:
+        assert t[name]["tags"] == ["always"], name
+    for name in (MODE_TASK, NAME_TASK):
         assert "networks" in t[name]["tags"], name
 
 

@@ -130,13 +130,15 @@ address, so a container address inside that CIDR is dropped here all the same).
 
 **The limit covers host sockets only.** A container port published on the node's own address
 (Traefik's 80 and 443, a published metrics port; in the `direct` profile that is
-`PUBLIC_TCP_PORTS` 80 and 443) is not a host socket: Docker's DNAT rule
-(`! -i docker_gwbridge ... -j DNAT`) translates the connection and it takes the forward hook,
+`PUBLIC_TCP_PORTS` 80 and 443) is not a host socket: Docker's DNAT rule translates the connection and it takes the forward hook,
 which this role leaves unchanged and which accepts bridges. So containers on `docker0` and user
-`br-*` networks still reach published container ports exactly as in open mode, and containers
-that come in through `docker_gwbridge` (Swarm overlay networks) are not translated, land on the
-input hook and are dropped unless listed. Restricting forwarded traffic is not part of this
-setting.
+`br-*` networks still reach published container ports exactly as in open mode. The DNAT rule skips
+traffic that arrives on the published container's own bridge: for a Swarm host-mode published port
+(Traefik) that is `docker_gwbridge` (`! -i docker_gwbridge ... -j DNAT`), so a Swarm overlay
+container is not translated, lands on the input hook and is dropped unless listed; for a plain
+compose-published port it is that container's own `docker0` or `br-*`, so a container on the same
+bridge calling the node's address is dropped the same way. Restricting forwarded traffic is not
+part of this setting.
 
 - Swarm itself does not need bridge access: node to node traffic (2377/tcp, 7946/tcp and udp,
   4789/udp VXLAN) arrives on the node's real interface, and the routing mesh DNATs inside the
@@ -156,7 +158,7 @@ and rerun the play):
 
 | Consumer | Why it stops | `BRIDGE_ALLOW` entry |
 |---|---|---|
-| A container calling this node's own address on 443 (the host-mode Traefik), for example an app's OIDC back-channel to the SSO's public URL, in every profile that publishes 443 from the host-mode Traefik (direct, tunnel and tailnet) | A container on a Swarm overlay network reaches that address through `docker_gwbridge`, which Docker's DNAT rule skips, so the packet arrives on the input hook and is dropped (containers on `docker0` or a `br-*` network are translated and unaffected) | `{proto: tcp, port: 443, iface: docker_gwbridge}` (add the same for 80 if used) where needed |
+| A container calling this node's own address on 443 (the host-mode Traefik), for example an app's OIDC back-channel to the SSO's public URL, in every profile that publishes 443 from the host-mode Traefik (direct, tunnel and tailnet) | A container on a Swarm overlay network reaches that address through `docker_gwbridge`, where Traefik's host-mode port lives and which Docker's DNAT rule skips, so the packet arrives on the input hook and is dropped (containers on `docker0` or a `br-*` network are translated and unaffected; a compose-published port is skipped only for containers on its own bridge) | `{proto: tcp, port: 443, iface: docker_gwbridge}` (add the same for 80 if used) where needed |
 | skmon's metrics scrape of the agent (Alloy) on the data node, from `docker_gwbridge` (skmon's own firewall script allows it, `AGENT_PORT`, default 12345) | New connections from the bridge fall to the bridge drop | `{proto: tcp, port: 12345, iface: docker_gwbridge}` (your `AGENT_PORT`) on the data node |
 | sknet's live path, where a container reaches the node's sknet proxy (see `sknet/live.yml`, "docker_gwbridge subnet") | Same | the proxy's port with `iface: docker_gwbridge` on the nodes that run it |
 | Any other host service a container uses on the bridge gateway (metrics exporter, local registry, database on the host) | Same | its port, with the narrowest `iface` that works |
