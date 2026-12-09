@@ -5,6 +5,22 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skfence, skfenceha: rebuild the error-pages image when its source changes
+
+- The error-pages image is built on the deploy node and used to be tagged `:latest` and built only
+  when missing (or with `force_rebuild_error_pages`), so a framework upgrade that changed its source
+  (the Dockerfile, `server.py` or the page template) kept running the old image. The playbooks now
+  hash the build context on the node (file names and contents, fixed order, not mtimes), tag the
+  image `<stack>-error-pages:src-<12 hex>`, and the stack file references that tag. An unchanged
+  source reuses the image already on the node; a changed source builds a new one and the stack
+  update rolls the service. `force_rebuild_error_pages=true` still rebuilds the same tag.
+- The image still exists only on the node that built it, and error-pages is still pinned there, so
+  nothing changes for multi-node estates.
+- The rendered stack file differs in exactly one line: the error-pages image tag.
+- **Instance action**: none beyond deploying this version. The source tag is new, so the first
+  deploy builds the image and rolls the service, which also replaces an image left over from before
+  the read-only socket proxy change (#657). Passing `-e force_rebuild_error_pages=true` is not needed.
+
 ### sksso: secrets as Swarm secrets (opt-in), and a way to retire the bootstrap token
 
 - Hardening: the database password, the Authentik secret key and the bootstrap values were literal

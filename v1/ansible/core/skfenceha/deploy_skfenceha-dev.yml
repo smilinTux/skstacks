@@ -292,9 +292,33 @@
         group: root
         mode: '0644'
 
+    # The image is tagged with a hash of the build context, so a changed
+    # Dockerfile, server.py or template builds a new image (and the stack file,
+    # which references this tag, rolls the service) while an unchanged source
+    # reuses the image already on this node. The hash covers file names and
+    # contents only, in a fixed order, never mtimes.
+    - name: Hash the error-pages build context
+      shell: |
+        set -o pipefail
+        cd "/var/data/config/{{ app }}-{{ env }}/error-pages"
+        find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12
+      args:
+        executable: /bin/bash
+      register: error_pages_src_hash
+      changed_when: false
+      check_mode: false
+      failed_when: error_pages_src_hash.rc != 0 or (error_pages_src_hash.stdout | trim | length) != 12
+
+    - name: Name the error-pages image after its source
+      set_fact:
+        error_pages_src_tag: "src-{{ error_pages_src_hash.stdout | trim }}"
+
+    # Built only when this tag is not on the node yet, or when
+    # force_rebuild_error_pages is set (to refresh the same source, for example
+    # its base image).
     - name: Build error-pages Docker image
       community.docker.docker_image:
-        name: "{{ app }}-{{ env }}-error-pages:latest"
+        name: "{{ app }}-{{ env }}-error-pages:{{ error_pages_src_tag }}"
         source: build
         build:
           path: "/var/data/config/{{ app }}-{{ env }}/error-pages"

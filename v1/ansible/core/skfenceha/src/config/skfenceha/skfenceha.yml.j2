@@ -263,7 +263,7 @@ services:
     # which rejected it ("failed to resolve reference ... not found")
     # and rescheduled forever -- found 2026-10-03/04 (release-gate run,
     # skfenceha hung 5h+), same class NAM hit 2026-10-01.
-    image: {{ app }}-{{ env }}-error-pages:latest
+    image: {{ app }}-{{ env }}-error-pages:{{ error_pages_src_tag | default('latest') }}
     deploy:
       mode: replicated
       replicas: 1

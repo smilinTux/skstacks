@@ -67,6 +67,14 @@ NEW_PROXY_ENV = (
 )
 
 
+# The error-pages image is tagged with a hash of its source (the playbook sets
+# error_pages_src_tag); the frozen stack file still references :latest. The test
+# renders pass this tag, so the swap is one fixed string.
+ERROR_PAGES_SRC_TAG = "src-0123456789ab"
+OLD_ERROR_PAGES_IMAGE = "-error-pages:latest\n"
+NEW_ERROR_PAGES_IMAGE = f"-error-pages:{ERROR_PAGES_SRC_TAG}\n"
+
+
 def no_hash(skfence):
     return skfence.get("DASHBOARD_AUTH_HASH", "") == ""
 
@@ -76,7 +84,9 @@ def intended_render(name, old_text, skfence):
     if name == "skfence.yml.j2":
         assert old_text.count(OLD_STACK_COMMENT) == 1, "the frozen stack file lost its hash comment"
         assert old_text.count(OLD_PROXY_ENV) == 1, "the frozen stack file lost its socket-proxy env block"
-        return old_text.replace(OLD_STACK_COMMENT, NEW_STACK_COMMENT).replace(OLD_PROXY_ENV, NEW_PROXY_ENV)
+        assert old_text.count(OLD_ERROR_PAGES_IMAGE) == 1, "the frozen stack file lost its error-pages image line"
+        return (old_text.replace(OLD_STACK_COMMENT, NEW_STACK_COMMENT).replace(OLD_PROXY_ENV, NEW_PROXY_ENV)
+                .replace(OLD_ERROR_PAGES_IMAGE, NEW_ERROR_PAGES_IMAGE))
     if not no_hash(skfence):
         return old_text
     if name == "dynamic-middlewares.yml.j2":

@@ -893,7 +893,7 @@ CPUs, fail below 2; warn below 20 GiB free, fail below 10 GiB.
 
 `doctor` checks: `swarm.single_node`, `services.replicas`, `images.pinned` (a running
 image with a floating tag fails; images the framework builds locally,
-`skfence-<env>-error-pages:latest` and the other `-error-pages` sidecars, are exempt
+`skfence-<env>-error-pages:src-<hash>` and the other `-error-pages` sidecars, are exempt
 with the same predicate as `v1/tests/test_no_latest_images.py`), `pins.framework` (submodule at `framework_ref`),
 `tls.certs` (every host serves a valid, non-self-signed certificate for its name,
 more than 14 days left), `edge.dashboard_private`, `gate.sso_up`, `gate.closed` (an

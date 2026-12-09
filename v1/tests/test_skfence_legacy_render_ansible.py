@@ -21,7 +21,7 @@ import subprocess
 import pytest
 import yaml
 
-from skfence_legacy_support import intended_render
+from skfence_legacy_support import ERROR_PAGES_SRC_TAG, intended_render
 
 V1 = pathlib.Path(__file__).resolve().parents[1]
 CFG = V1 / "ansible/core/skfence/src/config/skfence"
@@ -67,6 +67,7 @@ def test_ansible_render_of_unset_knobs_matches_the_frozen_templates(tmp_path):
         "hosts": "localhost", "gather_facts": False, "connection": "local",
         "vars": {"app": "skfence", "domain": "example.test", "cluster_name": "demo",
                  "NODE_HOSTNAME": "web-01", "skfence_build_node": {"stdout": "abc123nodeid"},
+                 "error_pages_src_tag": ERROR_PAGES_SRC_TAG,
                  "traefik_crowdsec_plugin_bundle": "crowdsec-bouncer-traefik-plugin-v0.0.0"},
         "tasks": tasks}]))
     env = {**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_RETRY_FILES_ENABLED": "False",
