@@ -287,7 +287,15 @@
           [ "$(docker node inspect "$n" --format '{{ '{{ index .Spec.Labels "traefik.acme.master" }}' }}' 2>/dev/null)" = "true" ] && found="$found $n"
         done
         set -- $found
-        [ $# -eq 1 ] || { echo "expected exactly one manager labeled traefik.acme.master=true, found:${found:- none}" >&2; exit 1; }
+        if [ $# -ne 1 ]; then
+          # --check on a first deploy: the label task above did not run, so nothing carries the label yet.
+          # Read the manager that task would have labeled instead of failing the dry run.
+          {% if ansible_check_mode %}
+          echo {{ selected_manager | quote }}; exit 0
+          {% else %}
+          echo "expected exactly one manager labeled traefik.acme.master=true, found:${found:- none}" >&2; exit 1
+          {% endif %}
+        fi
         echo "$1"
       register: error_pages_label_holder
       changed_when: false
@@ -307,6 +315,16 @@
             owner: root
             group: root
             mode: '0755'
+
+        # community.docker.docker_image below needs the Docker SDK on the node that builds, which
+        # is the label holder, not necessarily this run's selected manager (skstor's pattern).
+        - name: Install Docker SDK for Python on the label holder (required to build the image)
+          tags:
+            - always
+          apt:
+            name: python3-docker
+            state: present
+            update_cache: true
 
         - name: Deploy error-pages source files
           tags:
