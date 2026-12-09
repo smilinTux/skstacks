@@ -74,9 +74,10 @@ is not valid. The play runs the same file first and refuses to continue on any e
 
 ## Two kinds
 
-**`container`** (default): a Swarm stack `skapp-<name>-<env>` with one service `app` on the
-shared edge network `cloud-public-<env>` and nothing else. No port is published. Traefik
-finds it through its labels.
+**`container`** (default): a Swarm stack `skapp-<name>-<env>` with one service `app` on one
+edge network and nothing else. No port is published. Traefik finds it through its labels. The
+edge network is the shared `cloud-public-<env>` by default, or the app's own network with
+`NETWORK_MODE: per_app` (see "Network isolation").
 
 **`host`**: for a process that already runs on the machine (outside Docker). No Swarm service
 is created. The play writes a route file `skapp-<name>.yml` into skfence's dynamic directory
@@ -171,6 +172,52 @@ deploy otherwise, because a router naming a missing middleware silently drops th
 that happens, deploy or update skfence first. A route file named `skapp-*.yml` is skapp's:
 skfence's own `EXTRA_DYNAMIC_FILES` must not write the same name.
 
+## Network isolation (`NETWORK_MODE`)
+
+By default every app joins the shared overlay `cloud-public-<env>`, which also carries the SSO
+and the intrusion-prevention services. Only Traefik enforces visibility, so a container on that
+network can open another app's container port directly and skip the gate and the private allow
+list, and can reach the other services' own ports.
+
+`NETWORK_MODE: per_app` gives each container app its own overlay, `skapp-<name>-<env>-edge`,
+and the app joins nothing else. Only Traefik is attached to that network, so the edge is the
+only thing that can reach the app, and a compromised app has no route to its neighbours or to
+the SSO. Egress to the internet is unchanged (it goes through `docker_gwbridge`).
+
+Three steps, in this order, for each app (the estate lists each app once in two places):
+
+1. `skapp.APP_SUBNETS: {<name>: <subnet>}`: a free private IPv4 subnet for the app's network
+   (a network address, `/16` to `/24`). The app file check refuses a subnet that has host bits,
+   overlaps one in `v1/ansible/shared/networks` (`python v1/scripts/networks_registry.py --free`
+   lists free ones) or overlaps another app's entry. It cannot see networks outside the framework
+   (your own, or the host's), so also check `docker network ls` on the node.
+2. `skfence.EXTRA_NETWORKS`: add `{name: skapp-<name>-<env>-edge, subnet: <the same subnet>}`
+   and redeploy skfence. Traefik joins every network listed there; nothing else changes in
+   skfence. **Add every app's network in one skfence redeploy, inside a maintenance window:**
+   skfence runs one host-mode Traefik task that is replaced stop-first on each redeploy, so every
+   app on the node is briefly down each time. skfence also refuses the new subnets while its
+   dashboard uses the LAN fallback allow list (`DASHBOARD_AUTH_MODE: lan`, or `basic` without
+   `DASHBOARD_AUTH_HASH`), because 172.16.0.0/12 and 10.0.0.0/8 overlap them: set
+   `DASHBOARD_AUTH_MODE: sso` (or `basic` with a hash), or `DASHBOARD_CLIENT_CIDRS`, or narrow
+   `DASHBOARD_FALLBACK_ALLOW_CIDRS`. The legacy default only warns. (An estate that already lists a network there, such as the tunnel connector's, keeps
+   that entry.)
+3. Deploy the app. The play creates the network if it is missing, then refuses to deploy until
+   Traefik is attached to it (`-e skapp_skip_edge_check=true` skips that check). A re-deploy
+   moves a running app from `cloud-public-<env>` to its own network: a short blip while the
+   service restarts. Going back to `shared` is the same move the other way.
+
+What it needs and what it changes:
+
+- Needs skfence (single Traefik). skfenceha has no `EXTRA_NETWORKS`, so `per_app` is refused
+  there until it does.
+- An app that must call the SSO from its back-channel (OIDC token exchange) uses the SSO's public
+  URL, which goes out through the host and back in through Traefik. The shared overlay is no
+  longer a way to reach it by service name.
+- Removing an app leaves its network behind (Traefik is still attached). Take it out of
+  `EXTRA_NETWORKS`, redeploy skfence, then `docker network rm skapp-<name>-<env>-edge`.
+- `host` apps are not affected by the mode; the host firewall role's `BRIDGE_POLICY: restricted`
+  covers them (see its README).
+
 ## Configuration (vault)
 
 `optional/group_vars/<env>/skapp-<env>_vault.yml`, key `skapp`. Every key is optional.
@@ -186,6 +233,8 @@ skapp:
   PRIVATE_MIDDLEWARE: private-allowlist@file
   HOST_GATEWAY: ""              # default: the docker_gwbridge gateway, read at deploy time
   TAILNET_ONLY: false           # true: sso -> private-sso, public refused
+  NETWORK_MODE: shared          # per_app: each container app on its own edge network, see "Network isolation"
+  APP_SUBNETS: {}               # per_app: {<app name>: <free private subnet>}
   apps:
     notes:
       secrets: {DB_PASSWORD: "..."}   # values for the app's `secrets` names
@@ -207,7 +256,10 @@ holding the app files), `skapp_state` (`present`, the default, or `absent`).
 - `private` trusts the whole private network, including devices shared into it and anything
   another node forwards to this host's 80 and 443.
 - Containers on the node can reach a `host` app directly through `docker_gwbridge`, without the
-  edge or its gate. Do not rely on `visibility` to protect a host app from other containers.
+  edge or its gate, unless the host firewall role runs with `BRIDGE_POLICY: restricted`; even then
+  every container with a `docker_gwbridge` endpoint (all Swarm containers) can reach the port,
+  because Traefik cannot be told apart from them by address. Do not rely on `visibility` to
+  protect a host app from other containers.
 - A `host` app may not use a framework or Docker port (2375, 2376, 2377, 4789, 7946, 8082,
   9100), and `skapp.HOST_GATEWAY` may not be loopback or link-local.
 - The play does not create DNS records or tunnel routes.
@@ -215,5 +267,6 @@ holding the app files), `skapp_state` (`present`, the default, or `absent`).
 ## Tests
 
 `v1/tests/test_skapp_schema.py` (the file rules and `effective_visibility`),
-`v1/tests/test_skapp_render.py` (both kinds, every visibility, secrets) and the render gate
+`v1/tests/test_skapp_render.py` (both kinds, every visibility, secrets),
+`v1/tests/test_skapp_edge_only.py` (network modes and the byte-identical defaults) and the render gate
 (`python v1/tests/render/render_playbooks.py --service skapp`).

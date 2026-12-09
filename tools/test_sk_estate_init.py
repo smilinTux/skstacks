@@ -181,6 +181,22 @@ def test_the_sso_secret_mode_and_retirement_are_set_through_overrides(env):
     assert sso["SENSITIVE_STORE"] == "swarm" and sso["BOOTSTRAP_RETIRED"] is True
 
 
+def test_edge_only_keys_are_off_by_default_and_flow_through_overrides(env):
+    """skapp NETWORK_MODE and skhostfw BRIDGE_POLICY are opt-in: a fresh estate renders neither
+    key (the roles' defaults apply), and `overrides` carries them to the role vaults."""
+    inst, _ = run_init(env)
+    g = lambda role: kit.decrypt(inst / f"v1/ansible/optional/group_vars/prod/{role}-prod_vault.yml")[role]  # noqa: E731
+    assert not {"NETWORK_MODE", "APP_SUBNETS"} & set(g("skapp"))
+    assert not {"BRIDGE_POLICY", "BRIDGE_ALLOW"} & set(g("skhostfw"))
+    est = yaml.safe_load((inst / "estate.yml").read_text())
+    est["overrides"] = {"skapp": {"NETWORK_MODE": "per_app", "APP_SUBNETS": {"hello": "172.16.60.0/24"}},
+                        "skhostfw": {"BRIDGE_POLICY": "restricted"}}
+    (inst / "estate.yml").write_text(yaml.safe_dump(est))
+    instance.init_instance(inst, answers.load(env / "answers.yml", env={}), None, hooks=kit.hooks())
+    assert g("skapp")["NETWORK_MODE"] == "per_app" and g("skapp")["APP_SUBNETS"] == {"hello": "172.16.60.0/24"}
+    assert g("skhostfw")["BRIDGE_POLICY"] == "restricted"
+
+
 def test_sample_app_can_be_left_out(env):
     inst, _ = run_init(env, sample_app=False)
     assert (inst / "apps").is_dir() and not (inst / "apps" / "hello.yml").exists()

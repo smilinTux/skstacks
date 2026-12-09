@@ -28,10 +28,26 @@ table inet skhostfw {
     type filter hook input priority filter - 10; policy accept;
     ct state invalid drop
     ct state { established, related } accept
+{% if fw.BRIDGE_POLICY | default('open') == 'restricted' %}
+{# restricted: only loopback is trusted wholesale on the input hook. A container on a Docker
+   bridge reaches the host only on the BRIDGE_ALLOW ports: after those accepts (and ICMP) a
+   `ct state new drop` for the bridge interfaces comes BEFORE the SSH, PUBLIC_TCP_PORTS and
+   EXTRA_ALLOW accepts, which do not look at the interface. The forward hook below is
+   unchanged, so container egress and container to container stay open. #}
+{% set bridges = fw.TRUSTED_INTERFACES | reject('equalto', 'lo') | list %}
+    iifname "lo" accept
+{% for r in fw.BRIDGE_ALLOW | default([]) %}
+    iifname { {% for i in (bridges if not r.iface | default('') else [r.iface]) %}"{{ i }}"{{ ', ' if not loop.last }}{% endfor %} } {{ r.proto }} dport {{ r.port }} accept
+{% endfor %}
+{% else %}
     iifname { {% for i in fw.TRUSTED_INTERFACES %}"{{ i }}"{{ ', ' if not loop.last }}{% endfor %} } accept
+{% endif %}
     meta l4proto { icmp, ipv6-icmp } accept
     meta nfproto ipv4 udp sport 67 udp dport 68 accept
     ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+{% if fw.BRIDGE_POLICY | default('open') == 'restricted' and bridges %}
+    iifname { {% for i in bridges %}"{{ i }}"{{ ', ' if not loop.last }}{% endfor %} } ct state new drop
+{% endif %}
 {% if fw.SSH_ALLOW_FROM == 'tailnet' %}
     iifname "{{ tn }}" tcp dport {{ fw.SSH_PORT }} accept
 {% else %}

@@ -155,7 +155,15 @@ interface's listeners. skhostfw therefore does not trust the tailnet interface: 
 only 80, 443, SSH (per `SSH_ALLOW_FROM`) and `EXTRA_ALLOW` entries are accepted, so
 8082, the Swarm ports (2377, 7946, 4789: VXLAN into unencrypted overlays) and host
 apps stay closed to tailnet peers. Host-kind apps listen on the `docker_gwbridge`
-gateway address, not `0.0.0.0`, so the edge (and its gate) is the only way in.
+gateway address, not `0.0.0.0`, so they are closed to the network outside the node. Inside the
+node the edge is not the only way in by default: `TRUSTED_INTERFACES` accepts every new
+connection from Docker bridges, so any container reaches host SSH, the Swarm manager port and
+the host apps without the gate. Two opt-in settings close that: `skhostfw.BRIDGE_POLICY:
+restricted` limits bridges to the ports in `BRIDGE_ALLOW` (never SSH, the Swarm ports, `PUBLIC_TCP_PORTS` or `EXTRA_ALLOW` entries unless listed there), and
+`skapp.NETWORK_MODE: per_app` puts each container app on its own network that only Traefik
+joins (a container app is then reachable only through the edge). A host app stays reachable from
+Swarm containers on the `docker_gwbridge` port even then, because Traefik shares that subnet with
+them; do not rely on `visibility` for it.
 
 Tailnet clients reach `https://<private host>/` on port 443 of the node's tailnet
 address. Host-mode publishing DNATs that to Traefik and keeps the source address, so
@@ -463,6 +471,7 @@ New role `v1/ansible/optional/skhostfw`, triad with `# skstacks: every-node`. Va
 | `TAILNET_CIDRS` | list | `[<tailnet-v4-range>, <tailnet-v6-range>]` | Anti-spoof: dropped in prerouting (priority raw) when they arrive with `iifname != TAILNET_INTERFACE`. |
 | `TAILNET_TCP_PORTS` | list of int | `[80, 443]` | The only new TCP connections accepted on the tailnet interface (input, and forward by `ct original proto-dst`), besides SSH and `EXTRA_ALLOW`. |
 | `TRUSTED_INTERFACES` | list | `[lo, docker0, docker_gwbridge, "br-*"]` | New connections from these are accepted. Never the tailnet interface (the play refuses it): a tailnet includes shared-in devices and can carry traffic forwarded by any node. |
+| `BRIDGE_POLICY` | `open`, `restricted` | `open` | `restricted`: only `lo` is accepted wholesale on the input hook; containers reach the host only on the `BRIDGE_ALLOW` ports (default DNS); new bridge connections are dropped before the SSH, `PUBLIC_TCP_PORTS` and `EXTRA_ALLOW` accepts. Opt-in. |
 | `EXTRA_ALLOW` | list of `{proto, port, from}` | `[]` | `from`: `any`, `tailnet` (the tailnet interface only) or a CIDR. |
 | `STATE` | `present`, `absent` | `present` | `absent` deletes the table and the unit. |
 
@@ -532,7 +541,8 @@ means valid):
 Unknown keys are refused. `ports` is never accepted: apps are reached only through the edge.
 
 `container` wiring: stack `skapp-<name>-<env>`, service `app`, network
-`cloud-public-<env>` only, labels `traefik.enable`, `traefik.swarm.network`, router
+`cloud-public-<env>` only (or, with the opt-in `skapp.NETWORK_MODE: per_app`, only the app's own
+`skapp-<name>-<env>-edge` network, which Traefik joins through `skfence.EXTRA_NETWORKS`), labels `traefik.enable`, `traefik.swarm.network`, router
 `skapp-<name>` (`rule`, `entrypoints=websecure`, `tls=true`, `tls.certresolver=main`,
 `middlewares`), service port, health check labels, resource limits,
 `restart_policy: any`.
@@ -544,7 +554,9 @@ The process should listen on the `docker_gwbridge` gateway address (the
 `HOST_GATEWAY` the play read; `sk-estate app add --kind host` prints it). That address
 is reachable only from containers when skhostfw is on (Linux accepts a packet for any
 local address on any interface, so without the firewall a LAN neighbour with a route to
-that address can reach it), so then the edge and its gate are the only way in;
+that address can reach it), so then the edge and its gate are the only way in from outside the
+node (a container on the node still reaches it unless `BRIDGE_POLICY: restricted`, and then only
+Swarm containers on `docker_gwbridge` do);
 `host_apps.bind` warns whenever a host app exists and the firewall is disabled. A
 process on `127.0.0.1` only is unreachable from the edge, and `doctor` says so
 (`host_apps.bind` fails). A process on `0.0.0.0` or `::` works but `host_apps.bind`

@@ -389,6 +389,54 @@ def _truthy(text: str) -> bool:
     return text.strip().lower() in ("1", "true", "yes", "on")
 
 
+def registry_subnets(path) -> list[str]:
+    """The subnets in the framework's generated overlay registry (shared/networks), if readable."""
+    out = []
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^(\d+\.\d+\.\d+\.\d+/\d+)\s", line)
+            if m:
+                out.append(m.group(1))
+    except OSError:
+        pass
+    return out
+
+
+def subnet_errors(app: str, subnets, registered=()) -> list[str]:
+    """Problems with skapp.APP_SUBNETS[app] for NETWORK_MODE per_app: a real network address
+    (no host bits), private IPv4, /16 to /24, not overlapping a subnet the framework registers
+    and not overlapping or repeating another app's entry."""
+    if not isinstance(subnets, dict):
+        return ["skapp.APP_SUBNETS must be a map of app name to subnet"]
+    raw = subnets.get(app)
+    if not isinstance(raw, str) or not raw:
+        return [f"skapp.APP_SUBNETS.{app} is required with NETWORK_MODE per_app"]
+    try:
+        net = ipaddress.ip_network(raw, strict=True)
+    except ValueError as exc:
+        return [f"skapp.APP_SUBNETS.{app} is not a network address: {exc}"]
+    if net.version != 4 or not net.is_private or not 16 <= net.prefixlen <= 24:
+        return [f"skapp.APP_SUBNETS.{app} must be a private IPv4 subnet between /16 and /24, got {raw}"]
+    errors = []
+    for other in registered:
+        try:
+            if net.overlaps(ipaddress.ip_network(other, strict=False)):
+                errors.append(f"skapp.APP_SUBNETS.{app} {raw} overlaps {other}, which the framework's network registry "
+                              "(v1/ansible/shared/networks) gives to a service; pick a free one")
+                break
+        except ValueError:
+            continue
+    for name, val in subnets.items():
+        if name == app or not isinstance(val, str):
+            continue
+        try:
+            if net.overlaps(ipaddress.ip_network(val, strict=False)):
+                errors.append(f"skapp.APP_SUBNETS.{app} {raw} overlaps the subnet of app {name} ({val})")
+        except ValueError:
+            continue
+    return errors
+
+
 def main(argv=None) -> int:
     """``app_schema.py <app file> [--tailnet-only true|false] [--private-cidrs JSON]``.
 
@@ -404,6 +452,9 @@ def main(argv=None) -> int:
     parser.add_argument("--cloudflared", default="false")
     parser.add_argument("--domain", default="")
     parser.add_argument("--cluster", default="")
+    parser.add_argument("--network-mode", default="shared", help="skapp.NETWORK_MODE: shared or per_app")
+    parser.add_argument("--app-subnets", default="{}", help="JSON map: skapp.APP_SUBNETS")
+    parser.add_argument("--registry", default="", help="the framework's shared/networks registry file")
     args = parser.parse_args(argv)
     try:
         cidrs = json.loads(args.private_cidrs)
@@ -425,6 +476,12 @@ def main(argv=None) -> int:
                           "warnings": [], "effective": None}))
         return 1
     errors = validate(data, path.stem)
+    if args.network_mode == "per_app" and not errors and data.get("kind", "container") == "container":
+        try:
+            subnets = json.loads(args.app_subnets)
+        except ValueError:
+            subnets = None
+        errors += subnet_errors(data["name"], subnets, registry_subnets(args.registry) if args.registry else ())
     effective = None
     if not errors:
         effective, err = effective_visibility(data.get("visibility", "sso"), _truthy(args.tailnet_only), cidrs)

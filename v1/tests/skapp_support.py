@@ -114,12 +114,15 @@ def tasks_named(env_name: str = "prod") -> dict:
 
 
 def run_check(app_file: Path, tailnet_only: bool = False, cidrs=None, env="prod", cloudflared=False,
-              domain="example.com", cluster="web-01") -> dict:
+              domain="example.com", cluster="web-01", network_mode="shared", app_subnets=None) -> dict:
     """The play's validation step: the real command line, its JSON answer."""
     cmd = [sys.executable, str(SCHEMA_PATH), str(app_file), "--tailnet-only", str(tailnet_only).lower(),
            "--env", env, "--cloudflared", str(cloudflared).lower(), "--domain", domain, "--cluster", cluster]
     if cidrs is not None:
         cmd += ["--private-cidrs", json.dumps(cidrs)]
+    if network_mode != "shared":
+        cmd += ["--network-mode", network_mode, "--app-subnets", json.dumps(app_subnets or {}),
+                "--registry", str(ROLE.parents[1] / "shared" / "networks")]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode in (0, 1), proc.stderr
     return {"rc": proc.returncode, "stdout": proc.stdout}
@@ -150,7 +153,8 @@ class Deployment:
             app_file, bool(self.vault.get("TAILNET_ONLY", False)),
             self.vault.get("PRIVATE_CLIENT_CIDRS", default_cidrs()), env=env,
             cloudflared=bool(self.vault.get("CLOUDFLARED", False)),
-            domain=self.vault.get("DOMAIN") or domain, cluster=self.vault.get("CLUSTERNAME") or cluster)
+            domain=self.vault.get("DOMAIN") or domain, cluster=self.vault.get("CLUSTERNAME") or cluster,
+            network_mode=self.vault.get("NETWORK_MODE", "shared"), app_subnets=self.vault.get("APP_SUBNETS"))
         self.ctx["skapp_gateway_out"] = {"stdout": gateway}
         self.ctx["skapp_state"] = "present"
         self.check_ok = json.loads(self.ctx["skapp_check"]["stdout"])["ok"]

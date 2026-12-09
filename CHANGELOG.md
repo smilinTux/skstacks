@@ -117,6 +117,54 @@ Each entry says what an instance must do, if anything.
   label, pin a release that contains this entry first, then set `sso.label`; the DNS record and the
   Authentik tenant, outpost and OIDC redirect URIs that name the old host are yours to move.
 
+### skapp, skhostfw: edge-only reachability for apps (opt-in network isolation)
+
+- Containers can reach each other and the host more freely than the gate model assumes. Every
+  skapp container app joins the one overlay `cloud-public-<env>`, which also carries the SSO and
+  the intrusion-prevention services, so any container on it can open another app's port directly
+  and skip the SSO gate and the private allow list (those exist only in Traefik). The host firewall
+  accepts every new connection from `docker0`, `docker_gwbridge` and `br-*`, so any container also
+  reaches host SSH, the Swarm manager port and host-kind apps. Two opt-in settings close both.
+- skapp `NETWORK_MODE: shared|per_app` (default `shared`). `per_app` puts each container app on
+  its own overlay `skapp-<name>-<env>-edge` (and the Traefik label on it), so only Traefik, which
+  joins that network, reaches the app. `APP_SUBNETS: {<name>: <subnet>}` gives each app's subnet,
+  and the same network is listed in `skfence.EXTRA_NETWORKS` (an existing skfence mechanism, no
+  skfence change). The play creates the network and refuses to deploy until Traefik is attached
+  (`-e skapp_skip_edge_check=true` skips it). Needs skfence; skfenceha has no `EXTRA_NETWORKS` and
+  is refused.
+- skhostfw `BRIDGE_POLICY: open|restricted` (default `open`) and `BRIDGE_ALLOW` (default DNS).
+  `restricted` accepts only `lo` wholesale on the input hook; bridges reach the host only on the
+  listed ports, never `SSH_PORT`, 2377, 7946 or 4789 (the play refuses them). New bridge
+  connections are dropped before the SSH, `PUBLIC_TCP_PORTS` and `EXTRA_ALLOW` accepts, which do
+  not look at the interface: in restricted mode a bridge reaches a host port only if `BRIDGE_ALLOW`
+  lists it (an `EXTRA_ALLOW` `from: any` port is not reachable from a container unless listed).
+  Forward (container egress, container to container) and Swarm node to node traffic are unchanged.
+- Corrects `docs/starter-estate/DESIGN.md`, which said only the edge reaches host apps. It does
+  not today: any container could. A host app stays reachable from Swarm containers on
+  `docker_gwbridge` even with `restricted`, because Traefik shares that subnet with them.
+- **Instance action**: none for existing estates. Defaults render byte-identical to before
+  (golden files in `v1/tests/fixtures/skapp_edge_golden`). To opt in:
+  - skapp: per app add `APP_SUBNETS` (a free subnet; the app file check refuses host bits, a
+    registry overlap or a duplicate) and the matching `skfence.EXTRA_NETWORKS` entry (keep any entry
+    already there). Add all apps' networks in ONE skfence redeploy, inside a window: each skfence
+    redeploy replaces the single host-mode Traefik task stop-first and briefly drops every app on
+    the node. skfence refuses the new subnets while the dashboard uses the LAN fallback allow list
+    (`DASHBOARD_AUTH_MODE: lan`, or `basic` without a hash; the legacy default only warns): use
+    `DASHBOARD_AUTH_MODE: sso`, or `basic` with a hash, or set `DASHBOARD_CLIENT_CIDRS`, or narrow
+    `DASHBOARD_FALLBACK_ALLOW_CIDRS`. Then redeploy each app (it moves to its own network with a
+    brief restart blip).
+  - skhostfw: set `BRIDGE_POLICY: restricted` and add to `BRIDGE_ALLOW` each host-kind app's port
+    (`iface: docker_gwbridge`) and every host service a container uses. Known consumers that stop
+    working otherwise: a container calling this node's own address on 443 (host-mode Traefik; Docker
+    does not DNAT same-bridge traffic, so it arrives on input via `docker_gwbridge`), which hits an
+    app's OIDC back-channel in the tunnel and tailnet profiles: `{proto: tcp, port: 443, iface:
+    docker_gwbridge}`; skmon's scrape of Alloy on the data node: `{proto: tcp, port: <AGENT_PORT,
+    default 12345>, iface: docker_gwbridge}`; the sknet live path (`sknet/live.yml`): the proxy's port
+    with `iface: docker_gwbridge`. Rerun the play and check with `nft list chain inet skhostfw input`.
+  - sk-estate: use `overrides.skapp` and `overrides.skhostfw` (an override of
+    `skfence.EXTRA_NETWORKS` replaces the tunnel profile's entry, so list it too). Fresh estates do
+    not opt in by default yet.
+
 ## skstacks-v2.26.45 - 2026-12-08
 
 ### skai: context compaction on by default, fetched pages capped
