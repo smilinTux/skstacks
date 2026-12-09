@@ -82,13 +82,15 @@ def _pack_files():
     return sorted(f for f in PACK.rglob("*") if f.is_file())
 
 
-def _denylist_patterns():
-    """Same source and format as the CI estate denylist gate: the
-    ESTATE_DENYLIST env var, one regex per line, blank lines and `#` comments
-    ignored, case-insensitive. There is deliberately no built-in list here.
+class _BadEntry(Exception):
+    pass
 
-    A bad entry fails with its number only (`from None`, like v2/skred/denylist.py): the raw value,
-    the lines and the pattern never reach a traceback, even with `pytest -l`."""
+
+def _compile_denylist():
+    """Same source and format as the CI estate denylist gate: the ESTATE_DENYLIST env var, one
+    regex per line, blank lines and `#` comments ignored, case-insensitive. There is deliberately no
+    built-in list here. Returns (compiled list, None) or (None, safe message): a bad entry is named
+    by number only, with `from None` like v2/skred/denylist.py."""
     compiled = []
     try:
         for ln in os.environ.get("ESTATE_DENYLIST", "").splitlines():
@@ -98,17 +100,10 @@ def _denylist_patterns():
             try:
                 compiled.append(re.compile(ln, re.I))
             except re.error:
-                n = len(compiled) + 1
-                raise _Safe(f"denylist entry {n} is not a valid regex") from None
-    except _Safe as e:
-        msg = str(e)
-    else:
-        return compiled
-    pytest.fail(msg, pytrace=False)
-
-
-class _Safe(Exception):
-    pass
+                raise _BadEntry(f"denylist entry {len(compiled) + 1} is not a valid regex") from None
+    except _BadEntry as e:
+        return None, str(e)
+    return compiled, None
 
 
 def _read_lines(path):
@@ -160,6 +155,19 @@ def _scan_generic():
     return out
 
 
+def _estate_check():
+    """-> ("skip" | "fail" | "ok", safe message). Every pattern, compiled regex and file content lives
+    in frames that have returned by the time the test calls pytest.fail, so not even `-l --full-trace`
+    has a value to print."""
+    patterns, err = _compile_denylist()
+    if err:
+        return "fail", err
+    if not patterns:
+        return "skip", "ESTATE_DENYLIST is not set; the CI denylist gate covers this check"
+    hits = _scan(patterns)
+    return ("fail", "; ".join(hits)) if hits else ("ok", "")
+
+
 def test_no_ip_addresses_or_typographic_dashes_in_pack():
     hits = _scan_generic()
     if hits:
@@ -167,12 +175,11 @@ def test_no_ip_addresses_or_typographic_dashes_in_pack():
 
 
 def test_no_estate_identifiers_in_pack():
-    patterns = _denylist_patterns()
-    if not patterns:
-        pytest.skip("ESTATE_DENYLIST is not set; the CI denylist gate covers this check")
-    hits = _scan(patterns)
-    if hits:
-        pytest.fail("; ".join(hits), pytrace=False)
+    kind, msg = _estate_check()
+    if kind == "skip":
+        pytest.skip(msg)
+    if kind == "fail":
+        pytest.fail(msg, pytrace=False)
 
 
 # --- sksso.branding_dir: instance-owned packs -------------------------------

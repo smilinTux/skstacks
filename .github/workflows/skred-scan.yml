@@ -101,7 +101,7 @@ jobs:
       # the matched text. Fork PRs do not get the secret and the condition below skips them.
       - name: install the branding test's dependencies (no secret in this step)
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: pip install pytest pyyaml
+        run: pip install pytest==9.0.3 PyYAML==6.0.3
 
       - name: estate denylist in the sksso branding pack (pattern values stay in the env)
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
