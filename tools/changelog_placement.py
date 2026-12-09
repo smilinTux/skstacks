@@ -22,6 +22,7 @@ import re
 import json
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 HEADING = re.compile(r"^## (\S+)")
@@ -99,11 +100,15 @@ def label_is_fresh(api, pr, event_head=""):
     """'fresh', 'stale' or 'absent': was the label applied after the PR's current head was pushed?
 
     A commit's author and committer dates are set by the pusher and can be forged, and the
-    timeline has no event for an ordinary push. The server-stamped push time used instead is
-    `created_at` of the EARLIEST pull_request run of this workflow for the head SHA: GitHub
-    creates it when the head is pushed, so it is never earlier than the push, and a label applied
-    before the push is always older than it. A SHA is content-addressed, so a force-push back to
-    an already reviewed SHA shows the same hunks. No run for the head means no proof: stale.
+    timeline has no event for an ordinary push. The server-stamped push time used instead comes
+    from this workflow's own `pull_request` runs, which GitHub creates when a head is pushed:
+    keep only the runs of THIS PR's head repository and branch (a SHA also runs for other PRs,
+    forks and branches), sort them by creation time, take the newest unbroken streak of runs
+    whose head_sha is the current head, and use the first run of that streak as the push time.
+    A SHA that was the head earlier, then replaced, then force-pushed back starts a new streak,
+    so an old run of it cannot predate the label. The label must also be newer than the newest
+    `head_ref_force_pushed` event. No run for the head means no proof: stale. A SHA's content
+    is not an argument here: the label means "reviewed while this head was current".
     """
     p = api(f"pulls/{pr}")
     head = p["head"]["sha"]
@@ -111,15 +116,32 @@ def label_is_fresh(api, pr, event_head=""):
         return "stale"  # the checked-out merge ref predates a newer push
     if LABEL not in [lb["name"] for lb in p.get("labels", [])]:
         return "absent"
-    labeled = [e["created_at"] for e in pages(api, f"issues/{pr}/timeline")
+    events = pages(api, f"issues/{pr}/timeline")
+    labeled = [e["created_at"] for e in events
                if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == LABEL]
     if not labeled:
         return "absent"
-    runs = pages(api, f"actions/workflows/changelog.yml/runs?head_sha={head}&event=pull_request")
-    if not runs:
+    repo = ((p["head"].get("repo") or {}).get("full_name"))
+    branch = p["head"].get("ref")
+    if not repo or not branch:
         return "stale"
+    runs = pages(api, "actions/workflows/changelog.yml/runs?event=pull_request&branch="
+                      + urllib.parse.quote(branch, safe=""))
+    runs = sorted((r for r in runs
+                   if (r.get("head_repository") or {}).get("full_name") == repo
+                   and r.get("head_branch") == branch),
+                  key=lambda r: r["created_at"])
+    push = None
+    for r in reversed(runs):
+        if r.get("head_sha") != head:
+            break
+        push = r["created_at"]
+    if push is None:
+        return "stale"
+    forced = [e["created_at"] for e in events if e.get("event") == "head_ref_force_pushed"]
     # ISO 8601 UTC timestamps compare correctly as strings; strictly later, ties are stale.
-    return "fresh" if max(labeled) > min(r["created_at"] for r in runs) else "stale"
+    label = max(labeled)
+    return "fresh" if label > push and (not forced or label > max(forced)) else "stale"
 
 
 def tag_exists(name):

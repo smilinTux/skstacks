@@ -191,8 +191,8 @@ Each entry says what an instance must do, if anything.
 
 - `tools/changelog_placement.py` still fails a PR that adds lines under a released heading. A
   maintainer who must reword released entries puts the PR label `changelog-edit-released` on the
-  PR. The workflow also runs on `labeled`, `unlabeled` and in the merge queue (`merge_group`, same
-  job name `placement`), and the script prints each hunk it waves through (heading, line range,
+  PR. The workflow now runs on every PR (no `paths` filter, so it can be a required check), on
+  `labeled`, `unlabeled` and in the merge queue (`merge_group`, same job name `placement`), and the script prints each hunk it waves through (heading, line range,
   added and removed counts), also to the job summary. The label counts only if it was applied
   after the PR's current head was pushed (read-only API lookup); otherwise the check fails with
   "re-apply it after reviewing the printed hunks". Without the label nothing changes. Two parser

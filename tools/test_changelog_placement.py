@@ -99,27 +99,38 @@ def test_splitting_a_tagged_top_section_passes(tmp_path):
 
 
 class Fake:
-    """Offline stand-in for the GitHub API: one PR, its timeline, and this workflow's runs."""
+    """Offline stand-in for the GitHub API: one PR, its timeline, and this workflow's runs.
+
+    A run is a timestamp (a run of the current head on the PR's own repo and branch) or a dict
+    overriding head_sha, head_repository.full_name or head_branch.
+    """
 
     def __init__(self, labeled=("2026-01-01T12:00:00Z",), runs=("2026-01-01T11:00:00Z",),
-                 head="h1", has_label=True):
+                 head="h1", has_label=True, forced=()):
         self.labeled, self.runs, self.head, self.has_label = labeled, runs, head, has_label
+        self.forced = forced
         self.paths = []
+
+    def run(self, r):
+        r = {"created_at": r} if isinstance(r, str) else dict(r)
+        return {"head_sha": self.head, "head_branch": "b",
+                "head_repository": {"full_name": "o/r"}, **r}
 
     def __call__(self, path):
         self.paths.append(path)
         if "page=2" in path:
             return []
         if path.startswith("pulls/"):
-            return {"head": {"sha": self.head},
+            return {"head": {"sha": self.head, "ref": "b", "repo": {"full_name": "o/r"}},
                     "labels": [{"name": "changelog-edit-released"}] if self.has_label else []}
         if path.startswith("issues/"):
             return ([{"event": "labeled", "created_at": t, "label": {"name": "changelog-edit-released"}}
                      for t in self.labeled]
+                    + [{"event": "head_ref_force_pushed", "created_at": t} for t in self.forced]
                     + [{"event": "labeled", "created_at": "2099-01-01T00:00:00Z", "label": {"name": "bug"}}])
         if path.startswith("actions/workflows/changelog.yml/runs"):
-            assert f"head_sha={self.head}" in path and "event=pull_request" in path
-            return {"workflow_runs": [{"created_at": t} for t in self.runs]}
+            assert "event=pull_request" in path and "head_sha" not in path and "branch=b" in path
+            return {"workflow_runs": [self.run(r) for r in self.runs]}
         raise AssertionError(path)
 
 
@@ -317,3 +328,43 @@ def test_pages_follows_pagination():
         calls.append(path)
         return [{"i": i} for i in range(100)] if path.endswith("page=1") else [{"i": 100}]
     assert len(cp.pages(api, "x?a=1")) == 101 and len(calls) == 2
+
+
+def test_force_push_back_to_an_earlier_sha_is_stale(tmp_path):
+    """Push X (T0), push Y (T1), label (T2), force-push back to X (T3): X was never reviewed."""
+    runs = ("2026-01-01T10:00:00Z", {"created_at": "2026-01-01T11:00:00Z", "head_sha": "hY"},
+            "2026-01-01T13:00:00Z")
+    r = run_label(tmp_path, RELEASED_EDIT, label=True,
+                  api=Fake(labeled=("2026-01-01T12:00:00Z",), runs=runs))
+    assert r.returncode == 1 and MSG in r.stdout
+
+
+def test_decoy_runs_of_the_same_sha_elsewhere_do_not_count(tmp_path):
+    other = ({"created_at": "2026-01-01T09:00:00Z", "head_repository": {"full_name": "fork/r"}},
+             {"created_at": "2026-01-01T09:30:00Z", "head_branch": "other"})
+    r = run_label(tmp_path, RELEASED_EDIT, label=True,
+                  api=Fake(labeled=("2026-01-01T12:00:00Z",), runs=other + ("2026-01-01T13:00:00Z",)))
+    assert r.returncode == 1 and MSG in r.stdout
+    # with only decoys and no run of its own, there is no proof either
+    r2 = run_label(tmp_path / "b", RELEASED_EDIT, label=True, api=Fake(runs=other)) \
+        if (tmp_path / "b").mkdir() is None else None
+    assert r2.returncode == 1
+
+
+def test_label_must_be_newer_than_the_last_force_push(tmp_path):
+    r = run_label(tmp_path, RELEASED_EDIT, label=True, api=Fake(forced=("2026-01-01T12:30:00Z",)))
+    assert r.returncode == 1 and MSG in r.stdout
+    r2 = run_label(tmp_path / "b", RELEASED_EDIT, label=True, api=Fake(forced=("2026-01-01T11:30:00Z",))) \
+        if (tmp_path / "b").mkdir() is None else None
+    assert r2.returncode == 0
+
+
+def test_later_runs_of_the_same_head_do_not_move_the_push_time(tmp_path):
+    """A `labeled` run of the same head, created after the label, extends the streak."""
+    runs = ("2026-01-01T11:00:00Z", "2026-01-01T12:00:01Z")
+    assert run_label(tmp_path, RELEASED_EDIT, label=True, api=Fake(runs=runs)).returncode == 0
+
+
+def test_workflow_has_no_paths_filter_and_stable_job_name():
+    wf = (TOOL.parents[1] / ".github/workflows/changelog.yml").read_text()
+    assert "paths:" not in wf and "\n  placement:\n" in wf and "merge_group:" in wf
