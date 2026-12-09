@@ -1,4 +1,5 @@
 """tools/changelog_placement.py on a throwaway git repo."""
+import pytest
 import subprocess
 import sys
 from pathlib import Path
@@ -368,3 +369,39 @@ def test_later_runs_of_the_same_head_do_not_move_the_push_time(tmp_path):
 def test_workflow_has_no_paths_filter_and_stable_job_name():
     wf = (TOOL.parents[1] / ".github/workflows/changelog.yml").read_text()
     assert "paths:" not in wf and "\n  placement:\n" in wf and "merge_group:" in wf
+
+
+class FullTimeline(Fake):
+    """Every timeline page is full, so pages() would have to cut off the newest events."""
+
+    def __call__(self, path):
+        if path.startswith("issues/"):
+            self.paths.append(path)
+            return [{"event": "commented", "created_at": "2026-01-01T00:00:00Z"}] * 100
+        return super().__call__(path)
+
+
+def test_a_truncated_timeline_is_stale(tmp_path):
+    """A force-push event past the last page must not be missed silently: fail closed."""
+    api = FullTimeline()
+    r = run_label(tmp_path, RELEASED_EDIT, label=True, api=api)
+    assert r.returncode == 1 and MSG in r.stdout
+    sys.path.insert(0, str(TOOL.parent))
+    import changelog_placement as cp
+    assert sum(p.startswith("issues/") for p in api.paths) == cp.MAX_PAGES
+
+
+def test_pages_raises_when_the_last_page_is_full():
+    sys.path.insert(0, str(TOOL.parent))
+    import changelog_placement as cp
+    with pytest.raises(cp.Truncated):
+        cp.pages(lambda path: [{}] * 100, "x")
+
+
+def test_an_api_error_fails_closed_with_a_one_line_reason(tmp_path):
+    import urllib.error
+    def broken(path):
+        raise urllib.error.URLError("unreachable")
+    r = run_label(tmp_path, RELEASED_EDIT, label=True, api=broken)
+    assert r.returncode == 1 and "waving through" not in r.stdout
+    assert "label lookup failed (URLError)" in r.stderr and "Traceback" not in r.stderr

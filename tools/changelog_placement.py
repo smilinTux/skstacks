@@ -81,19 +81,31 @@ def github_api(path):
         return json.load(resp)
 
 
+class Truncated(Exception):
+    """A list endpoint had more items than pages() reads; the caller must fail closed."""
+
+
+MAX_PAGES = 20
+
+
 def pages(api, path):
-    """Every item of a paginated list endpoint (`workflow_runs` is unwrapped)."""
+    """Every item of a paginated list endpoint (`workflow_runs` is unwrapped).
+
+    Raises Truncated when the last allowed page is full: the timeline is oldest first, so a cut
+    would drop exactly the newest force-push events, and a partial answer must not read as fresh.
+    """
     out, page = [], 1
     sep = "&" if "?" in path else "?"
-    while page <= 20:
+    while True:
         data = api(f"{path}{sep}per_page=100&page={page}")
         if isinstance(data, dict):
             data = data.get("workflow_runs", [])
         out += data
         if len(data) < 100:
-            break
+            return out
+        if page >= MAX_PAGES:
+            raise Truncated(path.split("?")[0])
         page += 1
-    return out
 
 
 def label_is_fresh(api, pr, event_head=""):
@@ -116,7 +128,10 @@ def label_is_fresh(api, pr, event_head=""):
         return "stale"  # the checked-out merge ref predates a newer push
     if LABEL not in [lb["name"] for lb in p.get("labels", [])]:
         return "absent"
-    events = pages(api, f"issues/{pr}/timeline")
+    try:
+        events = pages(api, f"issues/{pr}/timeline")
+    except Truncated:
+        return "stale"
     labeled = [e["created_at"] for e in events
                if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == LABEL]
     if not labeled:
@@ -125,12 +140,15 @@ def label_is_fresh(api, pr, event_head=""):
     branch = p["head"].get("ref")
     if not repo or not branch:
         return "stale"
-    runs = pages(api, "actions/workflows/changelog.yml/runs?event=pull_request&branch="
-                      + urllib.parse.quote(branch, safe=""))
+    try:
+        runs = pages(api, "actions/workflows/changelog.yml/runs?event=pull_request&branch="
+                          + urllib.parse.quote(branch, safe=""))
+    except Truncated:
+        return "stale"
     runs = sorted((r for r in runs
                    if (r.get("head_repository") or {}).get("full_name") == repo
                    and r.get("head_branch") == branch),
-                  key=lambda r: r["created_at"])
+                  key=lambda r: (r["created_at"], r.get("id", 0)))
     push = None
     for r in reversed(runs):
         if r.get("head_sha") != head:
@@ -216,7 +234,14 @@ def main(argv, api=None):
         pr = os.environ.get("CHANGELOG_PR_NUMBER", "")
         state = "absent"
         if pr.isdigit():
-            state = label_is_fresh(api or github_api, pr, os.environ.get("CHANGELOG_EVENT_HEAD_SHA", ""))
+            try:
+                state = label_is_fresh(api or github_api, pr,
+                                       os.environ.get("CHANGELOG_EVENT_HEAD_SHA", ""))
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                # urllib's URLError/HTTPError are OSErrors. Fail closed with a one-line reason.
+                print(f"{LABEL}: label lookup failed ({type(exc).__name__}); treating it as absent",
+                      file=sys.stderr)
+                state = "absent"
         if state == "fresh":
             return waved_through(path, hunks, bad)
         stale = state == "stale"
