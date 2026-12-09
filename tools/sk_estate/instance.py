@@ -7,6 +7,7 @@ submodule, controller venv) sit behind `Hooks` so tests can stub them.
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -50,6 +51,19 @@ def role_vault_rel(role: str) -> str:
 
 # ---------------------------------------------------------------- hooks ----
 
+_CRED_RE = re.compile(r"(?<=//)[^/\s]*@")  # greedy: up to the LAST @ of the authority
+
+
+def _unchanged(fw: Path) -> str:
+    return ("estate.yml was not changed" if (fw.parent / "estate.yml").exists()
+            else "no estate.yml was written")
+
+
+def _redact(text: str) -> str:
+    """Drop user:password@ from any URL in git output or a remote URL."""
+    return _CRED_RE.sub("", text)
+
+
 class GitOps:
     """The real git steps. Tests replace this with a fake."""
 
@@ -66,6 +80,55 @@ class GitOps:
         self._git("init", "-q", "-b", "main", cwd=instance)
         return True
 
+    def _fetch_tag(self, fw: Path, tag: str) -> None:
+        """Fetch tags into an existing checkout and prove `tag` resolves, or fail at the fetch.
+
+        git can exit 0 while rejecting a tag (a shallow mirror whose new commit is disconnected only
+        prints "warning: rejected ..."), so the exit code alone proves nothing: resolve the ref.
+        """
+        ref = f"refs/tags/{tag}"
+        res = subprocess.run(["git", "-C", str(fw), "fetch", "--tags", "origin"], capture_output=True,
+                             text=True, timeout=600, env=scrubbed_env())
+        ok = subprocess.run(["git", "-C", str(fw), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                            capture_output=True, text=True, timeout=60, env=scrubbed_env())
+        if res.returncode == 0 and ok.returncode == 0:
+            return
+        remote = subprocess.run(["git", "-C", str(fw), "remote", "get-url", "origin"], capture_output=True,
+                                text=True, timeout=60, env=scrubbed_env()).stdout.strip()
+        stderr = _redact((res.stderr or "").strip())
+        detail = stderr[-300:] or "no output from git"
+        if "would clobber existing tag" in stderr:
+            cause = "the local copy of the tag differs from the remote's"
+            hint = (f"the checkout holds a different tag of that name; run `git -C {fw} tag -d {tag}` and "
+                    f"run init again; {_unchanged(fw)}")
+        elif ok.returncode == 0:
+            cause = "git reported a failure, although the ref resolves locally"
+            hint = "re-run once the remote is reachable; " + _unchanged(fw)
+        else:
+            cause = "the ref does not resolve after the fetch"
+            hint = ("the tag is not reachable from the remote; check the ref exists and the mirror is "
+                    f"complete; {_unchanged(fw)}")
+        if "shallow" in stderr:
+            hint += ("; the mirror looks shallow: deepen or unshallow it, or run "
+                     f"`git -C {fw} fetch --unshallow origin` and init again")
+        raise EstateError(
+            f"fetching {ref} from {_redact(remote) or 'origin'} failed (git exit {res.returncode}; {cause}): "
+            f"{detail}", EXIT_DATA, hint)
+
+    def _checkout_tag(self, fw: Path, tag: str) -> None:
+        ref = f"refs/tags/{tag}"
+        ok = subprocess.run(["git", "-C", str(fw), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                            capture_output=True, text=True, timeout=60, env=scrubbed_env())
+        if ok.returncode != 0:
+            raise EstateError(f"checkout of {ref} failed: the tag does not point at a commit", EXIT_DATA,
+                              f"retag the release on a commit upstream, then `git -C {fw} tag -d {tag}` and "
+                              f"run init again; {_unchanged(fw)}")
+        res = subprocess.run(["git", "-C", str(fw), "checkout", "--quiet", "--detach", f"{ref}^{{commit}}"],
+                             capture_output=True, text=True, timeout=600, env=scrubbed_env())
+        if res.returncode != 0:
+            raise EstateError(f"checkout of {ref} failed: {_redact(res.stderr.strip())[-300:]}", EXIT_DATA,
+                              f"fix the framework checkout (local changes?) and run init again; {_unchanged(fw)}")
+
     def pin_framework(self, instance: Path, url: str, tag: str) -> bool:
         """Make `framework/` a submodule at the release tag. Returns True if it changed."""
         fw = instance / "framework"
@@ -76,8 +139,8 @@ class GitOps:
             cur = self._git("-C", str(fw), "describe", "--tags", "--exact-match", ok=(0, 128)).stdout.strip()
             if cur == tag:
                 return False
-            self._git("-C", str(fw), "fetch", "--quiet", "--tags", "origin")
-            self._git("-C", str(fw), "checkout", "--quiet", "--detach", f"refs/tags/{tag}")
+            self._fetch_tag(fw, tag)
+            self._checkout_tag(fw, tag)
             self._git("add", "framework", cwd=instance)
             return True
         res = self._git("ls-remote", "--exit-code", "--tags", url, f"refs/tags/{tag}", ok=(0, 2))
@@ -85,7 +148,7 @@ class GitOps:
             raise EstateError(f"the framework has no release tag {tag}", EXIT_DATA,
                               "pass --framework-ref with a released skstacks-vX.Y.Z tag")
         self._git("submodule", "add", "--quiet", "--", url, "framework", cwd=instance)
-        self._git("-C", str(fw), "checkout", "--quiet", "--detach", f"refs/tags/{tag}")
+        self._checkout_tag(fw, tag)
         self._git("add", "framework", cwd=instance)
         return True
 
@@ -298,7 +361,7 @@ def _set(d: dict, path: tuple[str, ...], value) -> None:
 
 
 OWN_FILES = {".git", ".sk-estate", ".gitignore", "CONFIG_SCHEMA", "secrets.vault.yml", "v1", "apps",
-             "framework", "estate.yml"}
+             "framework", "estate.yml", ".gitmodules"}
 
 
 def check_instance_root(instance: Path) -> None:
@@ -405,10 +468,12 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
     c |= _write_text(instance / "CONFIG_SCHEMA", "1\n")
     rep.add("files", c, ".gitignore and CONFIG_SCHEMA")
 
-    # --- controller venv (ansible-vault is needed to encrypt)
+    # --- controller venv (ansible-vault is needed to decrypt and encrypt; an idempotent tool install)
     rep.add("controller", hooks.build_venv(instance), "controller venv with ansible-vault")
 
-    # --- vault password file, then secrets
+    # --- validate and compute everything in memory FIRST: password file, decrypt, merge, role vaults.
+    # Nothing below writes the instance until the framework pin has succeeded, so an input error
+    # cannot leave framework/ moved to a new tag while estate.yml still names the old one.
     pw_file = Path(final["vault_password_file"])
     sec_path = instance / SECRETS_FILE
     vaults_exist = sec_path.exists()
@@ -422,13 +487,20 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
         sec["skapp"]["hello"] = {}
         changed_keys.append("skapp")
     sec_text = dump_yaml(sec, "# Source of truth for every secret. Encrypted; edit with sk-estate or ansible-vault.\n")
+    role_vaults = render_role_vaults(final, sec)
+    inventory = inventory_text(final, instance, hooks.hostname())
+
+    # --- framework pin, then the writes. A failed fetch or checkout raises here and leaves
+    # estate.yml, secrets.vault.yml and framework/ as they were.
+    pinned = hooks.git.pin_framework(instance, hooks.framework_url, final["framework_ref"])
+
     rep.add("secrets", vault.write_if_changed(sec_path, sec_text),
             "secrets.vault.yml (encrypted; generated secrets are kept once made)")
 
     # --- settings, inventory, apps
     rep.add("settings", _write_text(est_path, settings_mod.dump(final)), "estate.yml")
     inv = instance / INVENTORY_REL
-    rep.add("inventory", _write_text(inv, inventory_text(final, instance, hooks.hostname())),
+    rep.add("inventory", _write_text(inv, inventory),
             "single-host inventory")
     if answers.sample_app:
         root = framework_root()
@@ -446,13 +518,13 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
 
     # --- generated role vaults, re-encrypted only when the plaintext changed
     any_changed = False
-    for role, content in render_role_vaults(final, sec).items():
+    for role, content in role_vaults.items():
         dest = instance / role_vault_rel(role)
         dest.parent.mkdir(parents=True, exist_ok=True)
         any_changed |= vault.write_if_changed(dest, dump_yaml(content, HEADER))
     rep.add("vaults", any_changed, "generated role vaults (encrypted)")
 
-    # --- framework submodule, last: it is the only step that needs the network
-    rep.add("framework", hooks.git.pin_framework(instance, hooks.framework_url, final["framework_ref"]),
+    # --- framework step report (the pin itself ran before estate.yml was written)
+    rep.add("framework", pinned,
             f"framework/ pinned to {final['framework_ref']}")
     return rep

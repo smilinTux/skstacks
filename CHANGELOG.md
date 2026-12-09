@@ -54,6 +54,22 @@ Each entry says what an instance must do, if anything.
   and run the retire script (README "Retiring the bootstrap token"). A starter estate can set both
   under `overrides.sksso` in `estate.yml`; `sk-estate init` does not turn them on.
 
+### sk-estate: a failed framework fetch fails loudly and leaves estate.yml unchanged
+
+- `sk-estate init --update --framework-ref <tag>` could write the new `framework_ref` into
+  `estate.yml` and only then fail, with a misleading `git checkout --detach` error, when the tag
+  fetch had been rejected (a shallow mirror with a disconnected new commit: git prints
+  "warning: rejected ..." and still exits 0).
+- The fetch now proves the tag resolves (`rev-parse --verify <ref>^{commit}`) and otherwise stops
+  at the fetch, naming the ref and the remote, with git's trimmed stderr (credentials removed) and a
+  hint (with a shallow-mirror remedy when git says so). Input errors (missing vault
+  password file, missing secrets) are found first, in memory; then the pin runs; only then are the
+  secrets vault, role vaults and `estate.yml` written, so on any failure those and the checked-out
+  framework stay exactly as they were. A fresh init that fails at checkout can be re-run: `.gitmodules`
+  is no longer taken for a foreign file. Credentials in the remote URL (also an unencoded `@` in a
+  password) are stripped from the message.
+- **Instance action**: none.
+
 ### starter estate: hardware requirements, measured
 
 - New "Requirements" section near the top of `docs/starter-estate/QUICKSTART.md` (minimum and
