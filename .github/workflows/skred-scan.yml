@@ -88,7 +88,7 @@ jobs:
           # An unset secret produces an empty file, which exits 2 (fail closed).
           python -m skred.denylist "$GITHUB_WORKSPACE" --denylist "$RUNNER_TEMP/deny.txt"
 
-      # The sksso branding test checks the shipped pack against the same denylist. It runs here, in the
+      # One sksso branding test (the pack against the denylist; the file's other tests need jinja2 and are not run here) checks the shipped pack against the same denylist. It runs here, in the
       # job that already holds the secret, and nowhere else (the framework-tests job never gets it).
       #
       # What runs with the secret in its environment: the PR head's own test file, plus whatever pytest
@@ -110,7 +110,8 @@ jobs:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
         run: |
           python -m pytest -q --tb=short -p no:cacheprovider --noconftest -c /dev/null \
-            --rootdir "$GITHUB_WORKSPACE/v1/tests" v1/tests/test_sksso_skworld_branding.py
+            --rootdir "$GITHUB_WORKSPACE/v1/tests" \
+            v1/tests/test_sksso_skworld_branding.py::test_no_estate_identifiers_in_pack
 
       - name: upload findings report
         if: always()
