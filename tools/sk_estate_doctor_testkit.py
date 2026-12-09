@@ -78,6 +78,7 @@ class DoctorWorld(upkit.FakeWorld):
     port_hold: int = 0
     ps_hold: dict = field(default_factory=dict)
     port_polls: list = field(default_factory=list)
+    service_env: dict = field(default_factory=dict)     # service -> its spec's Env list ("NAME=value"); default one harmless entry
 
     def port_in_use(self, port: int) -> bool:
         """What the context's port check sees. Port 80 is the first of the polled ports: one poll per hold step."""
@@ -122,6 +123,9 @@ class DoctorWorld(upkit.FakeWorld):
             return Proc(0, GATEWAY + " ")
         if exe == "docker" and a[1] == "run":
             return self._probe(a)
+        if exe == "docker" and a[1:3] == ["service", "inspect"] and "--format" in a and "ContainerSpec.Env" in a[a.index("--format") + 1]:
+            names = [x for i, x in enumerate(a[3:], 3) if i not in (a.index("--format"), a.index("--format") + 1)]
+            return Proc(0, "".join(f"{n} {json.dumps(self.service_env.get(n, ['TZ=UTC']))}\n" for n in names if n in self.services))
         if exe == "docker" and a[1:3] == ["stack", "rm"]:
             self.removed.append(a[3])
             if self.rm_fails:

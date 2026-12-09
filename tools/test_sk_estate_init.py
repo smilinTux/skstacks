@@ -161,6 +161,26 @@ def test_overrides_merge_last(env):
     assert door["REPLICAS"] == 2
 
 
+def test_a_fresh_sso_vault_does_not_opt_in_to_swarm_secrets_or_retire_the_bootstrap(env):
+    """sksso.SENSITIVE_STORE and sksso.BOOTSTRAP_RETIRED are opt-in: init renders neither, so a starter estate
+    keeps the role defaults (env, not retired) until estate.yml's overrides.sksso sets them."""
+    inst, _ = run_init(env)
+    sso = kit.decrypt(inst / "v1/ansible/optional/group_vars/prod/sksso-prod_vault.yml")["sksso"]
+    assert "SENSITIVE_STORE" not in sso and "BOOTSTRAP_RETIRED" not in sso
+    assert set(sso["extra_env"]) == {"AUTHENTIK_BOOTSTRAP_EMAIL", "AUTHENTIK_BOOTSTRAP_PASSWORD", "AUTHENTIK_BOOTSTRAP_TOKEN"}
+
+
+def test_the_sso_secret_mode_and_retirement_are_set_through_overrides(env):
+    inst, _ = run_init(env)
+    est = yaml.safe_load((inst / "estate.yml").read_text())
+    est["overrides"] = {"sksso": {"SENSITIVE_STORE": "swarm", "BOOTSTRAP_RETIRED": True}}
+    (inst / "estate.yml").write_text(yaml.safe_dump(est))
+    ans = answers.load(env / "answers.yml", env={})
+    instance.init_instance(inst, ans, None, hooks=kit.hooks())
+    sso = kit.decrypt(inst / "v1/ansible/optional/group_vars/prod/sksso-prod_vault.yml")["sksso"]
+    assert sso["SENSITIVE_STORE"] == "swarm" and sso["BOOTSTRAP_RETIRED"] is True
+
+
 def test_sample_app_can_be_left_out(env):
     inst, _ = run_init(env, sample_app=False)
     assert (inst / "apps").is_dir() and not (inst / "apps" / "hello.yml").exists()

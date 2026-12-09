@@ -473,6 +473,12 @@ Read these before you rely on it.
 - **The default security headers include a Content Security Policy.** An app that loads
   scripts or fonts from other sites is blocked until `skfence.SECURITY_HEADERS` is set
   (an `overrides` entry in `estate.yml`).
+- **The first admin's bootstrap password and token stay in the SSO service specs** until you retire
+  them. After the first sign-in works, set `overrides.sksso.BOOTSTRAP_RETIRED: true`, rerun
+  `sk-estate up --execute --from gate`, and delete the token (sksso README, "Retiring the bootstrap
+  token"). `doctor` warns until then. `overrides.sksso.SENSITIVE_STORE: swarm` also moves the database
+  password and the secret key into Swarm secrets (README "Secrets as Swarm secrets"); `init` does not
+  turn either on.
 - **`private` trusts the whole tailnet,** including devices shared into it from other
   tailnets and anything another node forwards. Restrict who may reach this machine's ports 80
   and 443 with your tailnet's access rules, and do not share this node out.

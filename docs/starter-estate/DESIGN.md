@@ -897,7 +897,9 @@ with the same predicate as `v1/tests/test_no_latest_images.py`), `pins.framework
 `tls.certs` (every host serves a valid, non-self-signed certificate for its name,
 more than 14 days left), `edge.dashboard_private`, `gate.sso_up`, `gate.closed` (an
 unauthenticated request to every `sso` app gets a redirect to `sso.<domain>`),
-`gate.admin_group` (the admin group has a member), `public.listed` (lists every public
+`gate.admin_group` (the admin group has a member), `sso.bootstrap_retired` (warns while
+`AUTHENTIK_BOOTSTRAP_PASSWORD` or `_TOKEN` is still in the SSO service specs: set
+`overrides.sksso.BOOTSTRAP_RETIRED: true`, run `up --from gate`, retire the token; sksso README), `public.listed` (lists every public
 app), `private.refused_from_tunnel` (from a probe container on `cloud-door-<env>`:
 forged `Host` of each private name, 404), `private.ingress_clean` (live ingress has no
 private name and ends with the 404 rule), `private.reachable_tailnet`,

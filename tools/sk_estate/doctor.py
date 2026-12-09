@@ -411,6 +411,47 @@ def check_admin_group(ctx: Context, o: Opts) -> CheckResult:
               "run `sk-estate up --execute --from gate.admin`")
 
 
+BOOTSTRAP_VARS = ("AUTHENTIK_BOOTSTRAP_PASSWORD", "AUTHENTIK_BOOTSTRAP_TOKEN")
+SSO_BOOTSTRAP_SERVICES = ("sksso-prod_server", "sksso-prod_worker")
+
+
+def bootstrap_in_spec(ctx: Context) -> dict[str, list[str]] | None:
+    """{service: bootstrap variable NAMES in its spec}; None when the specs cannot be read. Values are never kept."""
+    p = ctx.runner.run(["docker", "service", "inspect", "--format",
+                        "{{.Spec.Name}} {{json .Spec.TaskTemplate.ContainerSpec.Env}}", *SSO_BOOTSTRAP_SERVICES], timeout=60)
+    if not p.ok:
+        return None
+    found: dict[str, list[str]] = {}
+    for line in p.out.splitlines():
+        name, _, raw = line.partition(" ")
+        try:
+            env = json.loads(raw) or []
+        except ValueError:
+            continue
+        names = sorted({e.split("=", 1)[0] for e in env if isinstance(e, str)} & set(BOOTSTRAP_VARS))
+        if names:
+            found[name] = names
+    return found
+
+
+def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
+    """The first admin's password and a non-expiring admin API token are only read at Authentik's first start."""
+    if not any(n in service_replicas(ctx) for n in SSO_BOOTSTRAP_SERVICES):
+        return _r("sso.bootstrap_retired", SKIP, "SSO is not running, so its bootstrap settings were not checked")
+    found = bootstrap_in_spec(ctx)
+    if found is None:
+        return _r("sso.bootstrap_retired", SKIP, "The SSO service specs could not be read")
+    if not found:
+        return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs")
+    detail = "; ".join(f"{svc} has {', '.join(v)}" for svc, v in sorted(found.items()))
+    return _r("sso.bootstrap_retired", WARN, "The SSO bootstrap password or token is still deployed",
+              detail + " (Authentik reads them at first start only; anyone with Docker access can read them with "
+              "`docker service inspect`, and the token never expires)",
+              "after you have signed in as the admin: set overrides.sksso.BOOTSTRAP_RETIRED: true in estate.yml, run "
+              "`sk-estate up --execute --from gate`, then retire the token (v1/ansible/optional/sksso/README.md, "
+              "\"Retiring the bootstrap token\")", services=sorted(found))
+
+
 def check_public_listed(ctx: Context, o: Opts) -> CheckResult:
     pub = [a for a in ctx.apps() if a.effective == "public"]
     if not pub:
@@ -937,6 +978,7 @@ CHECKS: dict[str, Callable[[Context, Opts], CheckResult]] = {
     "gate.sso_up": check_sso_up,
     "gate.closed": check_gate_closed,
     "gate.admin_group": check_admin_group,
+    "sso.bootstrap_retired": check_bootstrap_retired,
     "public.listed": check_public_listed,
     "private.refused_from_tunnel": check_private_refused,
     "private.ingress_clean": check_ingress_clean,
