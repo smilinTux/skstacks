@@ -34,7 +34,7 @@ The SKStacks Error Pages service provides modern, branded error pages with hidde
 - **Docker**: Lightweight Python 3.11-slim image with psutil and urllib libraries
 - **Integration**: Integrated into Traefik error-pages middleware
 - **Docker API Access**: Uses docker-socket-proxy for secure cluster information gathering
-  - Connects to `http://tasks.socket-proxy:2375`
+  - Connects to `$SOCKET_PROXY_URL` (default `http://tasks.socket-proxy:2375`)
   - Gathers comprehensive cluster information via HTTP API
   - More secure than direct Docker socket access
 
@@ -82,8 +82,8 @@ The error-pages service is automatically deployed as part of the skfenceha stack
 If debug information shows "unknown" values:
 1. **Cluster Information Issues**:
    - Verify error-pages service is on `cloud-public-{env}` network
-   - Check docker-socket-proxy is running: `docker service ps skfenceha-{env}_socket-proxy`
-   - Verify socket-proxy is accessible: `curl http://tasks.socket-proxy:2375/info`
+   - Check docker-socket-proxy is running: `docker service ps skfenceha-{env}_error-pages-docker-proxy`
+   - Verify socket-proxy is accessible: `curl http://tasks.error-pages-docker-proxy:2375/swarm`
    - Check service logs for API errors: `docker service logs skfenceha-{env}_error-pages`
 2. **Container/Node Information Issues**:
    - Ensure Docker socket is mounted: `/var/run/docker.sock:/var/run/docker.sock:ro` (fallback)

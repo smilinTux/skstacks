@@ -22,6 +22,33 @@ Each entry says what an instance must do, if anything.
   requirements with the human before `init`.
 - **Instance action**: none. No threshold or behaviour changed.
 
+### skfence, skfenceha, skport: least-privilege Docker API proxies
+
+- The Traefik socket proxy is now read-only: no POST, and the secrets, configs, volumes, images,
+  info and swarm sections are off. It keeps only what Traefik's providers call: services, tasks,
+  networks and nodes (skfence), plus containers and events where the docker provider runs
+  (skfenceha). skfence also turns events off, since the swarm provider only polls.
+- Consumers that used that proxy keep their access on proxies of their own:
+  - skport (Portainer) gets a `socket-proxy` service in its own stack with the same flags as
+    before, on a private internal network (`skport-<env>_docker-api`, pinned subnet, override with
+    `skport.DOCKER_API_SUBNET`) that only Portainer and the proxy join. The stack passes
+    `-H tcp://socket-proxy:2375` to Portainer. The "detect skfence or skfenceha" deploy step is
+    gone: skport no longer depends on which edge stack is deployed.
+  - skfenceha `error-pages` gets a read-only proxy (`error-pages-docker-proxy`: containers, nodes,
+    swarm, services, networks, volumes) on its own internal network (override with
+    `skfenceha.ERROR_PAGES_DOCKER_SUBNET`), so its cluster panel keeps working. It reads
+    `SOCKET_PROXY_URL` and no longer mounts the Docker socket; the unused `docker` Python package
+    is dropped from the error-pages image.
+- **Instance action**: takes effect on the next deploy.
+  - Redeploy skport first, then skfence or skfenceha, so Portainer is on its own proxy before the
+    shared one turns read-only.
+  - Portainer keeps its environment URL in its own database and uses `-H` only when no environment
+    exists. On an existing skport install, after the redeploy, open Portainer, Environments, and set
+    the local environment URL to `tcp://socket-proxy:2375`. Installs already using that URL keep
+    working, and fresh installs get it from `-H`.
+  - skport no longer joins `cloud-socket-proxy-<env>`; instances that overrode
+    `skport_<env>_networks` can drop that entry.
+
 ## skstacks-v2.26.45 - 2026-12-08
 
 ### skai: context compaction on by default, fetched pages capped

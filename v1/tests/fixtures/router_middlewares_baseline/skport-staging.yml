@@ -3,6 +3,9 @@ version: '3.8'
 services:
   portainer:
     image: portainer/portainer-ce:2.45.3
+    # Portainer takes its Docker endpoint from -H (not from DOCKER_HOST), and only
+    # when no environment is registered yet. See README.md "Security".
+    command: ["-H", "tcp://socket-proxy:2375"]
     env_file:
       - /var/data/config/skport-staging/skport.env
     volumes:
@@ -10,12 +13,12 @@ services:
       # Volume Management Standards)
       - /var/data/skport-staging/data:/data
       - /etc/localtime:/etc/localtime:ro
-      # No Docker socket bind mount: Docker access goes through the
-      # skfence/skfenceha socket-proxy service via DOCKER_HOST (see
-      # skport.env.j2 and README.md "Security").
+      # No Docker socket bind mount: Docker access goes through this
+      # stack's own socket-proxy service (see the command above and
+      # README.md "Security").
     networks:
       - cloud-public-staging
-      - cloud-socket-proxy-staging
+      - docker-api
       - skport-staging
 
     deploy:
@@ -51,10 +54,57 @@ services:
         # === TRAEFIK: SERVICES ===
         - "traefik.http.services.skport-staging.loadbalancer.server.port=9000"
 
+  socket-proxy:
+    # Portainer's own Docker API proxy, with the access Portainer has always
+    # had (it manages stacks, services, secrets, configs, volumes and images).
+    # It is separate from skfence/skfenceha's proxy, which is read-only and
+    # serves Traefik only. Reachable from Portainer alone: private internal
+    # network, not attachable.
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+        reservations:
+          cpus: '0.05'
+          memory: 32M
+    environment:
+      API_VERSION: 1.44
+      CONTAINERS: 1
+      SERVICES: 1
+      TASKS: 1
+      NODES: 1
+      NETWORKS: 1
+      CONFIGS: 1
+      SECRETS: 1
+      VOLUMES: 1
+      SWARM: 1
+      INFO: 1
+      IMAGES: 1
+      POST: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+
 networks:
   cloud-public-staging:
     external: true
-  cloud-socket-proxy-staging:
-    external: true
   skport-staging:
     external: true
+  # Created by the stack deploy (skport-<env>_docker-api): internal, so nothing
+  # on it has a route out; only Portainer and its socket proxy attach.
+  docker-api:
+    driver: overlay
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.16.254.16/28

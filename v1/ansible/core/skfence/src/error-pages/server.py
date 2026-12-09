@@ -33,18 +33,11 @@ import psutil
 import urllib.request
 import urllib.error
 
-# Try to import docker library, fallback to HTTP requests if not available
-try:
-    import docker
-    DOCKER_AVAILABLE = True
-except ImportError:
-    DOCKER_AVAILABLE = False
-
 # Docker Socket Proxy Configuration
 def get_socket_proxy_url():
     """Get the docker-socket-proxy URL based on environment"""
-    app_env = os.getenv('APP_ENV', 'prod')
-    return f"http://tasks.socket-proxy:2375"
+    # SOCKET_PROXY_URL points at the read-only proxy this service is given.
+    return os.getenv('SOCKET_PROXY_URL', "http://tasks.socket-proxy:2375")
 
 def docker_api_request(endpoint, method='GET', data=None):
     """Make HTTP request to docker-socket-proxy"""

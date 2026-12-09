@@ -34,7 +34,7 @@ The SKStacks Error Pages service provides modern, branded error pages with hidde
 - **Docker**: Lightweight Python 3.11-slim image with psutil and urllib libraries
 - **Integration**: Integrated into Traefik error-pages middleware
 - **Docker API Access**: Uses docker-socket-proxy for secure cluster information gathering
-  - Connects to `http://tasks.socket-proxy:2375`
+  - Connects to `$SOCKET_PROXY_URL` (default `http://tasks.socket-proxy:2375`)
   - Gathers comprehensive cluster information via HTTP API
   - More secure than direct Docker socket access
 

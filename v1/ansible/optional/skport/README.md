@@ -6,12 +6,13 @@ Portainer CE, a web UI for managing this Docker Swarm cluster.
 
 SKPort deploys Portainer Community Edition as a single-replica service
 constrained to a manager node. It never mounts `/var/run/docker.sock`
-directly: it reaches the Swarm API over `DOCKER_HOST` through whichever
-socket-proxy service is already running (`skfence-<env>_socket-proxy` on a
-single-node cluster, `skfenceha-<env>_socket-proxy` on an HA cluster). The
-deploy playbook auto-detects which one is present at deploy time and has no
-hard dependency on either name existing in advance; it falls back to
-`skfence` if neither is found yet, matching that stack's default name.
+directly: it reaches the Swarm API (endpoint passed with `-H`) through the
+`socket-proxy` service in its own stack (`skport-<env>_socket-proxy`). That
+proxy has the access Portainer needs to manage the cluster, sits on a private
+internal overlay network (`skport-<env>_docker-api`) that only Portainer and
+the proxy join, and is separate from skfence/skfenceha's proxy, which is
+read-only and serves Traefik only. skport therefore has no dependency on
+which edge stack is deployed.
 
 There is no Portainer Agent service. Portainer's own recommended
 distributed-agent model is unnecessary here because socket-proxy already
@@ -19,14 +20,12 @@ gives it cluster-wide visibility without an agent on every node.
 
 ## Prerequisites
 
-- `skfence` or `skfenceha` deployed (provides `cloud-socket-proxy-<env>` and
-  the `socket-proxy` service).
 - `cloud-public-<env>` network present (created by the Traefik stack).
 
 ## Security
 
-- **No Docker socket bind mount.** Docker access is via the socket-proxy
-  pattern only (see Overview).
+- **No Docker socket bind mount.** Docker access is via the stack's own
+  socket-proxy only (see Overview).
 - **No baked admin password.** `skport.env.j2` deliberately sets no
   `ADMIN_PASSWORD`; a literal default would mean every instance that forgets
   to override it shares the same credential. Instead this fails closed onto
@@ -64,12 +63,21 @@ skport:
 `portainer_version` defaults to `2.45.4@sha256:18616fff...` (Portainer CE, the tag pinned to its multi-arch index digest; bump deliberately), the
 tag, so a fresh deploy never pulls a moving `:latest` image.
 
+## Upgrading an existing install
+
+Portainer keeps its environment URL in its own database and uses `-H` only when
+no environment exists yet. An install that registered the old shared proxy
+(`tcp://tasks.<skfence|skfenceha>-<env>_socket-proxy:2375`) must be pointed at the
+new one after the skport redeploy: in Portainer, Environments, set the local
+environment URL to `tcp://socket-proxy:2375`. Installs that already use
+`tcp://socket-proxy:2375` keep working, and fresh installs get it from `-H`.
+
 ## Networks
 
 | Network | Purpose |
 |---|---|
 | `cloud-public-<env>` | Traefik ingress (framework-shared subnet) |
-| `cloud-socket-proxy-<env>` | Access to skfence/skfenceha's socket-proxy (framework-shared subnet) |
+| `skport-<env>_docker-api` | Private internal network between Portainer and its socket-proxy, created by the stack deploy (pinned subnet, override with `skport.DOCKER_API_SUBNET`) |
 | `skport-<env>` | Service-local overlay, allocated from the reserved `172.16.250.0/24`-`172.16.254.0/24` band |
 
 ## Verification
