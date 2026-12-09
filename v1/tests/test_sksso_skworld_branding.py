@@ -1,10 +1,12 @@
 """sksso branding: the skworld pack and the optional-parts contract of
 tasks/branding.yml. No network, no Authentik: static checks on the pack files
 and on the task YAML."""
+import os
 import py_compile
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1] / "ansible" / "optional" / "sksso"
@@ -76,12 +78,35 @@ def test_only_framework_packs_ship():
     assert shipped == {"_email", "skworld"}, shipped
 
 
+def _pack_files():
+    return [f for f in PACK.rglob("*") if f.is_file()]
+
+
+def test_no_ip_addresses_or_typographic_dashes_in_pack():
+    ipv4 = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
+    for f in _pack_files():
+        text = f.read_text()
+        assert not ipv4.search(text), f
+        assert "\u2014" not in text and "\u2013" not in text, f
+
+
+def _denylist_patterns():
+    """Same source and format as the CI estate denylist gate: the
+    ESTATE_DENYLIST env var, one regex per line, blank lines and `#` comments
+    ignored, case-insensitive. There is deliberately no built-in list here."""
+    raw = os.environ.get("ESTATE_DENYLIST", "")
+    lines = [ln.strip() for ln in raw.splitlines()]
+    return [re.compile(ln, re.I) for ln in lines if ln and not ln.startswith("#")]
+
+
 def test_no_estate_identifiers_in_pack():
-    banned = re.compile(r"douno\.it|skstack01|nativeasset|\b\d{1,3}(\.\d{1,3}){3}\b", re.I)
-    for f in PACK.rglob("*"):
-        if f.is_file():
-            assert not banned.search(f.read_text()), f
-            assert "—" not in f.read_text() and "–" not in f.read_text(), f
+    patterns = _denylist_patterns()
+    if not patterns:
+        pytest.skip("ESTATE_DENYLIST is not set; the CI denylist gate covers this check")
+    for f in _pack_files():
+        text = f.read_text()
+        for rx in patterns:
+            assert not rx.search(text), f
 
 
 # --- sksso.branding_dir: instance-owned packs -------------------------------
