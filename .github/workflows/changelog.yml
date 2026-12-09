@@ -1,9 +1,21 @@
 # New release notes go in the topmost CHANGELOG section, never under a release
 # that is already tagged (tools/changelog_placement.py). Cheap: no installs.
+# The job is named `placement` in both events, so one required check covers the PR run and the
+# merge queue run. merge_group events carry no labels or paths filter: the script looks the PR up
+# (read-only) from the queue ref `gh-readonly-queue/<base>/pr-<N>-<sha>`.
 name: changelog placement
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths: ['CHANGELOG.md', 'tools/changelog_placement.py', '.github/workflows/changelog.yml']
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  actions: read
 
 jobs:
   placement:
@@ -11,4 +23,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - run: python3 tools/changelog_placement.py "origin/${{ github.base_ref }}"
+      - name: check placement
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # The PR label `changelog-edit-released` is the only override, and only when applied
+          # after the head was pushed (the script checks that through the API).
+          CHANGELOG_ALLOW_RELEASED_EDITS: ${{ github.event_name == 'merge_group' && 'lookup' || contains(github.event.pull_request.labels.*.name, 'changelog-edit-released') }}
+          CHANGELOG_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          CHANGELOG_EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref || '' }}
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
+        run: |
+          if [ -n "$MERGE_GROUP_REF" ]; then
+            CHANGELOG_PR_NUMBER=$(printf '%s' "$MERGE_GROUP_REF" | sed -n 's|.*/pr-\([0-9][0-9]*\)-[0-9a-f]*$|\1|p')
+            export CHANGELOG_PR_NUMBER
+          fi
+          python3 tools/changelog_placement.py "$BASE"
