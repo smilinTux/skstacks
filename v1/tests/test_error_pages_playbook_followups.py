@@ -60,7 +60,7 @@ def test_skfenceha_installs_the_docker_sdk_on_the_label_holder_before_building(e
     assert names.index(sdk["name"]) < names.index("Build error-pages Docker image")
 
 
-def _run_holder_read(tmp_path, env, check, labeled):
+def _run_holder_read(tmp_path, env, check, labeled, pin=None):
     task = _task("skfenceha", env, HOLDER_TASK)
     task.pop("delegate_to", None)
     task["tags"] = []
@@ -73,7 +73,8 @@ def _run_holder_read(tmp_path, env, check, labeled):
     inv.write_text("[managers]\nlocalhost ansible_connection=local\n")
     play = tmp_path / "play.yml"
     play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
-                                     "vars": {"target_manager_group": "managers", "selected_manager": "localhost"},
+                                     "vars": {"target_manager_group": "managers", "selected_manager": "localhost",
+                                              "skfenceha": {"ACME_MASTER_NODE": pin} if pin else {}},
                                      "tasks": [task, {"debug": {"var": "error_pages_label_holder.stdout"}}]}]))
     argv = ["ansible-playbook", "-i", str(inv), str(play)] + (["--check"] if check else [])
     return subprocess.run(argv, capture_output=True, text=True, timeout=180,
@@ -105,3 +106,11 @@ def test_a_labeled_holder_is_used_in_both_modes(tmp_path, env):
             if (tmp_path / f"c{int(check)}").mkdir() is None else None
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert '"error_pages_label_holder.stdout": "localhost"' in proc.stdout
+
+
+@needs_ansible
+@pytest.mark.parametrize("env", ENVS)
+def test_check_mode_fallback_echoes_the_pin_when_acme_master_node_is_set(tmp_path, env):
+    proc = _run_holder_read(tmp_path, env, check=True, labeled=False, pin="pinned-manager")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert '"error_pages_label_holder.stdout": "pinned-manager"' in proc.stdout

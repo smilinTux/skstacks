@@ -289,9 +289,10 @@
         set -- $found
         if [ $# -ne 1 ]; then
           # --check on a first deploy: the label task above did not run, so nothing carries the label yet.
-          # Read the manager that task would have labeled instead of failing the dry run.
+          # Read the manager that task would have labeled (the pin when ACME_MASTER_NODE is set, else the
+          # selected manager of this run) instead of failing the dry run.
           {% if ansible_check_mode %}
-          echo {{ selected_manager | quote }}; exit 0
+          echo {{ (skfenceha.ACME_MASTER_NODE | default(selected_manager, true)) | string | quote }}; exit 0
           {% else %}
           echo "expected exactly one manager labeled traefik.acme.master=true, found:${found:- none}" >&2; exit 1
           {% endif %}
