@@ -198,6 +198,11 @@ Each entry says what an instance must do, if anything.
   asked, and the admin token is only sent to an edge whose certificate verifies (no `curl -k`).
 - sksso README: rotating `authentik_secret_key` also renames the database, SMTP and `.pgpass` secrets, so postgres
   and the backup sidecar restart; the `postgres_password` rotation example uses `\password <user>`.
+- skfence: the tasks that create the directories and read the node ID the stack file pins error-pages to are tagged
+  `always`, so a tag-limited run no longer reaches the template without them. skfenceha: the Docker SDK
+  (`python3-docker`) is installed on the node that builds the error-pages image (the ACME master label holder), and
+  `--check` on a first deploy no longer fails at the holder read (nothing carries the label yet, so it reads the
+  manager the label task would pick); a real run still refuses without exactly one holder.
 - skfence, skfenceha: the error-pages READMEs no longer claim a Docker socket is mounted; access goes through the
   read-only proxy.
 - Neutral wording in comments and docs: incident notes no longer name the estate they came from. Comment and
