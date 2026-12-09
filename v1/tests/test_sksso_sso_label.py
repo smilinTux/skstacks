@@ -61,11 +61,11 @@ def test_an_empty_label_falls_back_to_sso(name):
 
 
 def test_every_playbook_refuses_a_bad_label():
-    rx = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
-    assert rx.match("mylogin") and not rx.match("a.b")
+    rx = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z")
+    assert rx.match("mylogin") and not rx.match("a.b") and not rx.match("login\n")
     for env in ("dev", "staging", "prod"):
         text = (APP / f"deploy_sksso-{env}.yml").read_text()
-        assert "Fail closed on an invalid sksso.SSO_LABEL" in text and "is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')" in text
+        assert "Fail closed on an invalid sksso.SSO_LABEL" in text and "is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\Z')" in text
 
 
 def test_no_task_or_template_builds_the_login_host_from_a_bare_sso_literal():
@@ -100,3 +100,62 @@ def test_the_router_rules_carry_the_label():
 
 def test_documented():
     assert "SSO_LABEL" in (APP / "README.md").read_text()
+
+
+# --- the playbook assert, run through real Ansible (a trailing newline must not slip past `$`) ---
+
+def _label_assert_task(env):
+    import yaml
+
+    def walk(tasks):
+        for task in tasks or []:
+            if task.get("name") == "Fail closed on an invalid sksso.SSO_LABEL":
+                return task
+            for key in ("block", "rescue", "always"):
+                found = walk(task.get(key))
+                if found:
+                    return found
+
+    for play in yaml.safe_load((APP / f"deploy_sksso-{env}.yml").read_text()):
+        found = walk(play.get("tasks")) or walk(play.get("pre_tasks"))
+        if found:
+            return found
+    raise AssertionError("label assert task not found")
+
+
+def _run_label_assert(tmp_path, env, sksso):
+    import os
+    import subprocess
+    import yaml
+    play = tmp_path / "play.yml"
+    play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
+                                     "tasks": [_label_assert_task(env)]}]))
+    extra = tmp_path / "extra.json"
+    extra.write_text(json.dumps({"sksso": sksso}))
+    return subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", "-c", "local", "-e", f"@{extra}", str(play)],
+        capture_output=True, text=True, timeout=180,
+        env={**os.environ, "ANSIBLE_NOCOLOR": "1", "ANSIBLE_RETRY_FILES_ENABLED": "0"},
+    )
+
+
+needs_ansible = pytest.mark.skipif(__import__("shutil").which("ansible-playbook") is None,
+                                   reason="ansible-playbook not installed")
+
+
+@needs_ansible
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+@pytest.mark.parametrize("sksso", [{"SSO_LABEL": "login"}, {}, {"SSO_LABEL": ""}, {"SSO_LABEL": None}],
+                         ids=["label", "unset", "empty", "null"])
+def test_label_assert_passes_for_a_label_and_for_unset_empty_null(tmp_path, env, sksso):
+    proc = _run_label_assert(tmp_path, env, sksso)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+@needs_ansible
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+@pytest.mark.parametrize("label", ["login\n", "login\n\n", "a.b", "Login"])
+def test_label_assert_refuses_a_trailing_newline_and_bad_labels(tmp_path, env, label):
+    proc = _run_label_assert(tmp_path, env, {"SSO_LABEL": label})
+    assert proc.returncode != 0, proc.stdout
+    assert "must be one lowercase DNS label" in proc.stdout + proc.stderr
