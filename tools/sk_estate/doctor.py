@@ -440,11 +440,15 @@ BOOTSTRAP_TOKEN_PATH = "/api/v3/core/tokens/?identifier=authentik-bootstrap-toke
 def bootstrap_token_exists(ctx: Context) -> bool | None:
     """Does Authentik still hold the bootstrap token object? None when that cannot be told (no API token,
     the API unreachable or refusing). The token goes to curl on stdin, never in an argument."""
+    # This relies on `api_token` (the sksso vault's API token, rendered by instance.py) being the SAME value as the
+    # bootstrap token: the bootstrap token is the only credential this tool holds that Authentik accepts here.
     token = (ctx.secrets() or {}).get("sksso_bootstrap_token")
     if not token:
         return None
     host = settings_mod.sso_host(ctx.settings)
-    p = ctx.runner.run(["curl", "-sk", "--max-time", "15", "--resolve", f"{host}:443:127.0.0.1", "-H", "@-",
+    # No -k: the admin token only goes to an edge whose certificate verifies for the name (the same system trust
+    # store tls.certs uses). A self-signed or not-yet-issued certificate makes curl fail, which reads as "cannot tell".
+    p = ctx.runner.run(["curl", "-s", "--max-time", "15", "--resolve", f"{host}:443:127.0.0.1", "-H", "@-",
                         f"https://{host}{BOOTSTRAP_TOKEN_PATH}"], input=f"Authorization: Bearer {token}\n", timeout=30)
     if not p.ok:
         return None
@@ -479,8 +483,9 @@ def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
                   "`authentik-bootstrap-token` is still in the database", "run retire-bootstrap-token.sh (sksso README, "
                   "\"Retiring the bootstrap token\")", token_object=True)
     if token is None:
-        return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs",
-                  "the token object itself was not checked: the Authentik API did not answer or refused the API token")
+        return _r("sso.bootstrap_retired", SKIP, "The SSO bootstrap token object was not checked",
+                  "no bootstrap password or token is in the SSO service specs, but the Authentik API did not answer, "
+                  "its certificate did not verify, or it refused the API token")
     return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs or in Authentik")
 
 

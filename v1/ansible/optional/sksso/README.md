@@ -446,8 +446,12 @@ With `SENSITIVE_STORE: swarm`:
 - Secret names carry a keyed hash of the value (the key is another secret of the vault), so the name
   does not let anyone with access to the specs test a guessed password.
 - To ROTATE `postgres_password` first change it in the database
-  (`ALTER ROLE <postgres_user> PASSWORD '<new>'`, from `psql` in the postgres container), then change the
-  vault value and deploy; postgres never applies the variable to an existing data directory.
+  (`\password <postgres_user>` in `psql`, from the postgres container: it prompts, so the new value never lands in the
+  statement or in the server log), then change the vault value and deploy; postgres never applies the variable to an
+  existing data directory.
+- Rotating `authentik_secret_key` renames more than its own secret: the keyed hash in every secret name uses it as the
+  key, so the database, SMTP and `.pgpass` secrets get new names too. The deploy therefore also restarts postgres and
+  the backup sidecar, not only server and worker.
 - Changing the mode does not change the database password: postgres only reads it when it creates a
   new data directory, so an existing database keeps working with the same value.
 

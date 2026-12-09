@@ -84,7 +84,7 @@ def test_sso_bootstrap_retired_keeps_warning_while_the_token_object_exists(env):
 def test_sso_bootstrap_retired_degrades_when_the_api_does_not_answer(env):
     env.world.token_api_up = False
     r = env.run("sso.bootstrap_retired")
-    assert r.status == PASS and "not checked" in r.detail
+    assert r.status == SKIP and "not checked" in r.title
     env.world.service_env["sksso-prod_worker"] = ["AUTHENTIK_BOOTSTRAP_TOKEN=x-not-real"]
     assert env.run("sso.bootstrap_retired").status == WARN
 
