@@ -54,7 +54,7 @@ def test_rpc_secret_has_no_literal_default():
 
 
 def test_meta_and_data_are_bind_mounts_on_the_shared_filesystem():
-    # Chef's requirement: skstor stores on /var/data/skstor-<env>, the same
+    # The owner's requirement: skstor stores on /var/data/skstor-<env>, the same
     # shared (NFS) filesystem every other service binds onto, matching this
     # estate's production deploy -- not a node-local named Docker volume
     # that would strand data on whichever manager this replicas=1 service

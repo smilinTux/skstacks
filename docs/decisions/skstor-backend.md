@@ -1,6 +1,6 @@
 # Decision: skstor's S3 backend, post-MinIO
 
-**Status: recommended, needs Chef decision to merge.** No `docs/decisions/`
+**Status: recommended, needs the owner's decision to merge.** No `docs/decisions/`
 convention existed in this repo before this file; starting one here.
 
 ## Problem

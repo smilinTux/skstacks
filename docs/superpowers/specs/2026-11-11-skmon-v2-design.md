@@ -9,7 +9,7 @@
 
 Who decided what is marked like this, everywhere in the document:
 
-- **[Chef]**: decided by Chef, the project owner. Not open to change by the builder.
+- **[Owner]**: decided by the project owner. Not open to change by the builder.
 - **[orchestrator]**: the orchestrating agent's call. Open to change, but change it in this
   document first, with the reason.
 - **[design]**: settled while writing this design. Open to change on the same terms.
@@ -17,7 +17,7 @@ Who decided what is marked like this, everywhere in the document:
 
 ## 1. Intent and why
 
-Chef asked for four things: metrics out of the box, an `sk-alert` when a service, a swarm
+The owner asked for four things: metrics out of the box, an `sk-alert` when a service, a swarm
 node or a server is down, a way to look inside a single Docker container (its resource use
 and where its CPU goes), and best-practice Grafana dashboards. All of it without bogging the
 cluster down.
@@ -117,10 +117,10 @@ of failure within 60 seconds, on any estate, and must keep working while it is h
 
 | # | Decision | Who |
 |---|---|---|
-| D1 | Loki is the strategic log store. | [Chef] |
-| D2 | The first deployment is on the client estate, and it monitors that estate only. | [Chef] |
-| D3 | No data from one estate is ever stored on another. Each estate gets its own self-contained deployment; the second estate comes later. | [Chef] |
-| D4 | The first estate may need a worker resized or added; assess it with real numbers (done in that estate's note). | [Chef] |
+| D1 | Loki is the strategic log store. | [Owner] |
+| D2 | The first deployment is on the client estate, and it monitors that estate only. | [Owner] |
+| D3 | No data from one estate is ever stored on another. Each estate gets its own self-contained deployment; the second estate comes later. | [Owner] |
+| D4 | The first estate may need a worker resized or added; assess it with real numbers (done in that estate's note). | [Owner] |
 | D5 | Grafana Alloy is the one per-node agent. It replaces node-exporter, cAdvisor and Promtail: built-in unix exporter, cadvisor, Docker log shipping to Loki, blackbox probes, and the eBPF profiler. | [orchestrator] |
 | D6 | VictoriaMetrics single-node is the metric store instead of Prometheus, for footprint and retention. PromQL-compatible, so community dashboards work. | [orchestrator] |
 | D7 | vmalert evaluates rules, Alertmanager routes, groups and silences, and a small webhook receiver (the bridge) calls the estate's `sk-alert`. | [orchestrator] |

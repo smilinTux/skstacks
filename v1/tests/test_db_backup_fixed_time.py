@@ -3,7 +3,7 @@ an optional fixed-time daily db-backup run.
 
 Today's db-backup loop is: sleep 2m, dump, prune, sleep BACKUP_FREQUENCY (1d),
 so the actual run time drifts with whenever the container last started/
-restarted. Chef wants a predictable 03:00 America/New_York run instead.
+restarted. the owner wants a predictable 03:00 America/New_York run instead.
 
 Unset (today's behavior): byte-identical render to before this change -
 2m startup delay, then dump/prune/sleep "$BACKUP_FREQUENCY" forever.
