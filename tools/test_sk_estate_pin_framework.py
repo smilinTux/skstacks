@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, os.path.dirname(__file__))
 import sk_estate_testkit as kit  # noqa: E402
@@ -172,3 +173,63 @@ def test_a_fresh_init_that_cannot_pin_writes_no_estate_yml(tmp_path, world):
     with pytest.raises(EstateError):
         instance.init_instance(inst2, ans, "skstacks-v9.9.9", hooks=world.hooks)
     assert not (inst2 / "estate.yml").exists()
+
+
+def publish_connected_new_tag(w):
+    (w.up / "a.txt").write_text("2")
+    git("commit", "-qam", "two", cwd=w.up)
+    git("tag", NEW, cwd=w.up)
+    git("-C", str(w.mirror), "fetch", "-q", f"file://{w.up}", f"refs/tags/{NEW}:refs/tags/{NEW}")
+
+
+def full_state(w):
+    """Framework HEAD, the instance repo index (gitlink included), estate.yml and the secrets vault."""
+    return (git("-C", str(w.fw), "rev-parse", "HEAD"), git("-C", str(w.inst), "ls-files", "-s"),
+            (w.inst / "estate.yml").read_bytes(), (w.inst / "secrets.vault.yml").read_bytes())
+
+
+def test_a_missing_vault_password_file_stops_before_the_pin_moves_anything(world):
+    publish_connected_new_tag(world)
+    before = full_state(world)
+    (world.tmp / "etc" / "estate.vault-pass").unlink()
+    with pytest.raises(EstateError) as exc:
+        update(world, NEW)
+    assert "vault password file" in str(exc.value)
+    assert full_state(world) == before
+
+
+def test_a_missing_tunnel_token_stops_before_the_pin_moves_anything(world):
+    publish_connected_new_tag(world)
+    before = full_state(world)
+    raw = yaml.safe_load((world.tmp / "answers.yml").read_text())
+    raw["cloudflare"]["tunnel_source"] = "token"
+    ans = answers.from_mapping(raw, env={})
+    with pytest.raises(EstateError) as exc:
+        instance.init_instance(world.inst, ans, NEW, update=True, hooks=world.hooks)
+    assert "cloudflare_tunnel_token" in str(exc.value)
+    assert full_state(world) == before
+
+
+def test_clobbered_tag_hint_names_the_fix_and_a_fresh_init_does_not_claim_an_old_pin(world):
+    git("-C", str(world.fw), "tag", NEW, OLD)  # a local tag of that name on another commit
+    publish_connected_new_tag(world)
+    with pytest.raises(EstateError) as exc:
+        update(world, NEW)
+    assert f"tag -d {NEW}" in exc.value.next_action
+    fresh = world.tmp / "estate3"
+    fresh.mkdir()
+    git("clone", "-q", f"file://{world.mirror}", str(fresh / "framework"))  # a checkout, but no estate.yml yet
+    with pytest.raises(EstateError) as exc2:
+        instance.GitOps().pin_framework(fresh, world.hooks.framework_url, "skstacks-v9.9.9")
+    assert "no estate.yml was written" in exc2.value.next_action
+    assert "not changed" not in exc2.value.next_action and "old framework ref" not in exc2.value.next_action
+
+
+def test_a_tag_on_a_tree_says_it_does_not_point_at_a_commit(world, tmp_path):
+    bad = "skstacks-v1.0.3"
+    git("tag", bad, "HEAD^{tree}", cwd=world.up)
+    git("-C", str(world.mirror), "fetch", "-q", f"file://{world.up}", f"refs/tags/{bad}:refs/tags/{bad}")
+    git("-C", str(world.fw), "fetch", "-q", "--no-tags", "origin", f"refs/tags/{bad}:refs/tags/{bad}")
+    with pytest.raises(EstateError) as exc:
+        instance.GitOps()._checkout_tag(world.fw, bad)
+    assert "does not point at a commit" in str(exc.value) and "local changes" not in exc.value.next_action
