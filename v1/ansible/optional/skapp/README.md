@@ -186,7 +186,7 @@ the SSO. Egress to the internet is unchanged (it goes through `docker_gwbridge`)
 
 Three steps, in this order, for each app (the estate lists each app once in two places):
 
-1. `skapp.APP_SUBNETS: {<name>: <subnet>}`: a free private IPv4 subnet for the app's network
+1. `skapp.APP_SUBNETS: {<name>: <subnet>}`: a free RFC 1918 IPv4 subnet (10/8, 172.16/12 or 192.168/16) for the app's network
    (a network address, `/16` to `/24`). The app file check refuses a subnet that has host bits,
    overlaps one in `v1/ansible/shared/networks` (`python v1/scripts/networks_registry.py --free`
    lists free ones) or overlaps another app's entry. It cannot see networks outside the framework

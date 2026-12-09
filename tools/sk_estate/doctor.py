@@ -842,13 +842,30 @@ def check_ssh(ctx: Context, o: Opts) -> CheckResult:
     return _r("ssh.exposure", PASS, "SSH is not published to the internet by this estate")
 
 
+def bridge_allow_missing(ctx: Context, hosts) -> list[str]:
+    """With skhostfw BRIDGE_POLICY restricted, the host apps whose port no BRIDGE_ALLOW entry opens on
+    docker_gwbridge (the edge reaches them there), each with the exact line to add."""
+    fw = _s(ctx)["overrides"].get("skhostfw") or {}
+    if fw.get("BRIDGE_POLICY") != "restricted" or not _s(ctx)["firewall"]["enabled"]:
+        return []
+    allow = fw.get("BRIDGE_ALLOW")
+    allow = [] if allow is None else allow  # the role default (DNS only) opens no host app
+    out = []
+    for a in hosts:
+        if not any(isinstance(r, dict) and r.get("proto") == "tcp" and r.get("port") == a.port
+                   and (r.get("iface") or "docker_gwbridge") == "docker_gwbridge" for r in allow if isinstance(allow, list)):
+            out.append(f"{a.name}: skhostfw BRIDGE_POLICY is restricted and BRIDGE_ALLOW has no entry for port {a.port}, so the edge "
+                       f"answers 503/504 (add `{{proto: tcp, port: {a.port}, iface: docker_gwbridge}}` to overrides.skhostfw.BRIDGE_ALLOW)")
+    return out
+
+
 def check_host_apps(ctx: Context, o: Opts) -> CheckResult:
     hosts = [a for a in ctx.apps() if a.kind == "host"]
     if not hosts:
         return _r("host_apps.bind", SKIP, "No host app")
     gw = gwbridge_gateway(ctx.runner)
     live = listeners(ctx)
-    bad, warn = [], []
+    bad, warn = [], bridge_allow_missing(ctx, hosts)
     for a in hosts:
         addrs = [ad for ad, p in live if p == a.port]
         if not addrs:

@@ -136,8 +136,11 @@ Each entry says what an instance must do, if anything.
   `restricted` accepts only `lo` wholesale on the input hook; bridges reach the host only on the
   listed ports, never `SSH_PORT`, 2377, 7946 or 4789 (the play refuses them). New bridge
   connections are dropped before the SSH, `PUBLIC_TCP_PORTS` and `EXTRA_ALLOW` accepts, which do
-  not look at the interface: in restricted mode a bridge reaches a host port only if `BRIDGE_ALLOW`
-  lists it (an `EXTRA_ALLOW` `from: any` port is not reachable from a container unless listed).
+  not look at the interface: in restricted mode a bridge reaches a socket on the host itself only if
+  `BRIDGE_ALLOW` lists it (an `EXTRA_ALLOW` `from: any` port is not reachable from a container
+  unless listed). Container ports published on the node's address (Traefik 80 and 443, a published
+  metrics port) are not host sockets: Docker's DNAT skips `docker_gwbridge` only, so containers on
+  `docker0` and `br-*` still reach them through the unchanged forward hook, as in open mode.
   Forward (container egress, container to container) and Swarm node to node traffic are unchanged.
 - Corrects `docs/starter-estate/DESIGN.md`, which said only the edge reaches host apps. It does
   not today: any container could. A host app stays reachable from Swarm containers on
@@ -156,11 +159,12 @@ Each entry says what an instance must do, if anything.
   - skhostfw: set `BRIDGE_POLICY: restricted` and add to `BRIDGE_ALLOW` each host-kind app's port
     (`iface: docker_gwbridge`) and every host service a container uses. Known consumers that stop
     working otherwise: a container calling this node's own address on 443 (host-mode Traefik; Docker
-    does not DNAT same-bridge traffic, so it arrives on input via `docker_gwbridge`), which hits an
-    app's OIDC back-channel in the tunnel and tailnet profiles: `{proto: tcp, port: 443, iface:
-    docker_gwbridge}`; skmon's scrape of Alloy on the data node: `{proto: tcp, port: <AGENT_PORT,
+    skips `docker_gwbridge`, so a Swarm overlay container arrives on input and is dropped), which hits an
+    app's OIDC back-channel in every profile that publishes 443 from the host-mode Traefik (direct,
+    tunnel and tailnet): `{proto: tcp, port: 443, iface: docker_gwbridge}`; skmon's scrape of Alloy on the data node: `{proto: tcp, port: <AGENT_PORT,
     default 12345>, iface: docker_gwbridge}`; the sknet live path (`sknet/live.yml`): the proxy's port
-    with `iface: docker_gwbridge`. Rerun the play and check with `nft list chain inet skhostfw input`.
+    with `iface: docker_gwbridge`. Rerun the play and check with `nft list chain inet skhostfw input`. `sk-estate doctor` warns, with the
+    exact line, about a `kind: host` app whose port is missing from `BRIDGE_ALLOW`.
   - sk-estate: use `overrides.skapp` and `overrides.skhostfw` (an override of
     `skfence.EXTRA_NETWORKS` replaces the tunnel profile's entry, so list it too). Fresh estates do
     not opt in by default yet.

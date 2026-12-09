@@ -106,11 +106,16 @@ def test_host_apps_are_not_touched_by_the_mode(tmp_path):
 @pytest.mark.parametrize("extra,ok,needle", [
     ({"NETWORK_MODE": "bogus"}, False, "NETWORK_MODE"),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {}}, False, "APP_SUBNETS.notes is required"),
-    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "8.8.8.0/24"}}, False, "private IPv4"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "8.8.8.0/24"}}, False, "RFC 1918"),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "172.16.60.0/24; x"}}, False, "not a network address"),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "172.16.60.5/24"}}, False, "not a network address"),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "172.16.60.0/30"}}, False, "/16 and /24"),
-    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "fd00::/64"}}, False, "private IPv4"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "fd00::/64"}}, False, "RFC 1918"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "127.1.0.0/16"}}, False, "RFC 1918"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "169.254.4.0/24"}}, False, "RFC 1918"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "198.18.4.0/24"}}, False, "RFC 1918"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "192.0.0.0/24"}}, False, "RFC 1918"),
+    ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "192.168.77.0/24"}}, True, ""),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "172.16.230.0/24"}}, False, "network registry"),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "172.16.0.0/16"}}, False, "network registry"),
     ({"NETWORK_MODE": "per_app", "APP_SUBNETS": {"notes": "172.16.60.0/24", "other": "172.16.60.0/24"}}, False, "overlaps the subnet of app other"),
@@ -135,6 +140,17 @@ def test_the_play_hands_the_mode_subnets_and_registry_to_the_validator():
     t = tasks_named("prod")["Validate the app file and decide its effective visibility"]["command"]["argv"]
     for flag in ("--network-mode", "--app-subnets", "--registry"):
         assert flag in t
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_the_subnet_check_is_on_the_networks_tag_path(env):
+    """`--tags networks` must still run the strict APP_SUBNETS validation and what it needs."""
+    t = tasks_named(env)
+    for name in ("Validate the inputs of this run", "Resolve this app's paths",
+                 "Read the app file as data, nothing in it is ever templated", "Resolve the estate's settings",
+                 "Validate the app file and decide its effective visibility", "Refuse an invalid app file",
+                 MODE_TASK, NAME_TASK):
+        assert "networks" in t[name]["tags"], name
 
 
 def test_the_traefik_attach_check_fails_when_the_network_cannot_be_inspected():
@@ -296,11 +312,13 @@ finally:
 def test_a_bridge_cannot_reach_ssh_swarm_or_an_any_source_port_when_restricted(fw, tmp_path):
     """Loaded into a throwaway network namespace only (never this host's firewall): a veth named
     docker_gwbridge stands in for the bridge. Skipped where user namespaces or netlink are not allowed."""
+    import os
     if shutil.which("unshare") is None or shutil.which("nsenter") is None or shutil.which("nft") is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must run the namespace check, but unshare, nsenter or nft is not installed")
         pytest.skip("unshare, nsenter or nft not installed")
     script = tmp_path / "ns.py"
     script.write_text(NS_SCRIPT)
-    import os
     rules = str(fw["restricted_any"] / fwt.RULES)
     r = subprocess.run(["unshare", "-rn", "python3", str(script), rules], capture_output=True, text=True, timeout=120)
     if r.returncode != 0 and os.environ.get("SKHOSTFW_NFT_SUDO") == "1":

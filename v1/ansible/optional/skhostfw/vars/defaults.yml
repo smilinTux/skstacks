@@ -26,7 +26,9 @@ skhostfw_defaults:
   # historical behaviour, so a container reaches SSH, the Swarm manager port and host apps).
   # restricted: only `lo` is accepted wholesale; a container reaches the host only on the
   # BRIDGE_ALLOW ports (and ICMP): new bridge connections are dropped before the SSH,
-  # PUBLIC_TCP_PORTS and EXTRA_ALLOW accepts, which would otherwise ignore the interface. Forwarded traffic (container egress, container to container) is unchanged.
+  # PUBLIC_TCP_PORTS and EXTRA_ALLOW accepts, which would otherwise ignore the interface. This covers
+  # sockets on the host itself; forwarded traffic (container egress, container to container, container
+  # ports published on the node address) is unchanged.
   BRIDGE_POLICY: open
   # restricted only: [{proto: tcp|udp, port: 1-65535, iface: <one TRUSTED_INTERFACES entry, optional>}].
   # Never SSH_PORT, 2377, 7946 or 4789. Add the port of each host-kind skapp app here, with

@@ -77,6 +77,9 @@
           skapp deploys one app per run: pass -e skapp_app=<name> (lower case letters, digits
           and '-') and -e skapp_apps_dir=<instance>/apps; skapp_state is present (default) or absent.
         quiet: true
+      tags:
+        - config
+        - networks
 
     - name: Resolve this app's paths
       set_fact:
@@ -84,6 +87,9 @@
         skapp_stack: "skapp-{{ skapp_app }}-{{ env }}"
         skapp_config_dir: "/var/data/config/skapp-{{ env }}/{{ skapp_app }}"
         skapp_route_file: "/var/data/config/skfence-{{ env }}/dynamic/skapp-{{ skapp_app }}.yml"
+      tags:
+        - config
+        - networks
 
     # ---------------------------------------------------------------- absent
     - name: Remove the app (its stack, its route and its secrets; its data stays)
@@ -138,6 +144,7 @@
             skapp_def: "{{ lookup('ansible.builtin.file', skapp_app_path) | from_yaml }}"
           tags:
             - config
+            - networks
 
         - name: Resolve the estate's settings
           set_fact:
@@ -148,6 +155,7 @@
             skapp_app_subnets: "{{ (skapp | default({})).APP_SUBNETS | default({}, true) }}"
           tags:
             - config
+            - networks
 
         - name: Validate the app file and decide its effective visibility
           # Same file the sk-estate tool imports, so the rules exist once. It reads the app file
@@ -182,6 +190,7 @@
           failed_when: skapp_check.rc not in [0, 1]
           tags:
             - config
+            - networks
 
         - name: Refuse an invalid app file
           assert:
@@ -193,6 +202,7 @@
             quiet: true
           tags:
             - config
+            - networks
 
         - name: Show the app file's warnings
           debug:
@@ -334,7 +344,7 @@
                   - skapp_network_mode != 'per_app' or skapp_def.name in skapp_app_subnets
                 fail_msg: >-
                   skapp.NETWORK_MODE is shared (the default) or per_app. per_app needs
-                  skapp.APP_SUBNETS.{{ skapp_def.name }} (a private IPv4 /16 to /24 that no other network
+                  skapp.APP_SUBNETS.{{ skapp_def.name }} (an RFC 1918 IPv4 /16 to /24 that no other network
                   uses, for example 172.16.<free>.0/24; the app file check validates it), the same value that skfence.EXTRA_NETWORKS lists
                   for this app's network.
                 quiet: true

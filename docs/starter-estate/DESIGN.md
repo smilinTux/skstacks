@@ -159,7 +159,7 @@ gateway address, not `0.0.0.0`, so they are closed to the network outside the no
 node the edge is not the only way in by default: `TRUSTED_INTERFACES` accepts every new
 connection from Docker bridges, so any container reaches host SSH, the Swarm manager port and
 the host apps without the gate. Two opt-in settings close that: `skhostfw.BRIDGE_POLICY:
-restricted` limits bridges to the ports in `BRIDGE_ALLOW` (never SSH, the Swarm ports, `PUBLIC_TCP_PORTS` or `EXTRA_ALLOW` entries unless listed there), and
+restricted` limits bridges to the ports in `BRIDGE_ALLOW` (for sockets on the host itself: never SSH, the Swarm ports, `PUBLIC_TCP_PORTS` or `EXTRA_ALLOW` entries unless listed there; published container ports stay reachable from `docker0` and `br-*` through the unchanged forward hook), and
 `skapp.NETWORK_MODE: per_app` puts each container app on its own network that only Traefik
 joins (a container app is then reachable only through the edge). A host app stays reachable from
 Swarm containers on the `docker_gwbridge` port even then, because Traefik shares that subnet with

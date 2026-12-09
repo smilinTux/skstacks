@@ -389,6 +389,9 @@ def _truthy(text: str) -> bool:
     return text.strip().lower() in ("1", "true", "yes", "on")
 
 
+RFC1918 = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+
+
 def registry_subnets(path) -> list[str]:
     """The subnets in the framework's generated overlay registry (shared/networks), if readable."""
     out = []
@@ -415,8 +418,8 @@ def subnet_errors(app: str, subnets, registered=()) -> list[str]:
         net = ipaddress.ip_network(raw, strict=True)
     except ValueError as exc:
         return [f"skapp.APP_SUBNETS.{app} is not a network address: {exc}"]
-    if net.version != 4 or not net.is_private or not 16 <= net.prefixlen <= 24:
-        return [f"skapp.APP_SUBNETS.{app} must be a private IPv4 subnet between /16 and /24, got {raw}"]
+    if net.version != 4 or not any(net.subnet_of(ipaddress.ip_network(b)) for b in RFC1918) or not 16 <= net.prefixlen <= 24:
+        return [f"skapp.APP_SUBNETS.{app} must be an RFC 1918 IPv4 subnet (10/8, 172.16/12 or 192.168/16) between /16 and /24, got {raw}"]
     errors = []
     for other in registered:
         try:
