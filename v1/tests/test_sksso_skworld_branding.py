@@ -85,10 +85,44 @@ def _pack_files():
 def _denylist_patterns():
     """Same source and format as the CI estate denylist gate: the
     ESTATE_DENYLIST env var, one regex per line, blank lines and `#` comments
-    ignored, case-insensitive. There is deliberately no built-in list here."""
-    raw = os.environ.get("ESTATE_DENYLIST", "")
-    lines = [ln.strip() for ln in raw.splitlines()]
-    return [re.compile(ln, re.I) for ln in lines if ln and not ln.startswith("#")]
+    ignored, case-insensitive. There is deliberately no built-in list here.
+
+    A bad entry fails with its number only (`from None`, like v2/skred/denylist.py): the raw value,
+    the lines and the pattern never reach a traceback, even with `pytest -l`."""
+    compiled = []
+    try:
+        for ln in os.environ.get("ESTATE_DENYLIST", "").splitlines():
+            ln = ln.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            try:
+                compiled.append(re.compile(ln, re.I))
+            except re.error:
+                n = len(compiled) + 1
+                raise _Safe(f"denylist entry {n} is not a valid regex") from None
+    except _Safe as e:
+        msg = str(e)
+    else:
+        return compiled
+    pytest.fail(msg, pytrace=False)
+
+
+class _Safe(Exception):
+    pass
+
+
+def _read_lines(path):
+    """The file's lines, or None for a binary or undecodable file (skipped, like the CI scanner)."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    try:
+        return data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
 
 
 def _scan(rx_list):
@@ -100,7 +134,10 @@ def _scan(rx_list):
     out = []
     for f in _pack_files():
         rel = f.relative_to(PACK)
-        for n, line in enumerate(f.read_text().splitlines(), 1):
+        lines = _read_lines(f)
+        if lines is None:
+            continue
+        for n, line in enumerate(lines, 1):
             for i, rx in enumerate(rx_list, 1):
                 if rx.search(line):
                     out.append(f"{rel}:{n} matched denylist entry {i}")
@@ -115,7 +152,7 @@ def _scan_generic():
     out = []
     for f in _pack_files():
         rel = f.relative_to(PACK)
-        for n, line in enumerate(f.read_text().splitlines(), 1):
+        for n, line in enumerate(_read_lines(f) or [], 1):
             if _IPV4.search(line):
                 out.append(f"{rel}:{n} has an IPv4 address")
             if _DASHES.search(line):
