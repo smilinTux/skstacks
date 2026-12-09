@@ -11,8 +11,8 @@
 ---
 skpatch_patched_images:
   "apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7":
-    image: "ghcr.io/smilintux/skpatched:apache.kafka-4.3.2-skpde49ccd04a7a@sha256:059600335abe44fc6df3d5861660266e6574bca34bf977e7c24b4155fe13fe6f"
-    # critical/high fixable: 1/17 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:apache.kafka-4.3.2-skpfd7d2a5a5165@sha256:cac4875938e2af958306c3e0958ff219d64f410d2c698a1f2b45d6ae6a8974ac"
+    # critical/high fixable: 1/20 upstream, 0/0 patched
   "caddy:2.11.9-alpine":
     image: "ghcr.io/smilintux/skpatched:caddy-2.11.9-alpine-skp4929c62078c7@sha256:8a0154ae1fcf48dd7d2d189da73263243c4c2b34e288c0b3fdaf40d0f57d0921"
     # critical/high fixable: 0/8 upstream, 0/1 patched
@@ -22,30 +22,30 @@ skpatch_patched_images:
   "clamav/clamav:latest@sha256:45fe5149fbee5a46509c9848ef20d0c354b7b2323c9369f285939a37cf33422a":
     image: "ghcr.io/smilintux/skpatched:clamav.clamav-latest-skpf964de619b19@sha256:5de418f4218db7d4dbcbf56dbd56bbc35466daceb388ea5d86fd97f9a6812846"
     # critical/high fixable: 0/14 upstream, 0/0 patched
-  "cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6":
-    image: "ghcr.io/smilintux/skpatched:cloudflare.cloudflared-2026.11.2-skp9c1a9c0c2032@sha256:80034c7a47bda9f3fdb5847ca771b36a7b5cd85575052dfe2f3267f738d08359"
-    # critical/high fixable: 0/3 upstream, 0/0 patched
+  "clickhouse/clickhouse-server:26.8":
+    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skpf257d187bce9@sha256:c0d47bdb8269ec59ca8db575eb788e91e881b9ed31930b6eea5f04f1ad329b65"
+    # critical/high fixable: 0/2 upstream, 0/0 patched
   "code.forgejo.org/forgejo/forgejo:17.0.2":
-    image: "ghcr.io/smilintux/skpatched:code.forgejo.org.forgejo.forgejo-17.0.2-skp7b4eb6181677@sha256:edc847b48c3a4d2942286e7ebeebc461c5713fe1d99e9cbc26eff9c6b22e38b6"
-    # critical/high fixable: 0/14 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:code.forgejo.org.forgejo.forgejo-17.0.2-skp2f2ee1e9fb3f@sha256:a75079493703c92e270679aee24297355469c3694397e6c705a12d78708527fb"
+    # critical/high fixable: 0/20 upstream, 0/0 patched
   "code.forgejo.org/forgejo/runner:13.2.1":
     image: "ghcr.io/smilintux/skpatched:code.forgejo.org.forgejo.runner-13.2.1-skpe5a7c258c509@sha256:535b5a6da935dc2cc9dcd609c55a49ed1f7a876a02bd92e6ae6122000d3706fe"
     # critical/high fixable: 0/19 upstream, 0/2 patched
   "coturn/coturn:4.19.2-trixie@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f":
-    image: "ghcr.io/smilintux/skpatched:coturn.coturn-4.19.2-trixie-skpb94287743306@sha256:b3dcb973442b75f91b1c1022719157288627d9352ecc5d2d3fc5aae2de472464"
-    # critical/high fixable: 4/94 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:coturn.coturn-4.19.2-trixie-skp31af7d45f8ff@sha256:0df510d1c9118b45420d57d205a010464937374fed93c15cf2ee6598dcce7b89"
+    # critical/high fixable: 4/96 upstream, 0/0 patched
   "crowdsecurity/crowdsec:v1.8.2@sha256:65b74942f7e7ed5c60fde4ac15fc4ba715904c398c8b16dd451f4907d90347d4":
     image: "ghcr.io/smilintux/skpatched:crowdsecurity.crowdsec-v1.8.2-skp5af2c0038ff4@sha256:606bd496b350028aa4c18dcb7e21648cc5a1070fdbdf3d18e2ea171d5672d737"
     # critical/high fixable: 0/25 upstream, 0/17 patched
   "dependencytrack/apiserver:4.14.7@sha256:a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e":
-    image: "ghcr.io/smilintux/skpatched:dependencytrack.apiserver-4.14.7-skp57db5486cbe0@sha256:56a4cd6b476b06abc64411815b647296f2c83e65c2486d76d309e7ce6b22bd61"
-    # critical/high fixable: 0/62 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:dependencytrack.apiserver-4.14.7-skpd9f6a774e552@sha256:f7cf0328ff132ccc460b92283d629282cf5184a064d9d7a715cc6b54f037a1c6"
+    # critical/high fixable: 0/64 upstream, 0/0 patched
   "dependencytrack/frontend:4.14.7@sha256:3ca8ca16bce633525a12b535803cc046a0870dfb6ea0c78904e9b130534bf696":
     image: "ghcr.io/smilintux/skpatched:dependencytrack.frontend-4.14.7-skp7398c7646ac6@sha256:d7e6b72e23de175b72fbd3d9b3050a8e8fe76b74cdac010e144ac899b5a9a47a"
     # critical/high fixable: 0/7 upstream, 0/0 patched
   "docker.io/library/redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53":
-    image: "ghcr.io/smilintux/skpatched:redis-8.10.3-skp7e79d3e89b11@sha256:d5accf64b4fd185725918c9c6f07c479fc99c8701d92dc967b9f22c92105a31c"
-    # critical/high fixable: 0/6 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:redis-8.10.3-skp0f2cc463bae1@sha256:6d7f9afa4bbe04d93211a237dcc3240d828b0375cd72b387279c5c4e5e40de7a"
+    # critical/high fixable: 0/8 upstream, 0/0 patched
   "docker.io/valkey/valkey:9.1.3-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b":
     image: "ghcr.io/smilintux/skpatched:valkey.valkey-9.1.3-alpine-skpceb714dda4da@sha256:cc74c4540ba9bb0b1db3dbbaf91bc652a0f768fb2bca9110e236f3a3ebfc550f"
     # critical/high fixable: 0/9 upstream, 0/0 patched
@@ -55,18 +55,9 @@ skpatch_patched_images:
   "docker:29.10.0-dind@sha256:4bbc7223f81db790097c6dea42fb93e05b8fead4f0431fbe6ccaba6e8473201c":
     image: "ghcr.io/smilintux/skpatched:docker-29.10.0-dind-skp22fd581d1eb2@sha256:6d66fcb51a20fc7e1e74188fa8197d30036dd50f4eab1ce3d08e396ea5571f61"
     # critical/high fixable: 0/19 upstream, 0/10 patched
-  "falkordb/falkordb:v4.18.8@sha256:bbebe3dc3fd109f9a88a48fc97cd146bf4301410872d4dd5d4a755c2d71e37a7":
-    image: "ghcr.io/smilintux/skpatched:falkordb.falkordb-v4.18.8-skp5bffa2b4f1b2@sha256:805756153efef8c640e99fa8375e014c394d3779df3a00e69b7679461b723d97"
-    # critical/high fixable: 5/59 upstream, 5/9 patched
-  "frooodle/s-pdf:3.5.0@sha256:f5a38801f2dd551c26d0089ee3ea48d86a565e3adb414cb31e974bc9562cb48a":
-    image: "ghcr.io/smilintux/skpatched:frooodle.s-pdf-3.5.0-skp987ffbc0a153@sha256:a6dc33670f70c382d85461183a49938a1f5db0e60825cc4faef3347c6b1438a8"
-    # critical/high fixable: 0/2 upstream, 0/0 patched
   "ghcr.io/cbcoutinho/nextcloud-mcp-server:0.218.0@sha256:e9650d14dbdcf796ce1ef4de48f4505de89c84670bbf4722b3eeace00f57656c":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.cbcoutinho.nextcloud-mcp-server-0.218.0-skp83084555078b@sha256:af7aa60b249fd318651f582b381d22d16571a737d46f1bc5fc96868077c64367"
-    # critical/high fixable: 5/49 upstream, 5/41 patched
-  "ghcr.io/docker-mailserver/docker-mailserver:17.0.0":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.docker-mailserver.docker-mailserver-17.0.0-skp8a31d7ec941c@sha256:8e7736d8e3e2e84cc85a8f4988ac34526bcd1fa6c5fb62bc12c0dded58b47a6a"
-    # critical/high fixable: 0/29 upstream, 0/25 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.cbcoutinho.nextcloud-mcp-server-0.218.0-skp09c5253477c2@sha256:8dc5f12c6f30e49d399e85ec8507646ce1765d2da87c7343c55f6788bd78a76c"
+    # critical/high fixable: 5/51 upstream, 5/41 patched
   "ghcr.io/duartesantos8/opengym-api:1.4.5@sha256:397c83e9ac33a413bc8f21e66b2e55038100fc7f9da900d80be28b30fbb12ea8":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.duartesantos8.opengym-api-1.4.5-skp6f6db0c08ace@sha256:9e9662ca54979059f2a55980011c5b6c5cd2e141772a2d9ba72e4e28a093a228"
     # critical/high fixable: 0/7 upstream, 0/0 patched
@@ -74,62 +65,62 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:ghcr.io.duartesantos8.opengym-web-1.4.5-skpb9c68c3a98bf@sha256:978a4e1d419b7b08ffd79cbb69e5ab159441e7addc73369193d52fd2d52b2ab1"
     # critical/high fixable: 0/14 upstream, 0/0 patched
   "ghcr.io/flaresolverr/flaresolverr@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.flaresolverr.flaresolverr-latest-skpee34fa5263ac@sha256:79c52c5bfb7174f5f762ce609eb9f4967d07a08e10580e8af6a5c7d08f4ba7af"
-    # critical/high fixable: 39/2766 upstream, 2/7 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.flaresolverr.flaresolverr-latest-skp92e68960274a@sha256:a7afea06e802007d6dd69405b26648520f61799918989b57399370dc9cd75c4b"
+    # critical/high fixable: 39/2784 upstream, 2/7 patched
   "ghcr.io/goauthentik/server:2024.4.2":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.goauthentik.server-2024.4.2-skpc8b5da439dc7@sha256:f9c0381bfabcbdce7dbb67894facd7610489d09d1a99c521507243b684310483"
-    # critical/high fixable: 22/286 upstream, 8/140 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.goauthentik.server-2024.4.2-skp707ff4b4212a@sha256:a359fa0b485df0c6b0103111d6f95485364431c9d3eee2e9a0209affb4d20bbd"
+    # critical/high fixable: 22/296 upstream, 8/140 patched
   "ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.huggingface.text-embeddings-inference-cpu-1.9.4-skp728135658032@sha256:f2bfade21b8c8806f0499418b5558d61ef20ade84b2e4ddaf7c8252ef1720e02"
-    # critical/high fixable: 4/19 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.huggingface.text-embeddings-inference-cpu-1.9.4-skpde4121888bda@sha256:c09eb6ef2dbbf9e77efd7c3043995539c844630aff0c729f0d998d74fe0e7248"
+    # critical/high fixable: 4/29 upstream, 0/0 patched
   "ghcr.io/immich-app/immich-machine-learning:v3.4.2":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-machine-learning-v3.4.2-skpcefaafd18eeb@sha256:22db3d54eaec27b0aea808399ea022707133a5ac54f8e3146c6277c31e2d1450"
-    # critical/high fixable: 2/24 upstream, 2/14 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-machine-learning-v3.4.2-skpbaa16707f41d@sha256:d15421f833b8901fef59a3c3874d83e0115e402d3f9bf55c7c082fda8dfe5250"
+    # critical/high fixable: 2/26 upstream, 2/14 patched
   "ghcr.io/immich-app/immich-server:v3.4.2":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-server-v3.4.2-skpb8453629c60d@sha256:26c9060e603550d58ab1a2c47eebb12aa7334a5b5e9347f8a5c0d7dfada0393c"
-    # critical/high fixable: 2/188 upstream, 0/76 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-server-v3.4.2-skp05d165283a88@sha256:4b3be4712a7b26941f48d3ce58336a87c29699a6f152b3581beba99fcc2bdf0b"
+    # critical/high fixable: 2/190 upstream, 0/76 patched
   "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.postgres-14-vectorchord0.4.3-pgvectors0.2.0-skp5183b9dedbb8@sha256:ceaddcefa58d7f94ba226c56671c96fbb7036c3dfd1df4fb41615a1ae5e76c23"
-    # critical/high fixable: 20/130 upstream, 4/56 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.postgres-14-vectorchord0.4.3-pgvectors0.2.0-skp268690f7b98b@sha256:e0a887b2272fe8573d3e93d1d05a6ce2ec2d08ec321f83b25d6ed2d08febfec1"
+    # critical/high fixable: 20/142 upstream, 4/56 patched
   "ghcr.io/nextcloud-releases/aio-talk-recording:20261119_161514@sha256:b4223cfd039640ef38d3b5b63c0024f81ebfe7fab8c28d144cfe43a4309e7ad0":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.aio-talk-recording-20261119_161514-skp01dd376d65f0@sha256:f2411396c6b41c4a2d36be71a9d884f2875a20e037a91efd2f3abd8fc4d356b6"
-    # critical/high fixable: 9/158 upstream, 1/5 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.aio-talk-recording-20261119_161514-skp57a6e967c8ab@sha256:f3c369ba48e74fff9af0418c7cc3c2a68b2a966645ee718f68e60837d4be20a2"
+    # critical/high fixable: 9/161 upstream, 1/5 patched
   "ghcr.io/nextcloud-releases/aio-talk:latest@sha256:907ee720df0dd346c738bad2525945c4c408b2af0d21975a4c6cfb199edeed22":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.aio-talk-latest-skp0d09c80e48c0@sha256:be58c22a47f4132f7c980f604b9eeae9c0bf68f9f44a44b980cdedef5b5f94ad"
     # critical/high fixable: 3/85 upstream, 3/53 patched
   "ghcr.io/nextcloud-releases/whiteboard:v2.1.2@sha256:fd714528ae29beb9e9ad56589c031f7c6c688979b5e0cfbba7bb546cf75a0e43":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.whiteboard-v2.1.2-skp21f2ada61568@sha256:c67cf061c22231023626dbb5b2616dcdfc36d2a1c36f09aed87fef58cae089b4"
-    # critical/high fixable: 12/231 upstream, 2/73 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.whiteboard-v2.1.2-skp81d347cea95a@sha256:0f6b994dd9303e4dd285f3751badc02b46429de45b8abd76576075afaa289e00"
+    # critical/high fixable: 12/234 upstream, 2/73 patched
   "ghcr.io/open-webui/open-webui:v0.13.4@sha256:d5168bfbc28609eff5bea1b438dd864cf64d185cf6582c02244865e18385b901":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.open-webui.open-webui-v0.13.4-skpfc013f26145d@sha256:4e7a4fa2b5293212df9577dcc8fffeae88f39f74b3dd9636e139ed4b00f202a4"
-    # critical/high fixable: 22/780 upstream, 4/25 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.open-webui.open-webui-v0.13.4-skpe99645f19bc0@sha256:9de22051d1da85e9cd97abab75a780445bb3f2ba31d7226f645bdd6294fee233"
+    # critical/high fixable: 22/785 upstream, 4/25 patched
   "ghcr.io/opentofu/opentofu:1.13.9":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.opentofu.opentofu-1.13.9-skpcb8a08396e2a@sha256:f92725da62ca471615beb0cadab30fdb7c7543b2d896c1f5dc303aef1c98dbe3"
     # critical/high fixable: 0/8 upstream, 0/6 patched
   "ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.speaches-ai.speaches-0.8.3-cpu-skp80143f0ef48e@sha256:fd2f49fe93df03c86b19fbdb04a74f6748d8eaa095d81934a00473ada15c25ac"
-    # critical/high fixable: 8/77 upstream, 8/68 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.speaches-ai.speaches-0.8.3-cpu-skpfac6f826e198@sha256:abc49f157386fd2a55e5caad8dafa26b6358a910260bdb10f2e90855bb0f6893"
+    # critical/high fixable: 8/80 upstream, 8/68 patched
   "ghcr.io/theduffman85/crowdsec-web-ui:2026.11.12@sha256:5bc8a0bdb6350101bce07f1db55df9784b27f6f2ff49cc1316bd67988628558e":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.theduffman85.crowdsec-web-ui-2026.11.12-skp37dc1b11c9d1@sha256:1a15311dacaba30f506822028a8de159b252646ae2f42d86709b2345fef0b065"
-    # critical/high fixable: 0/58 upstream, 0/51 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.theduffman85.crowdsec-web-ui-2026.11.12-skp31f95d42b20f@sha256:516d657711b9d83860c725e7e845cc959597ff26ab52dabb84616d0f73a45865"
+    # critical/high fixable: 0/60 upstream, 0/51 patched
   "ghcr.io/theduffman85/linux-update-dashboard:2026.11.6@sha256:b42cf73e707dbd3b8e7ab7ffdb7d4b7ae3b18f25450cd20145dea5e7f66e2840":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.theduffman85.linux-update-dashboard-2026.11.6-skpfc348296842b@sha256:0479d35bee5d3e13badc4a5d4eace527f6f89eb7ac18ab3fb480db60f82dc9f8"
-    # critical/high fixable: 0/86 upstream, 0/78 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.theduffman85.linux-update-dashboard-2026.11.6-skp063e0af9ea5e@sha256:5642f8b5a15355e784b03298cfa1fc0d1551fa6c3673eae6eb29bdc5a0e537bb"
+    # critical/high fixable: 0/88 upstream, 0/78 patched
   "ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.windmill-labs.windmill-1.882.0-skp8b91ce1996df@sha256:ee5244b3215169d3bc5c2bdaf2528bd83db8de2735c99dde00c078a937694304"
-    # critical/high fixable: 2/281 upstream, 0/29 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.windmill-labs.windmill-1.882.0-skp210eb7f1965a@sha256:b0b78fd4b6c826fb5d8612cbb39ef0d69001cee3a5591bc5f7e991ed756868d2"
+    # critical/high fixable: 2/285 upstream, 0/29 patched
   "ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.yatzin.homecenter-3.3.0-skp4bf1fdbc72f7@sha256:019e0c74778efc115f46bb7b536ed8a6ebabab4049bced7947ecc35ca54cb833"
-    # critical/high fixable: 2/43 upstream, 2/37 patched
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.yatzin.homecenter-3.3.0-skpbea7b5946bbc@sha256:2ab9f75255040713a2edc39f9dd7359cdfb3a9aebf6186d7497e26deb0d39657"
+    # critical/high fixable: 2/53 upstream, 2/37 patched
   "ghcr.io/ylianst/meshcentral:1.3.2@sha256:a2eb6d93a415dac0d1e69f1d6f20dd4ace46b99de75d584559ed9cf223d51113":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.ylianst.meshcentral-1.3.2-skpa110c47ac5b0@sha256:10854bd1cde2d47d275d325d76b71df51bdfb74c2f3bb09f37d2e87c81bcc3c3"
-    # critical/high fixable: 0/41 upstream, 0/34 patched
+    # critical/high fixable: 1/41 upstream, 1/34 patched
   "grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf":
     image: "ghcr.io/smilintux/skpatched:grafana.grafana-13.3.1-skpfd0e9e121b70@sha256:c5464bbdcce5c6f3949b0b66df145782bcc6a8ee7418e02195b162532a467ab4"
     # critical/high fixable: 0/28 upstream, 0/21 patched
   "kometateam/kometa:v2.5.5@sha256:864cec57d099c71a26a5a5ce2784d34d9b53874c91269c3a12df3949eab96562":
-    image: "ghcr.io/smilintux/skpatched:kometateam.kometa-v2.5.5-skp7349a23076b4@sha256:afbc8b30ea234f7c4858ed80e34663476be7a640bf82ea5446e627cbaabc22a9"
-    # critical/high fixable: 3/322 upstream, 0/5 patched
+    image: "ghcr.io/smilintux/skpatched:kometateam.kometa-v2.5.5-skpf8ff0bd91624@sha256:abda6457d5573bd35d33df4c33f2897fdd089b78613e609f5fa7d6644d091dbc"
+    # critical/high fixable: 3/326 upstream, 0/5 patched
   "ldez/traefik-certs-dumper:v2.11.4@sha256:a34b27edf8e5e96a215035a6bfba00d769d2638f8444a5dd6dc27299d75f43c5":
     image: "ghcr.io/smilintux/skpatched:ldez.traefik-certs-dumper-v2.11.4-skpcb2c2e209ae7@sha256:9e8c1dec9c6c0d7762edd023c99bbdf69ce723d621d24b7458f44af2b0868dd6"
     # critical/high fixable: 1/68 upstream, 0/22 patched
@@ -137,80 +128,80 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:lissy93.dashy-4.9.19-skp8a0832bfc6c3@sha256:478e1d3772ea9863f916541eebfd96087bb8555dd45b35604f5a25ac26ea665f"
     # critical/high fixable: 0/14 upstream, 0/7 patched
   "louislam/uptime-kuma:2.5.12":
-    image: "ghcr.io/smilintux/skpatched:louislam.uptime-kuma-2.5.12-skp87eb857fd63a@sha256:0ac08e44a8268e8cae870274c5d7229daecde3da062947d9dbf1ff2e96bc86d4"
-    # critical/high fixable: 12/752 upstream, 8/116 patched
+    image: "ghcr.io/smilintux/skpatched:louislam.uptime-kuma-2.5.12-skp60ade3607d6a@sha256:598c5a7f9a0a24260ddc58d9d9f6e518c6e5f6f6b2585adcca3365f2e66b7377"
+    # critical/high fixable: 13/771 upstream, 9/116 patched
   "lscr.io/linuxserver/bookstack:v26.09-ls285":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.bookstack-v26.09-ls285-skp25c607d91456@sha256:47ae68e211f873987ca9b5f374d394e676e2c95b46d891c13a57a200df81e63e"
     # critical/high fixable: 127/202 upstream, 0/2 patched
   "lscr.io/linuxserver/lidarr@sha256:d5707cfe084da21a3864c7ef0edd9c0543b5e26c79c551f84dad5ef8683af8c7":
-    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.lidarr-latest-skp848f9fdb88f9@sha256:e6532f6dc8577e4528e9d4897894c2047963490a58ecd7fd112f9d5c0cc2c889"
-    # critical/high fixable: 16/266 upstream, 10/165 patched
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.lidarr-latest-skp8c0bd9439b01@sha256:469e7cd12149f1b2863e13bf7233b3bbe561e172e55c677c7b2e65fc0cd3499e"
+    # critical/high fixable: 16/269 upstream, 10/165 patched
   "lscr.io/linuxserver/prowlarr@sha256:431d7efebcef466e56adaa40a7a2fa2b0e85159a037b8bf465eaadbf0cf5bedf":
-    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.prowlarr-latest-skp7ca67ec71abc@sha256:a8876298ff3c209717494bbac24945efb70d79721c7a0097f73b2c5421ded8ff"
-    # critical/high fixable: 10/179 upstream, 10/146 patched
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.prowlarr-latest-skp35d05237a786@sha256:beb26791427471a407dc3accd4fa451a79ad377d27968c183bf4842755de5e12"
+    # critical/high fixable: 10/182 upstream, 10/146 patched
   "lscr.io/linuxserver/qbittorrent@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556":
-    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.qbittorrent-latest-skp82be1a332c0e@sha256:50552dc2b0e9c5d107922682cfdd3b3850304a8acb9347f009917ffd55968a13"
-    # critical/high fixable: 0/11 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.qbittorrent-latest-skp9c1cf89dbb0a@sha256:e9ec57d7b5854d3740aa7c2f5c497278f4c980fac07da5f8d1d5af26997e8a87"
+    # critical/high fixable: 0/18 upstream, 0/0 patched
   "lscr.io/linuxserver/radarr@sha256:ade5937813c6ae415b29db729386e53fea3ecf067a019849bafbe2d2a6ec02ba":
-    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.radarr-latest-skp82a2288b6244@sha256:16b937a50e124610ef5ebd9179d20c62de36da03bea918d81399a209f260c77f"
-    # critical/high fixable: 10/198 upstream, 10/165 patched
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.radarr-latest-skpc5d5510af9cd@sha256:2c9c5436d8fda6c66e49d9c4b2b72244481d7ecf798536df5229c2719447e0e6"
+    # critical/high fixable: 10/201 upstream, 10/165 patched
   "lscr.io/linuxserver/sonarr@sha256:673dc4609a5672bc8e46069c86ffcea283a86b48d34a6c93d8da8c24a1b87571":
-    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.sonarr-latest-skp8ea838be021b@sha256:362f52fc7289fc2fd42e58e518187fab2487e18d6d324b2842370f5f37653002"
-    # critical/high fixable: 0/70 upstream, 0/37 patched
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.sonarr-latest-skp1219a119bdf6@sha256:8310ea8e1e801522a36f3a2eeb9da8a4500440c0c933cbb87b56a45c5c1a7ee6"
+    # critical/high fixable: 0/73 upstream, 0/37 patched
+  "mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed":
+    image: "ghcr.io/smilintux/skpatched:mariadb-12.3.3-skpc813d8082e34@sha256:91c0666cb05b916bfefe50f8d66af2492c6e709b9dcfb28118765eb702b12b1c"
+    # critical/high fixable: 1/27 upstream, 1/25 patched
   "mrusse08/soularr@sha256:61ee506de5fb1447f3abd4a5a47e2537fad152ddf8c7e0392a36ef00b4f1c3d9":
-    image: "ghcr.io/smilintux/skpatched:mrusse08.soularr-latest-skp20953b3f6f6d@sha256:390f9bc627c6e13fa3b78bdd42e9ef044088b61d386d9dd39233d992da90c76b"
-    # critical/high fixable: 18/838 upstream, 0/2 patched
+    image: "ghcr.io/smilintux/skpatched:mrusse08.soularr-latest-skpccae634537ae@sha256:50bb7e78f98eeb0bba2d63505b91d65e523758f758657c8382619ffb55144ed0"
+    # critical/high fixable: 18/842 upstream, 0/2 patched
   "netbirdio/dashboard:v2.98.0@sha256:3e8a714e2966f96201b817657cf5b6e4304b947b88341fe99639214fb440ea9c":
-    image: "ghcr.io/smilintux/skpatched:netbirdio.dashboard-v2.98.0-skp9b5172ab73ee@sha256:67cc5500ac82fda37b07c215ef283e07f31e1d4e2c945fb13f55d66b578c39f0"
-    # critical/high fixable: 0/14 upstream, 0/0 patched
-  "netbirdio/relay:0.83.2@sha256:1b27bbadef5ae7632c46c086c91a872dad7a024aaeb2e0ee7a99faeba23c859f":
-    image: "ghcr.io/smilintux/skpatched:netbirdio.relay-0.83.2-skp5fde3607a2f8@sha256:e1ea3c93aa94945c52bfa648c00a0016bdc90a7cf0cc4b8e24598783f6639fe1"
-    # critical/high fixable: 2/10 upstream, 2/7 patched
-  "netbirdio/signal:0.83.2@sha256:075086a1b38cca814ec0699ec9aa509b6a0f078453f19ebac52934593fd5d6de":
-    image: "ghcr.io/smilintux/skpatched:netbirdio.signal-0.83.2-skpabd24eecb4a7@sha256:0666b80cf3dd72b8c1109a833583109d016c38b65f7db4bff118ec839b179ed3"
-    # critical/high fixable: 0/8 upstream, 0/5 patched
+    image: "ghcr.io/smilintux/skpatched:netbirdio.dashboard-v2.98.0-skp76285be32ca3@sha256:11f5da6456c7deec459c6c1534078b63207141ace3a874c9343a99412bc4cbf2"
+    # critical/high fixable: 0/21 upstream, 0/0 patched
+  "netbirdio/management:0.83.2@sha256:e9336e426dbdcd8fc8c65cde3183ffaf4007ed9f128d868e9e4f4f8b923bec84":
+    image: "ghcr.io/smilintux/skpatched:netbirdio.management-0.83.2-skp56febfbcbcc7@sha256:e96df1090f6c5270c7128349b014b7520f4b4b5a92ae381a0af77a12fdbfc0ab"
+    # critical/high fixable: 0/10 upstream, 0/8 patched
   "nextcloud/aio-imaginary:latest@sha256:15d3b439849a675d7b646db6796654ae238dd9c84ea089258d19c2fa69999cdf":
     image: "ghcr.io/smilintux/skpatched:nextcloud.aio-imaginary-latest-skp8dbcda79818b@sha256:772197cf4044a011e10cc60af6b8c49a1933cf73375fd47951373a0f7c8e48f3"
     # critical/high fixable: 6/102 upstream, 1/26 patched
   "nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2":
-    image: "ghcr.io/smilintux/skpatched:nextcloud-35.0.2-skp6c30a5ccf1a0@sha256:c45d819c5ee1cff81d2c75a3e8e991683153fac7ad4d56ec74d420f8e9d69f8b"
-    # critical/high fixable: 9/359 upstream, 0/1 patched
+    image: "ghcr.io/smilintux/skpatched:nextcloud-35.0.2-skpe1488a01ddbb@sha256:f5a5411c26e5d3a93e9a52a242477ded360466e11ef61de2bbb0b4f7ace2ab20"
+    # critical/high fixable: 9/363 upstream, 0/1 patched
   "pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa":
-    image: "ghcr.io/smilintux/skpatched:pgvector.pgvector-0.8.7-pg18-trixie-skp9a98edbd7408@sha256:c6719564f140ad14d8663c05ce302d77b4c3f77c15b6895dc037516791f1f370"
-    # critical/high fixable: 1/90 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:pgvector.pgvector-0.8.7-pg18-trixie-skp8f0c778f7bd4@sha256:a4c22edc45afb5a413d68a54d2bc551811d43f44acea2aa6fd8f1c15de94e854"
+    # critical/high fixable: 1/94 upstream, 1/25 patched
   "pgvector/pgvector:pg18@sha256:c29f30688a9ad961691bdf0ec1650717cc132a5814619d80f80463d6e4c42e47":
-    image: "ghcr.io/smilintux/skpatched:pgvector.pgvector-pg18-skp4cf640d6c3e9@sha256:6090b4d934fd070fe1b1d610ba243764dc05b98f2d4cbfe5dcd5bfddee3503da"
-    # critical/high fixable: 1/34 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:pgvector.pgvector-pg18-skp87a4f489949a@sha256:cb451f562f41236e1ad457d86b8748297b9623dae9b02c4d824c26e166518bd6"
+    # critical/high fixable: 1/46 upstream, 1/25 patched
   "plexinc/pms-docker:1.43.5.11079-b3b13e506@sha256:6d778d41daae68f89115aa87a44ae14a96b23e71a2093da173b5a9aac4091336":
-    image: "ghcr.io/smilintux/skpatched:plexinc.pms-docker-1.43.5.11079-b3b13e506-skp2e744712772e@sha256:66c68dcc02d64fcd81c7086e9c201d3048357fca3ca37ab7d84a8dc8f10193b6"
-    # critical/high fixable: 0/3 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:plexinc.pms-docker-1.43.5.11079-b3b13e506-skpe1a374b2fbc9@sha256:3a6b2d6fd95c911e0ba23279ebe20088308d53879176926a07cffff312fc0030"
+    # critical/high fixable: 0/5 upstream, 0/0 patched
   "postgres:14.25@sha256:c0e9c0e9bac7e4c1834b698217a03ee5c708de30d313c84a506972de0e24b059":
-    image: "ghcr.io/smilintux/skpatched:postgres-14.25-skpe455d5c9d01d@sha256:c086da90c5ddfd2c7ccb744543ac1d05a63a8c30d65f44d129397369ee6fcc68"
-    # critical/high fixable: 1/90 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:postgres-14.25-skp2b1f84c59e89@sha256:e8b2e2018ea6b79c15ff77a171f9e3ac383bf066b065c312e486a35bf35b918d"
+    # critical/high fixable: 1/94 upstream, 1/25 patched
   "postgres:17.11":
-    image: "ghcr.io/smilintux/skpatched:postgres-17.11-skp9a2daa600d1c@sha256:56ab364af92c47e8c59263daf41447c7366f6bfa9e13c403fc355657f5e62b60"
-    # critical/high fixable: 1/158 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:postgres-17.11-skp98aed0169be8@sha256:a1d2485d34d236c1d63186755b499ce7af0f3a76ef3190b69e00adedde3cb82e"
+    # critical/high fixable: 1/162 upstream, 1/25 patched
   "postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42":
-    image: "ghcr.io/smilintux/skpatched:postgres-18.6-skp369440f7e3f3@sha256:982c1460115eb037bd5436fde75b4835c489a80325f212678993db81c2a11812"
-    # critical/high fixable: 1/90 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:postgres-18.6-skp687cc6068597@sha256:ad1853bf84bc44855de39d718aee2104904b23300a5de9cc160747200226c539"
+    # critical/high fixable: 1/94 upstream, 1/25 patched
   "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71":
     image: "ghcr.io/smilintux/skpatched:postgres-18.7-alpine-skp4ee453fbe218@sha256:0529b974f28215755dd8184961574e3e2baed27902715f4f5aea39c1a726d6d4"
     # critical/high fixable: 1/39 upstream, 1/25 patched
   "postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1":
-    image: "ghcr.io/smilintux/skpatched:postgres-18.7-bookworm-skpc1abf6476b52@sha256:06b5bdffc42a8a0bb1f735ab4326556a0ec5f19b096da3429466d6f915be716c"
-    # critical/high fixable: 1/32 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:postgres-18.7-bookworm-skpc0a89983bdec@sha256:d78ecad197f67d0f6577f4102a05a8d8519b267a0c7fef2043169fc6de4c03b5"
+    # critical/high fixable: 1/45 upstream, 1/25 patched
   "prompve/prometheus-pve-exporter:3.11.0@sha256:290756c34fd13e1d9972b8e64344d49a15ab99dd0053b29d9716f1ca4ae4c069":
-    image: "ghcr.io/smilintux/skpatched:prompve.prometheus-pve-exporter-3.11.0-skp4b725db57b09@sha256:5bce97b030896f4473ad9e7d336c54adc26b5d2979353202eb60effa5e5f412f"
-    # critical/high fixable: 0/16 upstream, 0/5 patched
+    image: "ghcr.io/smilintux/skpatched:prompve.prometheus-pve-exporter-3.11.0-skpb6b521d68269@sha256:d94219b8d7371a230437faf64f6de3335dd5b30e45a6ab57859e09cea820d6cb"
+    # critical/high fixable: 0/23 upstream, 0/5 patched
   "python:3.13.18-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c":
-    image: "ghcr.io/smilintux/skpatched:python-3.13.18-bookworm-skp081bfcf12e57@sha256:080c3d0c209f4d7520f64e1ea3119d0cf1a5eded08bf3a73fe422ae2fffce9c0"
-    # critical/high fixable: 2/214 upstream, 0/5 patched
+    image: "ghcr.io/smilintux/skpatched:python-3.13.18-bookworm-skp88da73ad98e5@sha256:1a8f3196015570c377ce46710e0e00a76928f235df49163fd48ae1c6c32d7182"
+    # critical/high fixable: 3/407 upstream, 0/5 patched
   "python:3.13.18-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72":
-    image: "ghcr.io/smilintux/skpatched:python-3.13.18-slim-bookworm-skp0a7df523cfde@sha256:43ed55d1d4dc40a3e76eabad66598fc62dc2aa3754148ef6681d5cf997da15e8"
-    # critical/high fixable: 0/11 upstream, 0/5 patched
+    image: "ghcr.io/smilintux/skpatched:python-3.13.18-slim-bookworm-skp168d5bcce07c@sha256:3c5e1356211a37bc5b5a80bf43219c3cdc7e51eea86004d11ee758e2b01f484a"
+    # critical/high fixable: 0/21 upstream, 0/5 patched
   "qdrant/qdrant:v1.17.0@sha256:f1c7272cdac52b38c1a0e89313922d940ba50afd90d593a1605dbbc214e66ffb":
-    image: "ghcr.io/smilintux/skpatched:qdrant.qdrant-v1.17.0-skp514f56f96bff@sha256:0e63172de7c89c836db699278bd1e89c24a53c484f984802b9fd566f7324d04c"
-    # critical/high fixable: 11/157 upstream, 5/87 patched
+    image: "ghcr.io/smilintux/skpatched:qdrant.qdrant-v1.17.0-skpdd322ec7b86f@sha256:5f27f9f5c970534a1dcba46a515446236c1554ea5b43a27ff4a4d4cfa6cffec8"
+    # critical/high fixable: 11/159 upstream, 5/87 patched
   "qmcgaw/gluetun@sha256:44a82caf5b866193bfdfe8ffffbb11b20ce8138a917466c2c9bff9a52861c1a5":
     image: "ghcr.io/smilintux/skpatched:qmcgaw.gluetun-latest-skpf6d5c20df4ba@sha256:2bfcba9d4f2747308d76354225f92781c9135ee7affba759d5cb317cc052bca4"
     # critical/high fixable: 0/21 upstream, 0/7 patched
@@ -224,20 +215,20 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:registry-3.1.2-skp0672b971b109@sha256:d478bb4c55dc33a140ba474658693854e17487acc6bdaaf3289bff08c52cf616"
     # critical/high fixable: 0/15 upstream, 0/8 patched
   "slskd/slskd@sha256:d0963a3e5b16facd295bf4f2156dad0182f246b1b21a032cae12f5494c694843":
-    image: "ghcr.io/smilintux/skpatched:slskd.slskd-latest-skp5e0c20fc0088@sha256:38cec414f8f59d4825e2e14a7582926db9de730686d95d5a2fa367fdfb262847"
-    # critical/high fixable: 0/2 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:slskd.slskd-latest-skp452affb222ac@sha256:b9968cd9cf6d970e4c3875eab50ee170a0e9333c2fbaf64165a5825152d00828"
+    # critical/high fixable: 0/4 upstream, 0/0 patched
   "smilintux/postgres-backup-local:18-20261128@sha256:cefa1d9171dedbb08c03ab69d23ddd5793aa5b7405a213d90c80f9bcd16f1da9":
-    image: "ghcr.io/smilintux/skpatched:smilintux.postgres-backup-local-18-20261128-skp480ca6908116@sha256:cb574f24eeff33d9d39bd466f1c8332d9de2c096243ffe28d838eb6754b1be7a"
-    # critical/high fixable: 0/6 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:smilintux.postgres-backup-local-18-20261128-skp802a0b81a4ed@sha256:b76fcc562cfd1d455cc626963cb3952be7e0ddadb7cb7a1e97e5fc3ecaa0daff"
+    # critical/high fixable: 0/10 upstream, 0/0 patched
   "smilintux/skmem-pg:pg17-bm25-age-20261123@sha256:766a9bdb31cfd60ce9678bf238b129990d097b361e014b4d40ee792b40642da9":
-    image: "ghcr.io/smilintux/skpatched:smilintux.skmem-pg-pg17-bm25-age-20261123-skpb4cb4b6d8bdd@sha256:1899699c418fe34f72d1b89a9df98cf92cbb971ca9a85134748e54479aabd660"
-    # critical/high fixable: 1/32 upstream, 1/25 patched
+    image: "ghcr.io/smilintux/skpatched:smilintux.skmem-pg-pg17-bm25-age-20261123-skp8251619ec091@sha256:ede3ebeb6541e961aefaeec901627181fd9db685f20e25506733c60c568ac199"
+    # critical/high fixable: 1/45 upstream, 1/25 patched
   "smilintux/skpayment-runtime:py3.11-20261123@sha256:79bd0222923e77f67c6dd4925ef51fc5623eaa5c58e5a4c9c9cbb90fae6731f5":
-    image: "ghcr.io/smilintux/skpatched:smilintux.skpayment-runtime-py3.11-20261123-skpbf218b376848@sha256:16a11e835cb030a7239ec1b7cb6e7bd320a8429894c9a74663512ee5b7e36bda"
-    # critical/high fixable: 0/6 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:smilintux.skpayment-runtime-py3.11-20261123-skpdbf4f6b067c0@sha256:38a6ccc985669ff599dd1a4fb46bbbe390027fbe423ff2b35602d713ff064b26"
+    # critical/high fixable: 0/16 upstream, 0/0 patched
   "smilintux/skseek-runtime:1.12.1-20261128@sha256:a3a875462f9115979a47ebcd48776642bb12ff44921439cee40b444fe66649dd":
-    image: "ghcr.io/smilintux/skpatched:smilintux.skseek-runtime-1.12.1-20261128-skp63abac1f14fd@sha256:feb673c72df5dd7f63a0955eb69ae40db7a8c97f62ddae4ca587bed195480116"
-    # critical/high fixable: 0/1 upstream, 0/0 patched
+    image: "ghcr.io/smilintux/skpatched:smilintux.skseek-runtime-1.12.1-20261128-skp34935e4482ef@sha256:67caa1d08ef202297d9a6045c6f1344fe16d503fb546c61dff619a619d72bc89"
+    # critical/high fixable: 0/11 upstream, 0/0 patched
   "syncthing/syncthing:2.1.7@sha256:2b71da7c0d0a91a6ae5285ad079226fecc0a365d08b27720e1f7037b018f7546":
     image: "ghcr.io/smilintux/skpatched:syncthing.syncthing-2.1.7-skp06c16a0ffd6b@sha256:23e281a57bf4849891d52f36f7329398792c0e446b01e05110b95ad6e0e2dac1"
     # critical/high fixable: 1/13 upstream, 0/1 patched
