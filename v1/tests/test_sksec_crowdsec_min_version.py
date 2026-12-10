@@ -20,12 +20,14 @@ needs_ansible = pytest.mark.skipif(shutil.which("ansible-playbook") is None, rea
 
 
 def guard(env):
+    """The guard and the set_fact tasks that feed it, in playbook order."""
     hits = []
     for play in yaml.safe_load((APP / f"deploy_sksec-{env}.yml").read_text()):
         for sec in ("pre_tasks", "tasks"):
-            hits += [t for t in (play.get(sec) or []) if "CROWDSEC_ALLOW_VULNERABLE_IMAGE" in json.dumps(t)]
-    assert len(hits) == 1, env
-    return hits[0]
+            hits += [t for t in (play.get(sec) or []) if "_sksec_cs_" in json.dumps(t)]
+    assert [("assert" in t) for t in hits] == [False, False, True], env
+    assert "CROWDSEC_ALLOW_VULNERABLE_IMAGE" in json.dumps(hits[-1]), env
+    return hits
 
 
 def test_guard_is_identical_in_every_env():
@@ -56,13 +58,13 @@ CASES = [
 @needs_ansible
 def test_guard_through_ansible(tmp_path):
     """One play per case, all in one ansible-playbook run (fast enough per PR)."""
-    task = guard("prod")
+    *facts, task = guard("prod")
     plays = []
     for i, (sksec, _) in enumerate(CASES):
         t = dict(task, ignore_errors=True, register=f"r{i}")
         plays.append({"hosts": "localhost", "gather_facts": False, "connection": "local",
                       "vars": {"sksec": sksec}, "tasks": [
-                          t, {"copy": {"content": f"{{{{ r{i}.failed | default(false) }}}}\n",
+                          *facts, t, {"copy": {"content": f"{{{{ r{i}.failed | default(false) }}}}\n",
                                        "dest": str(tmp_path / f"case{i}")}}]})
     pb = tmp_path / "guard.yml"
     pb.write_text(yaml.safe_dump(plays, sort_keys=False))
