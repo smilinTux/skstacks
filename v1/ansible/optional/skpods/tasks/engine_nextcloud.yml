@@ -176,10 +176,29 @@
     mode: '0644'
     state: link
 
-- name: Log in to the private image registry (skpods.REGISTRY_LOGIN)
-  # The engine image is usually private (it is built per instance). The
-  # stack deploy runs with --with-registry-auth, so the manager's login is
-  # handed to whichever node runs the task. Password via stdin only.
+- name: Find the swarm nodes for the registry login (skpods.REGISTRY_LOGIN)
+  # The pre-pull below pulls the engine image on each node that may run it,
+  # with THAT node's own docker login, so the manager's login alone is not
+  # enough: a worker without one fails the pre-pull ("no basic auth
+  # credentials"), seen on pods-dev 2026-12-05. Log in on every Ready,
+  # active swarm node the inventory knows under its Swarm hostname (the
+  # same nodes the pre-pull reaches), and on the manager itself.
+  shell: |
+    set -o pipefail
+    docker node ls --format '{{ '{{.Hostname}} {{.Status}} {{.Availability}}' }}' | awk '$2 == "Ready" && $3 == "Active" {print $1}'
+  args:
+    executable: /bin/bash
+  register: skp_registry_swarm_nodes
+  changed_when: false
+  when: skpods.REGISTRY_LOGIN is defined and skpods.REGISTRY_LOGIN is mapping
+  tags:
+    - deploy
+    - prepull
+
+- name: Log in to the private image registry on every swarm node (skpods.REGISTRY_LOGIN)
+  # Use a read-only pull token: it stays in root's docker config on each
+  # node. The stack deploy also runs with --with-registry-auth, so the
+  # manager's login is handed to the tasks. Password via stdin only.
   shell: |
     set -euo pipefail
     printf '%s' "$SKPODS_REGISTRY_PASSWORD" | docker login "{{ skpods.REGISTRY_LOGIN.registry }}" -u "{{ skpods.REGISTRY_LOGIN.username }}" --password-stdin >/dev/null
@@ -188,11 +207,29 @@
     executable: /bin/bash
   environment:
     SKPODS_REGISTRY_PASSWORD: "{{ skpods.REGISTRY_LOGIN.password }}"
+  loop: "{{ ([inventory_hostname] + (skp_registry_swarm_nodes.stdout_lines | default([]) | intersect(groups['all'] | default([])))) | unique }}"
+  delegate_to: "{{ item }}"
   no_log: true
   changed_when: false
   when: skpods.REGISTRY_LOGIN is defined and skpods.REGISTRY_LOGIN is mapping
   tags:
     - deploy
+    - prepull
+
+- name: Report swarm nodes the registry login could not reach
+  debug:
+    msg: >-
+      Swarm node(s) not in the inventory under their Swarm hostname, NOT logged in to
+      {{ skpods.REGISTRY_LOGIN.registry }}: {{ skp_registry_unreached | join(', ') }}.
+      The pre-pull reports and skips them too; log them in by hand if they may run Nextcloud.
+  vars:
+    skp_registry_unreached: "{{ skp_registry_swarm_nodes.stdout_lines | default([]) | difference(groups['all'] | default([])) | difference([inventory_hostname]) }}"
+  when:
+    - skpods.REGISTRY_LOGIN is defined and skpods.REGISTRY_LOGIN is mapping
+    - skp_registry_unreached | length > 0
+  tags:
+    - deploy
+    - prepull
 
 - name: Ensure overlay networks exist from app_networks variable
   include_tasks: ../../shared/tasks/create_networks.yml
