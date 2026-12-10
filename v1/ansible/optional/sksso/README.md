@@ -12,8 +12,8 @@ gate.
   with Traefik - see the framework README's "Instance contract")
 - Bind mounts:
   - `/var/data/runtime/sksso-<env>/postgres:/var/lib/postgresql` (Postgres 18+; `:/var/lib/postgresql/data` when `POSTGRES_IMAGE` pins an older major)
-  - `/var/data/runtime/sksso-<env>/redis:/data`
-  - `/var/data/sksso-<env>/media:/media`
+  - `/var/data/runtime/sksso-<env>/redis:/data` (Authentik before 2025.10 only, see "Authentik release gates")
+  - `/var/data/sksso-<env>/media:/media` (`:/data/media` from Authentik 2025.12)
   - `/var/data/sksso-<env>/certs:/certs`
   - `/var/data/sksso-<env>/custom-templates:/templates`
   - `/var/data/sksso-<env>/database-dump:/dump` (backup sidecar)
@@ -63,6 +63,10 @@ sksso:
   # optional
   postgres_db: authentik           # default: authentik
   authentik_version: "2024.4.2"    # default shown - pin explicitly for prod
+                                    # (its release gates Redis, the media mount and
+                                    # the base URL: see "Authentik release gates")
+  WEB_BASE_URL: ""                 # AUTHENTIK_WEB__BASE_URL; default https://<sso host>
+                                    # from Authentik 2026.8, unset before (see "Authentik release gates")
   INSTANCE: primary                # default: primary
   CLOUDFLARED: false                # true: BASE_DOMAIN = DOMAIN (no cluster prefix)
   TZ: UTC
@@ -125,6 +129,34 @@ sksso:
   SENSITIVE_STORE: env                # env (default, unchanged) | swarm
   BOOTSTRAP_RETIRED: false         # true: the AUTHENTIK_BOOTSTRAP_* variables leave the services
 ```
+
+## Authentik release gates
+
+Some settings depend on the Authentik release the stack runs. The deploy reads it once,
+from the tag of the image the server and worker use (`sksso.IMAGE`, else
+`ghcr.io/goauthentik/server:<authentik_version>`), as `YYYY.M[.P]`; a digest after the tag
+is ignored. The fact is `sksso_authentik_series` (`YYYY * 100 + M`, so 2025.10.4 is
+`202510`).
+
+| Release | What the role renders |
+|---------|-----------------------|
+| before 2025.10 (the default 2024.4.2) | Unchanged: a `redis` service, `AUTHENTIK_REDIS__HOST`, media at `/media`, no base URL. |
+| 2025.10 and newer | No `redis` service and no `AUTHENTIK_REDIS__HOST` (Authentik no longer uses Redis). The deploy script removes a `<stack>_redis` service left from an older release, and the Redis data dir is no longer created. An existing dir (`REDIS_DATA_PATH`) is kept: delete it yourself once the upgrade is settled. `REDIS_DATA_PATH` on local disk no longer needs `DATA_NODE`. |
+| 2025.12 and newer | The same host dir `/var/data/sksso-<env>/media` is mounted at `/data/media` on server and worker instead of `/media` (Authentik's local storage moved under `/data`). Nothing moves on the host. The branding packs, `apply-branding`, `apply-email-branding` and the portal-tile icons keep writing to the host dir; the helpers find the pack under `/data/media` or `/media` in the container. |
+| 2026.8 and newer | `AUTHENTIK_WEB__BASE_URL=https://<sso host>` in `sksso.env` (required from 2026.11). The host is `CAPAUTH_SSO_HOST` when set, else `sso[-<env>].<base>` (`SSO_LABEL` applies), the router's own host. |
+
+`WEB_BASE_URL` (an `http(s)://` URL) replaces the computed base URL and is rendered on any
+release. An `AUTHENTIK_WEB__BASE_URL` already in `extra_env` (the interim fix in
+`docs/runbooks/sksso-authentik-upgrade.md`) keeps working: the role then renders no line of
+its own. Setting both `WEB_BASE_URL` and that `extra_env` key fails the deploy.
+
+**A tag that is not a version** (a bare digest such as `ghcr.io/goauthentik/server@sha256:...`,
+or `latest`) reads as no release: everything renders as it does for the default (Redis,
+`/media`, no base URL). Pin by tag and digest (`ghcr.io/goauthentik/server:2026.8.7@sha256:...`)
+so the deploy can read the release, or set `WEB_BASE_URL` for the base URL.
+
+Upgrading across these releases: follow `docs/runbooks/sksso-authentik-upgrade.md`, one
+hop per deploy. The new layout applies on the deploy that moves the tag past each release.
 
 ## Branding
 

@@ -77,6 +77,45 @@
       tags:
         - always
 
+    - name: Work out the Authentik release from the image tag (gates the 2025.10+, 2025.12+ and 2026.8+ settings)
+      # The image the server and worker run (sksso.IMAGE, else authentik_version on the stock
+      # image), read from its tag as YYYY * 100 + M: 2025.10.4 is 202510. A digest is
+      # stripped first. A tag that is not a YYYY.M[.P] version (a bare digest pin, latest)
+      # gives 0, which keeps every release-gated setting at what the role rendered before
+      # (Redis, /media, no base URL). README "Authentik release gates".
+      set_fact:
+        sksso_authentik_series: >-
+          {%- set _last = ((sksso.IMAGE | default('ghcr.io/goauthentik/server:' ~ (sksso.authentik_version | default('2024.4.2')))) | string).split('@')[0].split('/')[-1] -%}
+          {%- set _tag = _last.split(':', 1)[1] if ':' in _last else '' -%}
+          {%- if _tag is match('^[0-9]{4}[.][0-9]{1,2}([.][0-9]+)?([-+].*)?$') -%}
+          {{ (_tag.split('.')[0] | int) * 100 + (_tag.split('.')[1].split('-')[0].split('+')[0] | int) }}
+          {%- else -%}0{%- endif -%}
+      tags:
+        - always
+
+    - name: Work out the Authentik base URL (sksso.WEB_BASE_URL, else https://<sso host> from 2026.8)
+      # AUTHENTIK_WEB__BASE_URL exists from 2026.8 and is required from 2026.11. The host is the
+      # one users reach Authentik on: CAPAUTH_SSO_HOST when set, else sso[-<env>].<base>, the
+      # router's own host. WEB_BASE_URL wins and renders on any release. Empty = not rendered.
+      set_fact:
+        sksso_web_base_url: >-
+          {{ (sksso.WEB_BASE_URL | string) if (sksso.WEB_BASE_URL | default('', true) | string | length > 0)
+             else (('https://' ~ (sksso.CAPAUTH_SSO_HOST | default((sksso.SSO_LABEL | default('sso', true)) ~ ('' if env == 'prod' else '-' ~ env) ~ '.' ~ (sksso.DOMAIN if (sksso.CLOUDFLARED | default(false)) else (sksso.CLUSTERNAME ~ '.' ~ sksso.DOMAIN)), true)))
+                   if (sksso_authentik_series | int) >= 202608 else '') }}
+      tags:
+        - always
+
+    - name: Fail closed on an unusable sksso.WEB_BASE_URL
+      assert:
+        that:
+          - (sksso.WEB_BASE_URL | default('', true) | string) == '' or (sksso.WEB_BASE_URL | string) is match('^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[^\\s]*)?$')
+          - (sksso.WEB_BASE_URL | default('', true) | string) == '' or 'AUTHENTIK_WEB__BASE_URL' not in (sksso.extra_env | default({}))
+        fail_msg: >-
+          sksso.WEB_BASE_URL must be an http(s) URL such as https://sso.example.org (got
+          {{ sksso.WEB_BASE_URL | default('') }}), and must not be set together with
+          AUTHENTIK_WEB__BASE_URL in sksso.extra_env: keep one of them.
+        quiet: true
+
     - name: Fail closed on a secret with leading or trailing whitespace (sksso.SENSITIVE_STORE swarm)
       # Authentik strips whitespace from a file:// value, the Postgres image strips only trailing newlines:
       # a value with edge whitespace would mean two different passwords.
@@ -154,7 +193,8 @@
           - >-
             (sksso.DATA_NODE | default('') | string | length > 0) or
             (((sksso.POSTGRES_DATA_PATH | default('/var/data/', true) | string).startswith('/var/data/')) and
-             ((sksso.REDIS_DATA_PATH | default('/var/data/', true) | string).startswith('/var/data/')))
+             (((sksso.REDIS_DATA_PATH | default('/var/data/', true) | string).startswith('/var/data/')) or
+              (sksso_authentik_series | default(0, true) | int) >= 202510))
         fail_msg: >-
           sksso.POSTGRES_DATA_PATH / REDIS_DATA_PATH point at local disk
           ({{ sksso_postgres_data_path }}, {{ sksso_redis_data_path }}) but
@@ -223,7 +263,9 @@
       loop:
         - "{{ sksso_postgres_data_path }}"
         - "{{ sksso_redis_data_path }}"
-      when: item.startswith('/var/data/')
+      # no Redis from Authentik 2025.10 (sksso_authentik_series): its dir is not created, and an
+      # existing one is left alone
+      when: item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
 
     - name: Create the {{ app }} local database directories on the data node (not recursive)
       # postgres and redis both run as uid 999 in their images.
@@ -236,7 +278,7 @@
       loop:
         - "{{ sksso_postgres_data_path }}"
         - "{{ sksso_redis_data_path }}"
-      when: not item.startswith('/var/data/')
+      when: not item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).
