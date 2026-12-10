@@ -43,6 +43,17 @@ Each entry says what an instance must do, if anything.
   matters and what an operator can do instead. Docs only, no code change.
 - **Instance action**: none.
 
+### docs: the v1 service catalog names the versions the roles deploy, and a test keeps it so
+
+- Thirteen catalog rows named versions their role no longer deploys: skbook (MariaDB 12.3.3, not
+  10.11), skdash (Dashy 4.9.19), skflow (Postgres 18.7), skgit (runner 13.2.1), skhub (Nextcloud
+  35.0.2, MariaDB 12.3.3), skmail (docker-mailserver 17.0.0), skpeek (Valkey 9.1.3-alpine), skpods
+  (Postgres 18.7), skpulse (Uptime Kuma 2.5.12), skstor (Garage v2.5.0), sksync (Syncthing 2.1.7,
+  digest-pinned and overridable, not "hardcoded"), sksec (CrowdSec v1.8.2) and skbom (Postgres 18.7).
+- New `v1/tests/test_service_catalog_versions.py`: every backticked version in a row's version
+  column must appear in that role's templates, playbooks or vars (not its docs).
+- **Instance action**: none (documentation and a test).
+
 ### ci: placement check tests assert the lookup path, skred-scan installs hash-pinned
 
 - `tools/test_changelog_placement.py`: `run_label` now asserts that "label lookup failed" is absent
