@@ -84,6 +84,10 @@ def test_the_shipped_example_is_valid_and_loads(raw):
     (lambda e: e.update(ssh={"tailnet_only": True}, tailscale={"enabled": False}, profile="direct",
                         public_address={"ipv4": "192.0.2.10"}), "ssh.tailnet_only"),
     (lambda e: e.update(public_address={"ipv4": "999.1.1.1"}), "public_address.ipv4"),
+    (lambda e: e.update(tls={"ca_bundle": "ca.pem"}), "tls.ca_bundle"),
+    (lambda e: e.update(tls={"ca_bundle": 7}), "tls.ca_bundle"),
+    (lambda e: e.update(tls={"ca_bundle": "/etc/ca.pem\n"}), "tls.ca_bundle"),
+    (lambda e: e.update(tls={"bundle": "/etc/ca.pem"}), "tls.bundle: unknown key"),
 ])
 def test_invalid_settings_are_refused(raw, mutate, needle):
     e = copy.deepcopy(raw)
@@ -96,6 +100,16 @@ def test_profiles_validate(raw, profile):
     e = copy.deepcopy(raw)
     e["profile"] = profile
     assert settings.validate(e) == []
+
+
+def test_tls_ca_bundle_is_optional_and_may_name_a_missing_file(raw):
+    e = copy.deepcopy(raw)
+    assert settings.validate(e) == [] and settings.normalize(e)["tls"] == {"ca_bundle": ""}
+    e["tls"] = {"ca_bundle": "/etc/not-there-yet/ca.pem"}
+    assert settings.validate(e) == []
+    assert settings.normalize(e)["tls"] == {"ca_bundle": "/etc/not-there-yet/ca.pem"}
+    assert "tls:" in settings.dump(settings.normalize(e))
+    assert "tls:" not in settings.dump(settings.normalize(raw))
 
 
 def test_direct_profile_with_address_or_auto(raw):

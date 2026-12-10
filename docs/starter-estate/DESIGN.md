@@ -688,6 +688,7 @@ cluster_name=<cluster_name>
 | `tailscale.hostname` | string | `""` | |
 | `tailscale.accept_dns` | bool | `false` | |
 | `ssh.tailnet_only` | bool | `false` | requires `tailscale.enabled` |
+| `tls.ca_bundle` | absolute path | `""` (the system trust store) | a CA bundle on the estate host. `sk-estate doctor` passes it to curl as `--cacert` for its local SSO API query (`sso.bootstrap_retired`), so an edge certificate from an internal or staging CA verifies. The file may be missing when you validate; doctor then fails that check and names the setting. Never `-k`. Unset keeps the system trust store, and a certificate it does not know leaves the check SKIPPED |
 | `firewall.enabled` | bool | `true` | must be `true` in `tailnet` (exit 65 otherwise): there `sso.<domain>` is private by DNS and the firewall only, because the sksso router has no `ClientIP` rule |
 | `public_address.ipv4` / `.ipv6` | string | `""` | direct: required, or `auto` (the default route's address) |
 | `private_client_cidrs` | list | `[<tailnet-v4-range>, <tailnet-v6-range>]` | |

@@ -79,6 +79,7 @@ class DoctorWorld(upkit.FakeWorld):
     ps_hold: dict = field(default_factory=dict)
     port_polls: list = field(default_factory=list)
     bootstrap_token_rows: int = 0                       # rows the Authentik API returns for authentik-bootstrap-token
+    token_api_rc: int = 0                               # nonzero: curl to the SSO API exits with this code (60: certificate did not verify)
     token_api_up: bool = True                           # False: the API does not answer
     service_env: dict = field(default_factory=dict)     # service -> its spec's Env list ("NAME=value"); default one harmless entry
 
@@ -129,6 +130,8 @@ class DoctorWorld(upkit.FakeWorld):
             if not self.token_api_up:
                 return Proc(7, "", "connection refused")
             self.token_queries = getattr(self, "token_queries", []) + [(list(a), input)]
+            if self.token_api_rc:
+                return Proc(self.token_api_rc, "", "curl failed")
             return Proc(0, json.dumps({"results": [{"identifier": "authentik-bootstrap-token"}] * self.bootstrap_token_rows}))
         if exe == "docker" and a[1:3] == ["service", "inspect"] and "--format" in a and "ContainerSpec.Env" in a[a.index("--format") + 1]:
             names = [x for i, x in enumerate(a[3:], 3) if i not in (a.index("--format"), a.index("--format") + 1)]

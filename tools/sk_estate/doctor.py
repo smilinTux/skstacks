@@ -437,19 +437,42 @@ def bootstrap_in_spec(ctx: Context) -> dict[str, list[str]] | None:
 BOOTSTRAP_TOKEN_PATH = "/api/v3/core/tokens/?identifier=authentik-bootstrap-token"
 
 
+CURL_BAD_CA_FILE = 77       # curl: the CA bundle file could not be read
+CURL_PEER_VERIFY = 60       # curl: the server certificate did not verify against the trust store in use
+
+
+class BundleProblem(Exception):
+    """tls.ca_bundle is set but cannot be used: the message names the setting and says why."""
+
+
 def bootstrap_token_exists(ctx: Context) -> bool | None:
     """Does Authentik still hold the bootstrap token object? None when that cannot be told (no API token,
-    the API unreachable or refusing). The token goes to curl on stdin, never in an argument."""
+    the API unreachable or refusing, or, with no tls.ca_bundle, a certificate the system trust store does not
+    know). Raises BundleProblem when tls.ca_bundle is set and the file is missing, unreadable or does not
+    verify the edge certificate. The token goes to curl on stdin, never in an argument."""
     # This relies on `api_token` (the sksso vault's API token, rendered by instance.py) being the SAME value as the
     # bootstrap token: the bootstrap token is the only credential this tool holds that Authentik accepts here.
     token = (ctx.secrets() or {}).get("sksso_bootstrap_token")
     if not token:
         return None
     host = settings_mod.sso_host(ctx.settings)
-    # No -k: the admin token only goes to an edge whose certificate verifies for the name (the same system trust
-    # store tls.certs uses). A self-signed or not-yet-issued certificate makes curl fail, which reads as "cannot tell".
-    p = ctx.runner.run(["curl", "-s", "--max-time", "15", "--resolve", f"{host}:443:127.0.0.1", "-H", "@-",
-                        f"https://{host}{BOOTSTRAP_TOKEN_PATH}"], input=f"Authorization: Bearer {token}\n", timeout=30)
+    # No -k, ever: the admin token only goes to an edge whose certificate verifies for the name. By default that is
+    # the system trust store (what tls.certs uses), so an internal or staging CA reads as "cannot tell"; set
+    # tls.ca_bundle in estate.yml to verify against that CA's bundle with --cacert instead.
+    bundle = ((ctx.settings.get("tls") or {}).get("ca_bundle") or "")
+    argv = ["curl", "-s", "--max-time", "15", "--resolve", f"{host}:443:127.0.0.1"]
+    if bundle:
+        path = ctx.path(bundle)
+        if not path.is_file() or not os.access(path, os.R_OK):
+            raise BundleProblem(f"tls.ca_bundle is {bundle}, which is missing or not readable on this host")
+        argv += ["--cacert", bundle]
+    p = ctx.runner.run(argv + ["-H", "@-", f"https://{host}{BOOTSTRAP_TOKEN_PATH}"],
+                       input=f"Authorization: Bearer {token}\n", timeout=30)
+    if bundle and p.rc == CURL_BAD_CA_FILE:
+        raise BundleProblem(f"tls.ca_bundle is {bundle}, which curl could not read as a CA bundle")
+    if bundle and p.rc == CURL_PEER_VERIFY:
+        raise BundleProblem(f"TLS verification of {host} against tls.ca_bundle ({bundle}) failed: the edge certificate "
+                            "is not signed by a CA in that file")
     if not p.ok:
         return None
     try:
@@ -468,7 +491,14 @@ def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
     found = bootstrap_in_spec(ctx)
     if found is None:
         return _r("sso.bootstrap_retired", SKIP, "The SSO service specs could not be read")
-    token = bootstrap_token_exists(ctx)
+    try:
+        token = bootstrap_token_exists(ctx)
+    except BundleProblem as e:
+        # FAIL, not SKIP or WARN: the operator named a bundle and this check cannot do its job with it, and
+        # tls.certs fails the same way for a certificate that does not verify. Nothing was sent to the edge.
+        return _r("sso.bootstrap_retired", FAIL, "The SSO API could not be verified with the configured CA bundle",
+                  f"{e}. The bootstrap token object was not checked", "fix the file, or set tls.ca_bundle in estate.yml "
+                  "to the bundle that signed the edge certificate (or remove it to use the system trust store)")
     nxt = ("after you have signed in as the admin: set overrides.sksso.BOOTSTRAP_RETIRED: true in estate.yml, run "
            "`sk-estate up --execute --from gate`, then retire the token (v1/ansible/optional/sksso/README.md, "
            "\"Retiring the bootstrap token\")")
@@ -485,7 +515,8 @@ def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
     if token is None:
         return _r("sso.bootstrap_retired", SKIP, "The SSO bootstrap token object was not checked",
                   "no bootstrap password or token is in the SSO service specs, but the Authentik API did not answer, "
-                  "its certificate did not verify, or it refused the API token")
+                  "its certificate did not verify against the system trust store (if the edge uses an internal or "
+                  "staging CA, set tls.ca_bundle in estate.yml to its bundle), or it refused the API token")
     return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs or in Authentik")
 
 

@@ -58,6 +58,7 @@ SCHEMA: dict[str, Any] = {
     "cloudflare": {"tunnel_source", "account_id", "dns_proxied"},
     "tailscale": {"enabled", "login", "login_server", "hostname", "accept_dns"},
     "ssh": {"tailnet_only"},
+    "tls": {"ca_bundle"},
     "firewall": {"enabled"},
     "public_address": {"ipv4", "ipv6"},
     "private_client_cidrs": None,
@@ -157,6 +158,10 @@ def validate(d: Any) -> list[str]:
         errs.append("ssh.tailnet_only: bool")
     elif ssh.get("tailnet_only") and ts_enabled is not True:
         errs.append("ssh.tailnet_only: requires tailscale.enabled")
+
+    ca = sect("tls").get("ca_bundle", "")
+    if not (isinstance(ca, str) and (ca == "" or (ca.startswith("/") and "\n" not in ca and "\0" not in ca))):
+        errs.append("tls.ca_bundle: an absolute path (the file may be missing now; doctor reports it) or empty")
 
     fw_enabled = sect("firewall").get("enabled", True)
     if not isinstance(fw_enabled, bool):
@@ -261,6 +266,7 @@ def normalize(d: dict) -> dict:
             "accept_dns": ts.get("accept_dns", False),
         },
         "ssh": {"tailnet_only": d.get("ssh", {}).get("tailnet_only", False)},
+        "tls": {"ca_bundle": d.get("tls", {}).get("ca_bundle", "")},
         "firewall": {"enabled": d.get("firewall", {}).get("enabled", True)},
         "public_address": {"ipv4": pa.get("ipv4", ""), "ipv6": pa.get("ipv6", "")},
         "private_client_cidrs": d.get("private_client_cidrs"),
@@ -327,6 +333,8 @@ def dump(s: dict) -> str:
     body = {k: v for k, v in s.items() if not (k == "private_client_cidrs" and v is None)}
     if body.get("framework_ref") is None:
         body.pop("framework_ref", None)
+    if not body.get("tls", {}).get("ca_bundle"):  # unset is not written either
+        body.pop("tls", None)
     if body.get("sso", {}).get("label") == DEFAULT_SSO_LABEL:  # the default is not written, so old files stay as they were
         body["sso"] = {k: v for k, v in body["sso"].items() if k != "label"}
     header = (
