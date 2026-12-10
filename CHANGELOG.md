@@ -3,14 +3,7 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## skstacks-v2.26.46 - 2026-12-10
-
-### Patched images refreshed (#654)
-
-- skpatch run 48144893115: 82 pinned upstream images rebuilt with their fixable OS-package HIGH and
-  CRITICAL CVEs patched, pushed to the skpatched registry and pinned by digest.
-- **Instance action**: none beyond deploying this version; each service picks up its patched image
-  at its next deploy.
+## Unreleased
 
 ### ci: placement check tests assert the lookup path, skred-scan installs hash-pinned
 
@@ -43,6 +36,15 @@ Each entry says what an instance must do, if anything.
   and a certificate it does not know stays SKIP, now with a hint to set the key. `sk-estate validate` accepts a
   path that does not exist yet.
 - **Instance action**: none. Opt in by setting `tls.ca_bundle` in estate.yml if the edge uses an internal CA.
+
+## skstacks-v2.26.46 - 2026-12-10
+
+### Patched images refreshed (#654)
+
+- skpatch run 48144893115: 82 pinned upstream images rebuilt with their fixable OS-package HIGH and
+  CRITICAL CVEs patched, pushed to the skpatched registry and pinned by digest.
+- **Instance action**: none beyond deploying this version; each service picks up its patched image
+  at its next deploy.
 
 ### skfence, skfenceha: rebuild the error-pages image when its source changes
 
