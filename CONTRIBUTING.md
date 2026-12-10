@@ -33,6 +33,29 @@ that is already tagged; after a tag, start a fresh `## Unreleased` on top. The `
 placement` check (`tools/changelog_placement.py`) fails a PR that adds lines anywhere else. Moving
 or deleting old lines is allowed.
 
+To deliberately edit released entries (a reword), a maintainer adds the PR label
+`changelog-edit-released`. The check still runs, prints every hunk it waves through (heading, line
+range, added and removed counts; also in the job summary), and fails anything else. Lines added
+above the first `## ` heading can never be waived; changing that takes a reviewed CI change to the
+script. The label is the only override inside the script, but the workflow and script run from the
+PR head, so a PR that edits them is reviewed as a CI change. Anyone with triage access can apply
+the label.
+
+The label counts only if it was applied after the PR's current head commit was pushed. The script
+takes the push time from this workflow's own `pull_request` runs for the PR's head repository and
+branch (server stamped; commit dates are set by the pusher and not trusted), and also requires the
+label to be newer than the last force-push. After every later push, review the printed hunks and
+re-apply the label (remove it, add it again); until then the check fails with "re-apply it after
+reviewing the printed hunks". Add or remove the label rather than re-running an old run: a re-run
+reuses the labels of the original event.
+
+The same job (`placement`) runs on every PR (it passes at once when CHANGELOG.md is untouched) and
+in the merge queue, where there are no labels, so it looks the PR up and applies the same rules.
+The queue diff against its base must hold no released-section edit unless the PR qualifies. Queue a
+labelled PR alone: the lookup covers only the last PR of a queue group, so PRs batched behind it
+may be ejected. The check is not a required status check until a maintainer adds `placement` to
+branch protection; until then it does not by itself block a merge.
+
 ## Merging: the merge queue
 
 `main` is protected by a merge queue, squash only.
