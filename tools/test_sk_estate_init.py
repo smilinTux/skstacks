@@ -340,9 +340,9 @@ def test_the_instance_matches_the_starter_template(env):
     starter = HERE.parent / "templates/config-repo/starter"
     ex = yaml.safe_load((starter / "estate.yml.example").read_text())
     est = yaml.safe_load((inst / "estate.yml").read_text())
-    assert set(est) == set(ex) - {"private_client_cidrs"}
+    assert set(est) == set(ex) - {"private_client_cidrs", "tls"}  # optional keys: not written when unset
     for key in ex:
-        if key in ("framework_ref", "private_client_cidrs", "vault_password_file"):
+        if key in ("framework_ref", "private_client_cidrs", "vault_password_file", "tls"):
             continue
         assert est[key] == ex[key], key
     sec = kit.decrypt(inst / "secrets.vault.yml")
