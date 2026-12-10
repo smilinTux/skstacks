@@ -37,6 +37,8 @@ Each entry says what an instance must do, if anything.
   - Media stays mounted at `/media` on every release: from 2025.12 through 2026.11 the image
     links `/data/media` to `/media`, so no file moves (README "Authentik release gates").
   - A tag that is not a version (a bare digest pin, `latest`) keeps the old behaviour.
+- `docs/runbooks/sksso-authentik-upgrade.md`: the 2025.12 hop no longer says to mount `/data/media`
+  (the image's own link makes the `/media` mount correct), and role gaps 1 to 3 are marked done.
 - **Instance action**: none for an instance on the default or any release before 2025.10. An
   instance already past 2025.10 on a bare digest pin should pin by tag and digest
   (`server:<version>@sha256:...`) so the gates apply. An instance that set

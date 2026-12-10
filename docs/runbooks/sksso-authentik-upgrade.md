@@ -37,7 +37,7 @@ From the framework default, the path is 15 releases (14 hops):
 | 7 | 2025.6.4 | Helm only (PostgreSQL 17, Redis 8); nothing for Swarm. |
 | 8 | 2025.8.6 | **New task system (Dramatiq).** Drain the old worker; the database must be UTF8; the worker healthcheck changes. |
 | 9 | 2025.10.4 | **Redis no longer used at all.** About 50% more PostgreSQL connections. |
-| 10 | 2025.12.6 | **Files move from `/media` to `/data/media`.** Duplicate group names now fail the migration. Permissions move to roles. |
+| 10 | 2025.12.6 | Storage under `/data` (the image links `/data/media` to `/media`). Duplicate group names now fail the migration. Permissions move to roles. |
 | 11 | 2026.2.7 | SCIM providers with a group filter are deactivated until reviewed. |
 | 12 | 2026.5.9 | Listens on `[::]`; the image drops curl and runit. |
 | 13 | 2026.8.7 | **Forwarded headers trusted only from `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS`.** Base URL setting introduced. Supported. |
@@ -115,30 +115,33 @@ Other changes at this hop:
 
 ### 2025.10: Redis is gone
 
-From this hop on, Authentik never talks to Redis. The role still renders the
-`redis` service and `AUTHENTIK_REDIS__HOST`. Both are harmless (unused) but
-waste a container and a data directory. **Role gap 1** below drops them for
-2025.10 and newer. Expect roughly 50% more PostgreSQL connections (upstream's
+From this hop on, Authentik never talks to Redis. For 2025.10 and newer the
+role no longer renders the `redis` service or `AUTHENTIK_REDIS__HOST`, and the
+deploy removes a leftover `<stack>_redis` service (a stack deploy never removes
+a service that left the compose file). An existing Redis data directory is kept.
+Expect roughly 50% more PostgreSQL connections (upstream's
 estimate); compare `SELECT count(*) FROM pg_stat_activity;` against
 `SHOW max_connections;` after the hop.
 
-### 2025.12: files move to `/data/media`
+### 2025.12: storage under `/data`
 
-Upstream: local storage now expects a mount at `/data`, with the old `/media`
-contents at `/data/media`. Files are served from `/files` instead of `/media`.
-**The role still mounts `/var/data/sksso-<env>/media` at `/media`** (**role gap 2**).
-On 2025.12 and newer, uploaded files (application icons, branding, flow
-backgrounds) may then land inside the container and be lost on the next task
-restart, while the files sksso puts in `media/` (branding packs) are not served.
+Upstream: local storage now lives under `/data`, with the old `/media` contents
+at `/data/media`, and files are served from `/files` instead of `/media`. The
+image itself runs `ln -s /media /data/media` in every release from 2025.12.0
+through 2026.11.0 (`Dockerfile`, later `lifecycle/container/Dockerfile`), so
+what Authentik writes under `/data/media` lands in the role's existing bind
+mount of `/var/data/sksso-<env>/media` at `/media`. Nothing moves and no
+override is needed. The role keeps `/media` on every release; if a future image
+drops that link, the role must follow it.
 
-Before this hop, on any instance already past 2025.12, check where files live:
+To confirm on a running instance:
 
 ```bash
 docker exec <sksso server task> ls -la /data/media /media
 ```
 
-Until the role is fixed, an instance can add the `/data/media` mount through
-its own override, or wait for the role change before taking this hop.
+`/data/media` should be a link to `/media`, and `/media` should hold the
+instance's files (application icons, branding).
 
 Also at this hop:
 
@@ -174,9 +177,11 @@ through `extra_env`.
 - **Base URL is required.** Authentik does not start without one. Before the hop,
   open System, Settings, Base URL in the admin UI. If it is empty, Authentik
   fills it from `AUTHENTIK_WEB__BASE_URL` or the embedded outpost's host;
-  failing both, it will not start. The role does not render
-  `AUTHENTIK_WEB__BASE_URL` yet (**role gap 3**). Set it in the UI, or set
-  `extra_env: {AUTHENTIK_WEB__BASE_URL: "https://<sso host>"}`, before this hop.
+  failing both, it will not start. From 2026.8 the role renders
+  `AUTHENTIK_WEB__BASE_URL=https://<sso host>` (override: `sksso.WEB_BASE_URL`).
+  Authentik reads it only at startup and only to fill an empty stored Base URL:
+  a value already set in the UI wins, and changing `WEB_BASE_URL` later does
+  nothing (edit it in the UI).
 - **Multi-tenancy removed.** sksso never enabled tenants. If extra tenant
   schemas exist, the upgrade stops before migrating until
   `AUTHENTIK_TENANTS__ACKNOWLEDGE_REMOVAL=true` is set. Remove
@@ -199,14 +204,15 @@ through `extra_env`.
 
 ## Role gaps to close before raising the framework default
 
-These are framework changes, each its own PR. They are listed here so the
-version bump can be gated on them:
+These are framework changes. They are listed here so the version bump can be
+gated on them:
 
-1. Drop the `redis` service and `AUTHENTIK_REDIS__*` when the version is 2025.10
-   or newer (or always, once the default is past it).
-2. Mount the media directory at `/data/media` for 2025.12 and newer, and test
-   that branding packs and uploads land there.
-3. Render `AUTHENTIK_WEB__BASE_URL` from the SSO host the role already computes.
+1. Done: no `redis` service or `AUTHENTIK_REDIS__*` for 2025.10 and newer.
+2. Not needed: the image links `/data/media` to `/media` through 2026.11.0, so
+   the existing `/media` mount is correct (see the 2025.12 hop). Recheck when a
+   new release changes the Dockerfile.
+3. Done: `AUTHENTIK_WEB__BASE_URL` from 2026.8, from the SSO host the role
+   already computes, with `sksso.WEB_BASE_URL` as the override.
 4. Make `check-access.py` and the `/admin/version/` readers work on 2026.11,
    with tests against recorded 2026.11 responses.
 5. Then move `authentik_version` to the newest supported release, by digest,
