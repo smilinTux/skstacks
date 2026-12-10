@@ -5,6 +5,17 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skpods: no forced restart on top of a new engine image's rollout
+
+- v1 skpods: the deploy script force-updated `nextcloud` and `cron` 5 s after every
+  `docker stack deploy`. When the stack deploy brings a new engine image, swarm is already
+  replacing the task, and the image's before-starting hook runs `occ upgrade` for a new app
+  version. The forced update replaced that task mid-upgrade and left Nextcloud in maintenance
+  mode (pods-dev 2026-12-10, engine 009090f). The script now hashes each service spec before
+  the stack deploy and forces an update only for a service whose spec the deploy left unchanged,
+  which is the case the forced update exists for (changed bind-mounted config files). Test:
+  `v1/tests/test_skpods_no_force_on_changed_spec.py`.
+
 ### skbackup: restic engine mounts a parent dataset that went from container to file-holding
 
 - With `SRC_RECURSIVE=1` the engine prepares every dataset's directory on a tmpfs, then mounts
