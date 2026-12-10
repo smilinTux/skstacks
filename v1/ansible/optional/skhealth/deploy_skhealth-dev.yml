@@ -120,10 +120,22 @@
       when: skh.remote.hosts | length > 0
       tags: [config]
 
+    - name: Fail loudly when there is no cluster name for the alerts
+      # No literal fallback: alerts used to name a placeholder cluster.
+      assert:
+        that:
+          - (skh.cluster_label | default('', true) or cluster_name | default('')) | string | length > 0
+        fail_msg: >-
+          ERROR: skhealth needs a cluster name for its alerts. Set the
+          inventory host var cluster_name, or skhealth.cluster_label in the
+          skhealth vault file. There is no framework default.
+        quiet: true
+      tags: [config]
+
     - name: Build the runtime config
       set_fact:
         skh_runtime:
-          cluster: "{{ skh.cluster_label | default('', true) or cluster_name | default('cluster') }}"
+          cluster: "{{ skh.cluster_label | default('', true) or cluster_name }}"
           primary: "{{ skh.primary }}"
           confirm_runs: "{{ skh.confirm_runs | int }}"
           realert_hours: "{{ skh.realert_hours | float }}"

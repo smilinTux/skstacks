@@ -13,7 +13,7 @@ SKSTOR = ANSIBLE / "optional/skstor/src/config/skstor/skstor.yml.j2"
 
 
 def render(env_name, **skstor_overrides):
-    skstor = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com"}
+    skstor = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
     skstor.update(skstor_overrides)
     tpl_env = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True)  # ansible's template default
     out = tpl_env.from_string(SKSTOR.read_text()).render(app="skstor", env=env_name, skstor=skstor)

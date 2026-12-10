@@ -14,7 +14,7 @@ cloudflare_api_token = "CHANGEME_CF_API_TOKEN"
 cloudflare_zone_id   = "CHANGEME_CF_ZONE_ID"
 
 # ── Cluster ───────────────────────────────────────────────────────────────────
-cluster_name   = "skstack01"
+cluster_name   = "cluster1"
 env            = "prod"
 domain         = "CHANGEME_DOMAIN"
 public_ip      = "CHANGEME_YOUR_PUBLIC_IP"   # NAT entry or public IP for DNS A record

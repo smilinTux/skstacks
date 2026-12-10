@@ -10,7 +10,7 @@ from skred.scope import ScopeGuard, OutOfScopeError
 @pytest.fixture
 def guard():
     return ScopeGuard(
-        domains=["skworld.io", "example.org", "skstack01.example.org"],
+        domains=["skworld.io", "example.org", "cluster1.example.org"],
         cidrs=["192.168.100.0/24", "127.0.0.0/8", "10.0.0.0/8"],
         roots=["/tmp/skstacks-build"],
     )
@@ -18,7 +18,7 @@ def guard():
 
 def test_own_domain_and_subdomains_are_in_scope(guard):
     assert guard.is_allowed("skwire.skworld.io")
-    assert guard.is_allowed("https://skgit.skstack01.example.org/x")
+    assert guard.is_allowed("https://skgit.cluster1.example.org/x")
     assert guard.is_allowed("example.org")
 
 

@@ -33,7 +33,7 @@ password/inventory) for the other environments.
 
 ```yaml
 skwhoami:
-  CLUSTERNAME: "skstack01"
+  CLUSTERNAME: "cluster1"
   DOMAIN: "example.com"
   whoami_version: "v1.12.0"   # pinned tag; never :latest
   # optional: per-router Traefik middlewares, keyed by service name.

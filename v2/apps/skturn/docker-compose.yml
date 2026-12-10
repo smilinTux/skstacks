@@ -8,7 +8,7 @@
 # Required (NOT in git):
 #   docker secret  coturn_static_auth_secret  = the EXISTING skhub.turn_secret
 #                  (shared by Nextcloud Talk + netbird — DO NOT regenerate)
-#   env TURN_REALM = cluster domain, e.g. skstack01.example.com
+#   env TURN_REALM = cluster domain, e.g. cluster1.example.com
 #   volume skturn-certs = turns TLS cert/key (ACME DNS-01)
 services:
   coturn:

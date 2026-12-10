@@ -23,7 +23,7 @@ ANSIBLE = pathlib.Path(__file__).resolve().parents[1] / "ansible"
 SKHUB_ENV = ANSIBLE / "optional/skhub/src/config/skhub/skhub.env.j2"
 
 BASE_VARS = {
-    "CLUSTERNAME": "skstack01",
+    "CLUSTERNAME": "cluster1",
     "DOMAIN": "example.com",
     "nextcloud_admin_user": "admin",
     "nextcloud_admin_password": "x",

@@ -26,14 +26,14 @@ def render(path, **ctx):
 
 
 def _skhub_doc(**skhub_overrides):
-    skhub = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com"}
+    skhub = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
     skhub.update(skhub_overrides)
     out = render(SKHUB, env="prod", skhub=skhub)
     return yaml.safe_load(out)
 
 
 def _skdash_doc(**skdash_overrides):
-    skdash = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com"}
+    skdash = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
     skdash.update(skdash_overrides)
     out = render(SKDASH, app="skdash", env="prod", skdash=skdash)
     return yaml.safe_load(out)

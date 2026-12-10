@@ -53,7 +53,7 @@ password/inventory) for the other environments.
 
 ```yaml
 skport:
-  CLUSTERNAME: "skstack01"
+  CLUSTERNAME: "cluster1"
   DOMAIN: "example.com"
   portainer_version: "2.45.4"   # exact Portainer CE LTS release (may carry @sha256:...); never a moving tag
   TZ: "America/New_York"

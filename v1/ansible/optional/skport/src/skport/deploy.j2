@@ -79,7 +79,7 @@ for _ in $(seq 1 36); do
 done
 if [[ "$REPLICAS" == "1/1" ]]; then
     echo -e "${GREEN}${STACK_NAME} Portainer is healthy and running!${NC}"
-    echo -e "${GREEN}UI: https://skport{% if env != 'prod' %}-{{ env }}{% endif %}.${CLUSTERNAME:-skstack01}.${DOMAIN:-example.com}${NC}"
+    echo -e "${GREEN}UI: https://skport{% if env != 'prod' %}-{{ env }}{% endif %}.${CLUSTERNAME:-{{ skport.CLUSTERNAME | default(cluster_name) }}}.${DOMAIN:-{{ skport.DOMAIN | default(domain) }}}${NC}"
     echo -e "${YELLOW}First visit within 5 minutes creates the admin account (no default password is set).${NC}"
 else
     echo -e "${RED}${STACK_NAME} Portainer health check: ${REPLICAS}${NC}"

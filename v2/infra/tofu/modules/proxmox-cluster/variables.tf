@@ -28,7 +28,7 @@ variable "proxmox_ssh_user" {
 }
 
 variable "cluster_name" {
-  description = "Short cluster identifier, e.g. 'skstack01'."
+  description = "Short cluster identifier, e.g. 'cluster1'."
   type        = string
 }
 

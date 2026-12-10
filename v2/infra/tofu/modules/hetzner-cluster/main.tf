@@ -6,7 +6,7 @@
 # Usage:
 #   module "cluster" {
 #     source       = "../../modules/hetzner-cluster"
-#     cluster_name = "skstack01"
+#     cluster_name = "cluster1"
 #     env          = "prod"
 #     hcloud_token = var.hcloud_token
 #

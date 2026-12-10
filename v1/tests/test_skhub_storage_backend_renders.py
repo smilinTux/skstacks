@@ -16,7 +16,7 @@ SKHUB_COMPOSE = ANSIBLE / "optional/skhub/src/config/skhub/skhub.yml.j2"
 SKHUB_ENV = ANSIBLE / "optional/skhub/src/config/skhub/skhub.env.j2"
 
 BASE_VARS = {
-    "CLUSTERNAME": "skstack01",
+    "CLUSTERNAME": "cluster1",
     "DOMAIN": "example.com",
     "nextcloud_admin_user": "admin",
     "nextcloud_admin_password": "x",

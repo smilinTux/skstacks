@@ -26,7 +26,7 @@ PLAYBOOKS = {
 }
 
 BASE_VARS = {
-    "CLUSTERNAME": "skstack01",
+    "CLUSTERNAME": "cluster1",
     "DOMAIN": "example.com",
 }
 

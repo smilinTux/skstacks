@@ -17,7 +17,7 @@ SKHUB = pathlib.Path(__file__).resolve().parents[1] / "ansible/optional/skhub/sr
 COMPOSE = SKHUB / "skhub.yml.j2"
 TALK_ENV = SKHUB / "talk-hpb.env.j2"
 NC_ENV = SKHUB / "skhub.env.j2"
-BASE_VARS = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com", "enable_talk_hpb": True}
+BASE_VARS = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com", "enable_talk_hpb": True}
 
 
 def _env():

@@ -55,17 +55,33 @@
       tags:
         - networks
 
+    - name: Fail loudly when the cluster name or domain is not set
+      # No literal fallback: with neither the inventory host vars nor the
+      # skorch vault keys set, the public URLs used to render under a
+      # placeholder cluster and domain instead of failing the deploy.
+      assert:
+        that:
+          - (cluster_name | default((skorch | default({})).CLUSTERNAME | default(''))) | string | length > 0
+          - (domain | default((skorch | default({})).DOMAIN | default(''))) | string | length > 0
+        fail_msg: >-
+          ERROR: skorch needs a cluster name and a domain. Set the inventory host
+          vars cluster_name and domain, or skorch.CLUSTERNAME and skorch.DOMAIN in
+          the skorch vault file. There is no framework default.
+        quiet: true
+      tags:
+        - always
+
     - name: Set skorch default variables
       set_fact:
         skorch_cfg: "{{ skorch_defaults | combine(skorch | default({}), recursive=True) }}"
       vars:
         skorch_defaults:
-          N8N_HOST: "skorch-staging.{{ cluster_name | default(skorch.CLUSTERNAME | default('cluster1')) }}.{{ domain | default(skorch.DOMAIN | default('example.com')) }}"
+          N8N_HOST: "skorch-staging.{{ cluster_name | default(skorch.CLUSTERNAME) }}.{{ domain | default(skorch.DOMAIN) }}"
           N8N_PROTOCOL: "https"
           N8N_PORT: "5678"
           POSTGRES_DB: "skorch_db"
           POSTGRES_USER: "skorch_user"
-          WEBHOOK_URL: "https://skorch-staging.{{ cluster_name | default(skorch.CLUSTERNAME | default('cluster1')) }}.{{ domain | default(skorch.DOMAIN | default('example.com')) }}/"
+          WEBHOOK_URL: "https://skorch-staging.{{ cluster_name | default(skorch.CLUSTERNAME) }}.{{ domain | default(skorch.DOMAIN) }}/"
           N8N_RUNNERS_ENABLED: "true"
           N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE: "true"
           N8N_REINSTALL_MISSING_PACKAGES: "true"

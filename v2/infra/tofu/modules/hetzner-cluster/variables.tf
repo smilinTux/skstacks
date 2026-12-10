@@ -5,7 +5,7 @@ variable "hcloud_token" {
 }
 
 variable "cluster_name" {
-  description = "Short cluster identifier, e.g. 'skstack01'. Used as resource name prefix."
+  description = "Short cluster identifier, e.g. 'cluster1'. Used as resource name prefix."
   type        = string
 }
 

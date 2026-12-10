@@ -146,7 +146,7 @@ for _ in $(seq 1 36); do
 done
 if [[ "$REPLICAS" == "1/1" ]]; then
     echo -e "${GREEN}✅ ${STACK_NAME} is healthy and running!${NC}"
-    echo -e "${GREEN}🌐 Access at: https://sksync{% if env == 'staging' %}-staging{% elif env == 'dev' %}-dev{% endif %}.${CLUSTERNAME:-cluster1}.${DOMAIN:-example.com}${NC}"
+    echo -e "${GREEN}🌐 Access at: https://sksync{% if env == 'staging' %}-staging{% elif env == 'dev' %}-dev{% endif %}.${CLUSTERNAME:-{{ sksync.CLUSTERNAME | default(cluster_name) }}}.${DOMAIN:-{{ sksync.DOMAIN | default(domain) }}}${NC}"
 else
     echo -e "${RED}⚠️  ${STACK_NAME} health check: ${REPLICAS}${NC}"
     echo -e "${YELLOW}📋 Recent logs:${NC}"
