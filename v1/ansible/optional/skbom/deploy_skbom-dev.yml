@@ -183,15 +183,20 @@
         quiet: true
       tags: [config]
 
+    # Facts, not task vars: the template walker in the test suite renders
+    # every task's `vars:` block itself and cannot evaluate these.
+    - name: Read the Dependency-Track version from the apiserver image tag
+      set_fact:
+        _skb_tag: "{{ (skb_apiserver_image.split('@')[0].split('/')[-1] ~ ':').split(':')[1] }}"
+        _skb_extra_alpine: "{{ (skbom.EXTRA_ENV | default({}, true)).keys() | select('match', '^ALPINE_') | list }}"
+    - name: Read the Dependency-Track major from the tag
+      set_fact:
+        _skb_tag_major: "{{ (_skb_tag | regex_findall('(?:^|[^0-9.])v?([0-9]+)[.][0-9]+[.][0-9]+') + ['']) | first }}"
     - name: Refuse a Dependency-Track major that does not match its image or database
       # DTRACK_MAJOR picks the config dialect (ALPINE_* for 4, DT_* for 5) and
       # the database. A 5.x image on the v4 database (or a 4.x image on the v5
       # one) would either fail to start or, worse, let v5 seed the database the
       # migrator must load into. A tag with no version in it passes.
-      vars:
-        _skb_tag: "{{ (skb_apiserver_image.split('@')[0].split('/')[-1] ~ ':').split(':')[1] }}"
-        _skb_tag_major: "{{ (_skb_tag | regex_findall('(?:^|[^0-9.])v?([0-9]+)[.][0-9]+[.][0-9]+') + ['']) | first }}"
-        _skb_extra_alpine: "{{ (skbom.EXTRA_ENV | default({}, true)).keys() | select('match', '^ALPINE_') | list }}"
       assert:
         that:
           - skb_major in ['4', '5']
