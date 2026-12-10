@@ -422,21 +422,57 @@ address as `ClientHost`; `cscli decisions add --ip <that address>
 
 ## CrowdSec image
 
-The default image is `crowdsecurity/crowdsec:v1.8.2`, pinned by its multi-arch
-index digest (it was `v1.6.11` until v2.26.40). `CROWDSEC_IMAGE` overrides it. The
-1.6 to 1.8 upgrade needs no instance change here:
+The default image is `crowdsecurity/crowdsec:v1.8.3`, pinned by its multi-arch
+index digest (it was `v1.8.2` until this release and `v1.6.11` until v2.26.40).
+`CROWDSEC_IMAGE` overrides it.
 
-- LAPI migrates its SQLite schema on the first start of the new image. Back up
-  the db (`CROWDSEC_DB_PATH`) first: a rollback to 1.6.x on a migrated db is not
-  tested, so restore that copy along with pinning the old image.
-- Since 1.7 the container refuses to start without a volume on
+**Minimum version 1.7.8.** 1.7.8 fixes CVE-2026-44981 (LAPI: unbounded gzip
+decompression, a denial of service) and CVE-2026-44982 (AppSec silently drops the
+body of chunked and HTTP/2 requests, so body rules never see it). 1.8.0 adds caps on
+the HTTP and kubernetes-audit acquisition bodies, and 1.8.3 fixes two WAF bypasses
+and an authentication bypass in the HTTP datasource. The deploy refuses a
+`CROWDSEC_IMAGE` whose tag names a version older than 1.7.8 (a tag with no version,
+such as a bare digest, cannot be checked and passes). To deploy an old image anyway,
+for one run while you plan the upgrade, set `CROWDSEC_ALLOW_VULNERABLE_IMAGE: true`
+and remove it again afterwards.
+
+### Upgrading from 1.6.x
+
+An instance that pins 1.6.x in its vault keeps running it after a framework repin:
+the override wins. Drop the override (or pin 1.8.3) and plan the deploy:
+
+- **LAPI database.** LAPI migrates its SQLite schema on the first start of the new
+  image, and the migration is one-way. Back up the db (`CROWDSEC_DB_PATH`) while
+  crowdsec is stopped or right before the deploy. A rollback is the old image AND
+  that copy; a 1.6.x LAPI on a migrated db is not tested.
+- **One running task.** crowdsec is one stop-first replica on purpose: two LAPI
+  processes on one SQLite db corrupt it. Do not scale it, and do not change the
+  update order for the upgrade. Expect a short LAPI gap while the task restarts and
+  migrates; plugin mode keeps serving its last decision list meanwhile (fail-open with
+  the default `BOUNCER_UPDATE_MAX_FAILURE: -1`), while the forwardauth bouncer fails
+  closed (403 on protected routers) until LAPI answers again. Upgrade in a quiet
+  window if you still run forwardauth.
+- **Local-disk db (`DATA_NODE`).** With the db on local disk the new task must land
+  on `DATA_NODE` again, which the placement constraint guarantees. Take the backup on
+  that node.
+- **Data volume.** Since 1.7 the container refuses to start without a volume on
   `/var/lib/crowdsec/data/`; sksec always bind-mounts it (`CROWDSEC_DB_PATH`).
-- 1.7 removed `cscli dashboard` (the Metabase dashboard), which sksec never used.
-  The `cscli` commands the deploy runs (`lapi status`, `allowlists`, `bouncers`)
-  are unchanged.
+- **Bouncers.** No bouncer change is needed. The Traefik plugin (vendored v1.8.2,
+  `BOUNCER_MODE: plugin`) and the forwardauth bouncer (`fbonalair 0.5.0`) use the
+  LAPI v1 decisions API, which 1.7 and 1.8 keep. 1.7.8 streams decisions with chunked
+  transfer by default, which both read. Registered bouncer keys live in the db and
+  survive the migration; `cscli bouncers list` should show the same bouncers after.
+- **AppSec.** With `APPSEC_ENABLED`, 1.7.8 enforces a request body size limit in
+  crowdsec itself as well. `APPSEC_BODY_LIMIT` (plugin side, above) is unchanged;
+  after the upgrade, check that a large upload through an AppSec-protected router
+  still passes.
+- **Removed in 1.7:** `cscli dashboard` (the Metabase dashboard), which sksec never
+  used. The `cscli` commands the deploy runs (`lapi status`, `allowlists`,
+  `bouncers`) are unchanged.
 
-crowdsec stays one stop-first replica, so the update briefly stops LAPI; plugin
-mode keeps serving the last decision list meanwhile (fail-open by default).
+Verify after the deploy: `cscli version` in the crowdsec container, `cscli lapi
+status`, `cscli bouncers list` (last pull within a minute), and one `cscli decisions
+add --ip <a test address> --duration 2m` that turns into a 403 at the edge.
 
 ## Required instance vars (vault)
 
@@ -480,7 +516,8 @@ sksec:
   LAPI_ALLOWLIST_ENABLED: true   # sync ALLOWLIST_CIDRS into a LAPI allowlist (all decisions, CAPI too)
   LAPI_ALLOWLIST_NAME: "sksec-operator"  # the LAPI allowlist the deploy owns
   LAPI_WAIT_SECONDS: 300         # wait for the crowdsec task and LAPI before failing
-  CROWDSEC_IMAGE: ""             # default crowdsecurity/crowdsec:v1.8.2@sha256:65b749... (pin another here)
+  CROWDSEC_IMAGE: ""             # default crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8... (pin another here, 1.7.8 or newer)
+  CROWDSEC_ALLOW_VULNERABLE_IMAGE: false  # true only to deploy a CROWDSEC_IMAGE older than 1.7.8 for one run
   BOUNCER_MODE: plugin           # plugin (Traefik local plugin) | forwardauth (old container, one release); see "Bouncer mode"
   BOUNCER_UPDATE_INTERVAL_SECONDS: 60  # plugin: seconds between LAPI decision pulls
   BOUNCER_UPDATE_MAX_FAILURE: -1  # plugin: -1 (default) never refuses on LAPI failure; N = refuse every request after N failed pulls

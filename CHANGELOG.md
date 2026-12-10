@@ -69,6 +69,25 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none (documentation). Read the runbook before any Authentik version change;
   an instance on 2026.8.x needs only the 2026.11 hop.
 
+### sksec: CrowdSec 1.8.3 by default, and a deploy guard against images older than 1.7.8
+
+- Default `CROWDSEC_IMAGE` is now `crowdsecurity/crowdsec:v1.8.3`, pinned by its multi-arch index
+  digest (`sha256:37c8e812...`). 1.8.3 fixes two WAF (AppSec) bypasses and an authentication bypass
+  in the HTTP datasource. The skpatched variant of 1.8.2 drops out of the swap until the next
+  skpatch run builds one for 1.8.3.
+- New deploy guard in `deploy_sksec-<env>.yml`: a `CROWDSEC_IMAGE` override whose tag names a
+  version older than 1.7.8 is refused. 1.7.8 fixes CVE-2026-44981 (LAPI gzip decompression DoS) and
+  CVE-2026-44982 (AppSec drops chunked and HTTP/2 request bodies). A tag with no version (a bare
+  digest) passes. `CROWDSEC_ALLOW_VULNERABLE_IMAGE: true` lets one deploy through on purpose.
+- sksec README: "Upgrading from 1.6.x" (one-way LAPI db migration and how to back it up, the one
+  stop-first replica rule, local-disk db on `DATA_NODE`, bouncer compatibility for the plugin and
+  forwardauth, AppSec body limit, what to verify). The v1 service catalog row said crowdsec
+  `v1.6.11`; it now names the actual default.
+- **Instance action**: an instance that pins `CROWDSEC_IMAGE` to 1.6.x in its vault will fail the
+  sksec deploy at this version until it drops the override (taking 1.8.3) or pins 1.7.8 or newer.
+  Back up `CROWDSEC_DB_PATH` before that deploy (README "Upgrading from 1.6.x"). Instances on the
+  default need nothing beyond the deploy.
+
 ### docs: starter limits list the SSO server and worker uid
 
 - `docs/starter-estate/QUICKSTART.md` and `DESIGN.md`: the known limits now say the SSO server and

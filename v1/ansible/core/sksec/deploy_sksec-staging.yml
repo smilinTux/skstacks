@@ -99,6 +99,27 @@
           (not 0.0.0.0/0 or ::/0, which would switch the bouncer off).
         quiet: true
 
+    # CrowdSec before 1.7.8 misses CVE-2026-44981 (LAPI gzip bomb DoS) and
+    # CVE-2026-44982 (AppSec drops chunked and HTTP/2 request bodies). Refuse
+    # an override that old; a tag with no version in it cannot be checked and
+    # passes. CROWDSEC_ALLOW_VULNERABLE_IMAGE is the deliberate, temporary way
+    # past it (README "CrowdSec image").
+    - name: Refuse a CROWDSEC_IMAGE older than 1.7.8
+      vars:
+        _sksec_cs_tag: "{{ ((sksec.CROWDSEC_IMAGE | default('', true) | string).split('@')[0].split('/')[-1] ~ ':').split(':')[1] }}"
+        _sksec_cs_ver: "{{ (_sksec_cs_tag | regex_findall('(?:^|[^0-9.])v?([0-9]+[.][0-9]+[.][0-9]+)(?![0-9])') + ['']) | first }}"
+      assert:
+        that:
+          - (sksec.CROWDSEC_ALLOW_VULNERABLE_IMAGE | default(false) | string | lower) in ['true', 'false', 'yes', 'no']
+          - _sksec_cs_ver == '' or _sksec_cs_ver is version('1.7.8', '>=') or (sksec.CROWDSEC_ALLOW_VULNERABLE_IMAGE | default(false) | bool)
+        fail_msg: >-
+          ERROR: sksec.CROWDSEC_IMAGE pins CrowdSec {{ _sksec_cs_ver }}, older than
+          1.7.8, which fixes CVE-2026-44981 and CVE-2026-44982. Unset it to take the
+          framework default, or pin 1.7.8 or newer (back up CROWDSEC_DB_PATH first:
+          LAPI migrates its db on the first start). To deploy the old image anyway
+          for one run, set sksec.CROWDSEC_ALLOW_VULNERABLE_IMAGE: true.
+        quiet: true
+
     # sksec.APPSEC_ENABLED: the CrowdSec AppSec (WAF) component, which the
     # Traefik bouncer plugin calls on every request (README "AppSec (WAF)").
     # The forwardauth container has no AppSec support, so it needs plugin mode.
