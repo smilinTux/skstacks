@@ -239,7 +239,8 @@ def main(argv, api=None):
                 state = label_is_fresh(api or github_api, pr,
                                        os.environ.get("CHANGELOG_EVENT_HEAD_SHA", ""))
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
-                # urllib's URLError/HTTPError are OSErrors; IncompleteRead is an HTTPException. Fail closed with a one-line reason.
+                # urllib's URLError/HTTPError are OSErrors; IncompleteRead is an HTTPException.
+                # Fail closed with a one-line reason.
                 print(f"{LABEL}: label lookup failed ({type(exc).__name__}); treating it as absent",
                       file=sys.stderr)
                 state = "absent"

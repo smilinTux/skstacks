@@ -14,12 +14,13 @@ Each entry says what an instance must do, if anything.
 - `tools/changelog_placement.py`: the label lookup also catches `http.client.HTTPException`
   (IncompleteRead and friends), so a truncated response fails closed with the one-line reason
   instead of a traceback. Test added.
-- `.github/workflows/skred-scan.yml`: the branding test's dependencies, installed in the job that
-  holds the estate secret, now come from `.github/requirements/branding-test.txt` with
-  `pip install --require-hashes --no-deps` (pytest 9.0.3, PyYAML 6.0.3 and their transitive
-  dependencies, each hash-pinned for Python 3.12 on x86_64 Linux, wheels only). semgrep is pinned to
-  `1.187.0` by version only: its tree is about 65 packages with platform-specific wheels, so a hash
-  lock was not done.
+- `.github/workflows/skred-scan.yml`: the branding test, in the job that holds the estate secret,
+  now runs from its own venv (`$RUNNER_TEMP/branding-venv`, `python -I`), installed with
+  `pip install --require-hashes --no-deps -r .github/requirements/branding-test.txt` (pytest 9.0.3,
+  PyYAML 6.0.3 and their transitive dependencies, hash-pinned for Python 3.12 on x86_64 Linux,
+  wheels only). The scanner packages no longer share site-packages with the secret step. semgrep is
+  pinned to `1.187.0` by version only, not hashes: its tree is about 65 packages with
+  platform-specific wheels. It is therefore not hash-verified, but it is outside the test's venv.
 - **Instance action**: none.
 
 ### skfence, skfenceha: rebuild the error-pages image when its source changes
