@@ -42,7 +42,7 @@ services:
     # them equal). Runs as uid 1000 (no root entrypoint step), so the data
     # directory below is chowned to 1000:1000 by the deploy, not by the
     # container.
-    image: {{ skbom.APISERVER_IMAGE | default('dependencytrack/apiserver:4.14.8@sha256:1880087588c1e52758a944fc798d20c9c2a8357a8bfc99ed2241653de0fade3b', true) }}
+    image: {{ skbom.APISERVER_IMAGE | default(('dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535' if skb_major | default('4') == '5' else 'dependencytrack/apiserver:4.14.8@sha256:1880087588c1e52758a944fc798d20c9c2a8357a8bfc99ed2241653de0fade3b'), true) }}
     env_file: /var/data/config/skbom-{{ env }}/apiserver.env
     volumes:
       - {{ skb_apiserver_data_path }}:/data
@@ -52,7 +52,13 @@ services:
     # The apiserver image ships curl (Debian trixie base), unlike the thin
     # images that burned sksec-web; no Node one-liner needed here.
     healthcheck:
+{% if skb_major | default('4') == '5' %}
+      # 5.x serves health and metrics on its management port 9000 (never
+      # routed), and the image's own check uses wget; this is that check.
+      test: ["CMD-SHELL", "wget -q -Y off -T 3 -O /dev/null http://127.0.0.1:9000/health || exit 1"]
+{% else %}
       test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/health || exit 1"]
+{% endif %}
       interval: {{ hc_interval }}
       timeout: {{ hc_timeout }}
       retries: {{ hc_retries }}
@@ -104,14 +110,19 @@ services:
         - "traefik.http.routers.{{ skb_router }}-api.middlewares={{ skb_middlewares }}"
         - "traefik.http.routers.{{ skb_router }}-api.service={{ skb_router }}-api"
         - "traefik.http.services.{{ skb_router }}-api.loadbalancer.server.port=8080"
+{% if skb_major | default('4') == '5' %}
+        - "traefik.http.services.{{ skb_router }}-api.loadbalancer.healthcheck.path=/health/ready"
+        - "traefik.http.services.{{ skb_router }}-api.loadbalancer.healthcheck.port=9000"
+{% else %}
         - "traefik.http.services.{{ skb_router }}-api.loadbalancer.healthcheck.path=/health"
+{% endif %}
         - "traefik.http.services.{{ skb_router }}-api.loadbalancer.healthcheck.interval=30s"
         - "traefik.http.services.{{ skb_router }}-api.loadbalancer.healthcheck.timeout=10s"
 
   frontend:
     # Default = skb_default_frontend_image in the playbook. Stateless SPA:
     # no volume. Runs as uid 101 (nginx); ships curl and wget both.
-    image: {{ skbom.FRONTEND_IMAGE | default('dependencytrack/frontend:4.14.8@sha256:9fc409ebb44f325ba7902b082fc06b53196e6be698f3a5b5c470d3a686c5a1db', true) }}
+    image: {{ skbom.FRONTEND_IMAGE | default(('dependencytrack/frontend:5.2.3@sha256:14520c3742eecb1cb20d76824468264db56c40ead217445ac57a558c68b2d2a3' if skb_major | default('4') == '5' else 'dependencytrack/frontend:4.14.8@sha256:9fc409ebb44f325ba7902b082fc06b53196e6be698f3a5b5c470d3a686c5a1db'), true) }}
     env_file: /var/data/config/skbom-{{ env }}/frontend.env
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]

@@ -55,6 +55,11 @@
     # sees the pins; test_skbom_render.py keeps the two equal.
     skb_default_apiserver_image: "dependencytrack/apiserver:4.14.8@sha256:1880087588c1e52758a944fc798d20c9c2a8357a8bfc99ed2241653de0fade3b"
     skb_default_frontend_image: "dependencytrack/frontend:4.14.8@sha256:9fc409ebb44f325ba7902b082fc06b53196e6be698f3a5b5c470d3a686c5a1db"
+    # Dependency-Track 5.x (skbom.DTRACK_MAJOR: 5): opt-in, and only after
+    # the offline v4 migration (MIGRATING-TO-V5.md). Same image names, new
+    # major line; the v4 database is never pointed at a 5.x image.
+    skb_default_apiserver_image_v5: "dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535"
+    skb_default_frontend_image_v5: "dependencytrack/frontend:5.2.3@sha256:14520c3742eecb1cb20d76824468264db56c40ead217445ac57a558c68b2d2a3"
     skb_default_pg_image: "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
     skb_default_pg_backup_image: "postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1"
     # Ecosystems the OSV source mirrors (google.osv.enabled). Covers what Trivy
@@ -81,8 +86,12 @@
     - name: Resolve the skbom settings
       set_fact:
         skb_base_domain: "{{ skbom.DOMAIN | default(domain) if skbom.CLOUDFLARED | default(false) | bool else (skbom.CLUSTERNAME | default(cluster_name)) ~ '.' ~ (skbom.DOMAIN | default(domain)) }}"
-        skb_apiserver_image: "{{ skbom.APISERVER_IMAGE | default(skb_default_apiserver_image, true) }}"
-        skb_frontend_image: "{{ skbom.FRONTEND_IMAGE | default(skb_default_frontend_image, true) }}"
+        skb_major: "{{ skbom.DTRACK_MAJOR | default(4, true) | string }}"
+        skb_apiserver_image: "{{ skbom.APISERVER_IMAGE | default(skb_default_apiserver_image_v5 if (skbom.DTRACK_MAJOR | default(4, true) | string) == '5' else skb_default_apiserver_image, true) }}"
+        skb_frontend_image: "{{ skbom.FRONTEND_IMAGE | default(skb_default_frontend_image_v5 if (skbom.DTRACK_MAJOR | default(4, true) | string) == '5' else skb_default_frontend_image, true) }}"
+        # v5 lives in its OWN database next to the v4 one (the v4 migrator
+        # reads v4 and writes v5; v4's database stays untouched for rollback).
+        skb_db_name: "{{ (skbom.DB_NAME_V5 | default('dtrack5', true)) if (skbom.DTRACK_MAJOR | default(4, true) | string) == '5' else (skbom.DB_NAME | default('dtrack', true)) }}"
         skb_pg_image: "{{ skbom.POSTGRES_IMAGE | default(skb_default_pg_image, true) }}"
         skb_pg_backup_image: "{{ skbom.POSTGRES_BACKUP_IMAGE | default(skb_default_pg_backup_image, true) }}"
         skb_apiserver_data_path: "{{ skbom.APISERVER_DATA_PATH | default('/var/data/' + app + '-' + env + '/apiserver-data', true) }}"
@@ -171,6 +180,31 @@
           and HOSTNAME (or CLUSTERNAME/DOMAIN) must be a plain host name.
           APISERVER_IMAGE is {{ skb_apiserver_image }}, FRONTEND_IMAGE is
           {{ skb_frontend_image }}, host is {{ skb_host }}.
+        quiet: true
+      tags: [config]
+
+    - name: Refuse a Dependency-Track major that does not match its image or database
+      # DTRACK_MAJOR picks the config dialect (ALPINE_* for 4, DT_* for 5) and
+      # the database. A 5.x image on the v4 database (or a 4.x image on the v5
+      # one) would either fail to start or, worse, let v5 seed the database the
+      # migrator must load into. A tag with no version in it passes.
+      vars:
+        _skb_tag: "{{ (skb_apiserver_image.split('@')[0].split('/')[-1] ~ ':').split(':')[1] }}"
+        _skb_tag_major: "{{ (_skb_tag | regex_findall('(?:^|[^0-9.])v?([0-9]+)[.][0-9]+[.][0-9]+') + ['']) | first }}"
+        _skb_extra_alpine: "{{ (skbom.EXTRA_ENV | default({}, true)).keys() | select('match', '^ALPINE_') | list }}"
+      assert:
+        that:
+          - skb_major in ['4', '5']
+          - _skb_tag_major == '' or _skb_tag_major == skb_major
+          - skb_major == '4' or (skbom.V5_DATABASE | default('', true) | string) in ['migrated', 'fresh']
+          - skb_major == '4' or skb_db_name != (skbom.DB_NAME | default('dtrack', true) | string)
+          - skb_major == '4' or _skb_extra_alpine | length == 0
+        fail_msg: >-
+          ERROR: skbom.DTRACK_MAJOR must be 4 or 5 (got {{ skb_major }}) and match
+          the apiserver image ({{ skb_apiserver_image }}). DTRACK_MAJOR 5 also needs
+          V5_DATABASE set to migrated (the v4 migrator has loaded DB_NAME_V5) or fresh
+          (a new install), a DB_NAME_V5 different from DB_NAME, and no ALPINE_* keys in
+          EXTRA_ENV (v5 ignores them; use the DT_* names). See MIGRATING-TO-V5.md.
         quiet: true
       tags: [config]
 
@@ -372,7 +406,9 @@
           tags:
             - deploy
             - osv
-      when: skb_osv_on | bool
+      # v4 only: osv_enable.py drives the v4 config properties. On 5.x the OSV
+      # source is set in the UI after the migration (MIGRATING-TO-V5.md).
+      when: skb_osv_on | bool and skb_major == '4'
       tags:
         - deploy
         - osv
