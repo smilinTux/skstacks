@@ -8,7 +8,8 @@ Datasets are directories. `zfs snapshot DS@N` copies the dataset's tree
 (minus .zfs) to <mountpoint>/.zfs/snapshot/N, so a snapshot is frozen like a
 real one. Snapshot creation time is $FAKEZFS_NOW when set (to age a snapshot
 on purpose), else now. `mount -t zfs -o ro DS@N DIR` makes DIR a symlink to
-that snapshot directory. Stacked mounts and tmpfs directory scaffolding are also modeled; mkdir
+that snapshot directory; like mount.zfs it refuses a directory that is not
+empty. Stacked mounts and tmpfs directory scaffolding are also modeled; mkdir
 refuses new directories in a read-only snapshot. Only engine flag shapes are
 supported; anything else exits 2 so a new call shape fails loudly."""
 import json
@@ -76,10 +77,14 @@ def zfs(args):
             src = Path(st['datasets'][ds])
             dst = snapdir(st, snap)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            children = [Path(m) for d,m in st['datasets'].items() if d.startswith(ds+'/') and Path(m).is_relative_to(src)]
+            nested = {d: Path(m) for d,m in st['datasets'].items() if d.startswith(ds+'/') and Path(m).is_relative_to(src)}
+            children = list(nested.values())
             shutil.copytree(src, dst, symlinks=True, ignore=lambda d,n: [x for x in n if x == '.zfs' or Path(d)/x in children])
-            for child in children:
-                (dst/child.relative_to(src)).mkdir(parents=True, exist_ok=True)
+            # Only a direct child's mountpoint directory lives in this dataset; a
+            # grandchild's lives in its own parent's dataset.
+            for d, child in nested.items():
+                if not any(d.startswith(o+'/') for o in nested if o != d):
+                    (dst/child.relative_to(src)).mkdir(parents=True, exist_ok=True)
             st.setdefault('events', []).append(['snapshot', snap])
             st['snaps'][snap] = created
         st.setdefault('snapshot_calls', []).append(rest)
@@ -182,6 +187,10 @@ def mount(args):
     m = Path(mnt)
     if not m.is_dir():
         die('fakezfs: mount directory missing')
+    if fs == 'zfs' and any(m.iterdir()):
+        # mount.zfs refuses to mount over anything (OpenZFS overlay=off).
+        die(f"filesystem '{source}' cannot be mounted at '{m}' due to "
+            "canonicalization error: zfs_mount_at() failed: directory is not empty")
     if overlay:
         stash = STATE.parent/'mount-stash'/uuid.uuid4().hex
         stash.parent.mkdir(exist_ok=True)

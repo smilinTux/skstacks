@@ -199,3 +199,61 @@ def test_initial_mount_status_error_refuses_mount_assembly(tmp_path):
     assert proc.returncode == 1 and 'cannot inspect mount' in proc.stderr
     state = json.loads(host.zstate.read_text())
     assert not any(e[0] == 'mount' for e in state['events']) and not state['snaps']
+
+
+@needs_restic
+def test_parent_that_was_a_container_gains_files(tmp_path):
+    """A container parent dataset later holds files of its own (seen on a storage host).
+
+    The tmpfs scaffold puts the child's directory under the parent's mount path,
+    and mount.zfs refuses a directory that is not empty ("zfs_mount_at() failed:
+    directory is not empty"). The engine clears its own empty scaffold first.
+    """
+    host = custom_tree(tmp_path, child_inside=True)
+    (host.root/'etc/restic-sets.conf').write_text('projects paths share\n')
+    host.run('restic', 'init', check=True)
+    first = host.run('restic', 'backup', check=True)
+    assert 'tank/data/share@' in first.stdout and 'is a container' in first.stdout
+    (tmp_path/'external/share/own-file').write_text('parent-owned bytes')
+    state = json.loads(host.zstate.read_text()); state['events'] = []
+    host.zstate.write_text(json.dumps(state))
+    host.run('restic', 'backup', check=True)
+    dest = tmp_path/'restore'
+    restic(host, 'restore', 'latest', '--tag', 'projects', '--target', str(dest))
+    source = dest/str(host.mnt).lstrip('/')/'share'
+    assert (source/'own-file').read_text() == 'parent-owned bytes'
+    assert (source/'projects/file').read_text() == 'projects frozen bytes'
+    clean_mounts(host)
+
+
+@needs_restic
+def test_container_under_file_holding_parent_is_mounted(tmp_path):
+    """share (files) / share/group (container) / share/group/team (files)."""
+    host = custom_tree(tmp_path, parent_files=True, child_inside=True)
+    group = add_dataset(host, 'tank/data/share/group', tmp_path/'external/share/group')
+    team = add_dataset(host, 'tank/data/share/group/team', group/'team')
+    (team/'file').write_text('team frozen bytes')
+    host.run('restic', 'init', check=True)
+    host.run('restic', 'backup', check=True)
+    dest = tmp_path/'restore'
+    restic(host, 'restore', 'latest', '--tag', 'projects', '--target', str(dest))
+    source = dest/str(host.mnt).lstrip('/')/'share'
+    assert (source/'own-file').read_text() == 'parent-owned bytes'
+    assert (source/'group/team/file').read_text() == 'team frozen bytes'
+    assert (source/'projects/file').read_text() == 'projects frozen bytes'
+    clean_mounts(host)
+
+
+def test_file_holding_parent_refuses_foreign_content_in_scaffold(tmp_path):
+    """Only empty scaffold directories are removed; anything else fails closed."""
+    host = custom_tree(tmp_path, parent_files=True, child_inside=True)
+    shim = host.bin/'restic'; shim.write_text('#!/bin/sh\nexit 0\n'); shim.chmod(0o755)
+    find = host.bin/'find'
+    find.write_text('#!/bin/sh\ncase "$1" in '+str(host.mnt/'share')+') case " $* " in *" -delete "*)\n'
+                    '  /usr/bin/find "$@"; touch "$1/stray"; exit 0;; esac;; esac\nexec /usr/bin/find "$@"\n')
+    find.chmod(0o755)
+    proc = host.run('restic', 'backup')
+    assert proc.returncode != 0
+    assert 'snapshot mount directory not empty' in proc.stderr
+    state = clean_mounts(host)
+    assert not state['snaps']

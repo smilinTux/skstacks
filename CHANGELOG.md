@@ -5,6 +5,25 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skbackup: restic engine mounts a parent dataset that went from container to file-holding
+
+- With `SRC_RECURSIVE=1` the engine prepares every dataset's directory on a tmpfs, then mounts
+  each snapshot over it. A parent dataset that holds files of its own was mounted onto its
+  directory after the children's directories had been created inside it, and `mount.zfs` refuses a
+  directory that is not empty: `zfs_mount_at() failed: directory is not empty`. It hit a storage host
+  when a share dataset, until then a pure container, started holding files.
+- The engine now removes its own empty scaffold directories under a file-holding parent before
+  mounting it (the parent's snapshot brings each child mountpoint back). Anything else in that
+  directory (a file, a mount) still fails closed with `snapshot mount directory not empty`.
+- A container dataset that sits under a mounted file-holding parent is now mounted too when the
+  parent shows only its empty mountpoint directory, so its children's mountpoint directories exist.
+- Test double: `fakezfs.py` now refuses a ZFS mount on a non-empty directory, as `mount.zfs` does,
+  and a snapshot holds only its direct children's mountpoint directories. New tests cover the
+  container-then-files sequence, a container under a file-holding parent, and foreign content in
+  the scaffold.
+- **Instance action**: none beyond deploying this version to the storage hosts running skbackup.
+  A host that failed with this error backs up again on its next restic run.
+
 ### Fail loudly when no cluster name is set, never a literal default
 
 - v1: an unset `CLUSTERNAME` with no inventory `cluster_name` no longer turns into a made-up value
