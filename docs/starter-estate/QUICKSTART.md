@@ -300,6 +300,15 @@ missing or stale (see the limits). In `direct` expect three warnings: backups, t
 ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
 from the internet unless `ssh.tailnet_only` is set).
 
+`sso.bootstrap_retired` asks the local SSO API (127.0.0.1, pinned, certificate always verified,
+never `-k`) whether the bootstrap token object still exists. By default it trusts the system CA
+store. If the edge certificate comes from an internal or staging CA, set `tls.ca_bundle` in
+`estate.yml` to the absolute path of that CA bundle on the estate host (the file may be missing
+when you validate); doctor then passes it to curl as `--cacert`. Unset, a certificate the system
+store does not know leaves the check SKIPPED with a hint. Set but the file is missing or
+unreadable, or the edge certificate does not verify against it: the check FAILS and names
+`tls.ca_bundle`; a bootstrap secret still in the service specs is reported in the same result.
+
 If you do not want it to contact Cloudflare or your public names, add `--no-outside`.
 One check waits for the shield to pick up a test ban, so it is not instant (timing not yet
 measured).

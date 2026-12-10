@@ -30,6 +30,20 @@ Each entry says what an instance must do, if anything.
   platform-specific wheels. It is therefore not hash-verified, but it is outside the test's venv.
 - **Instance action**: none.
 
+### sk-estate: doctor verifies the local SSO API with the estate CA bundle (`tls.ca_bundle`), never `-k`
+
+- `sso.bootstrap_retired` queries the local Authentik API with curl against the system trust store only, so on an
+  estate whose edge certificate comes from an internal or staging CA it always came back SKIP. New optional
+  `estate.yml` setting `tls.ca_bundle`: an absolute path to a CA bundle on the estate host. When set, doctor
+  passes it to that curl as `--cacert` (the connection stays pinned to 127.0.0.1 with the SSO name, and the token
+  still goes on stdin). `-k` and `--insecure` are not used for this query. Documented in the QUICKSTART doctor
+  section and the DESIGN settings table; `estate.yml.example` is unchanged (the key is optional).
+- A configured file that is missing or unreadable, or a bundle that does not verify the edge certificate, is a FAIL
+  that names `tls.ca_bundle` (no request is sent for a missing file). Unset behaves as before: system trust store,
+  and a certificate it does not know stays SKIP, now with a hint to set the key. `sk-estate validate` accepts a
+  path that does not exist yet.
+- **Instance action**: none. Opt in by setting `tls.ca_bundle` in estate.yml if the edge uses an internal CA.
+
 ### skfence, skfenceha: rebuild the error-pages image when its source changes
 
 - The error-pages image is built on the deploy node and used to be tagged `:latest` and built only

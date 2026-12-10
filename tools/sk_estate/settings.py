@@ -43,6 +43,7 @@ DEFAULT_SSO_LABEL = "sso"
 # accepted by this check; an app that takes the login label is still refused where apps are loaded.
 RESERVED_LABELS = ("traefik", "www", "capauth") + ROLES
 # Always use fullmatch with these patterns: `$` also matches before a final newline, so `match` would accept "login\n".
+CA_BUNDLE_RE = re.compile(r"/[^\x00-\x1f\x7f]*")
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 FRAMEWORK_REF_RE = re.compile(r"^skstacks-v\d+\.\d+\.\d+$")
@@ -58,6 +59,7 @@ SCHEMA: dict[str, Any] = {
     "cloudflare": {"tunnel_source", "account_id", "dns_proxied"},
     "tailscale": {"enabled", "login", "login_server", "hostname", "accept_dns"},
     "ssh": {"tailnet_only"},
+    "tls": {"ca_bundle"},
     "firewall": {"enabled"},
     "public_address": {"ipv4", "ipv6"},
     "private_client_cidrs": None,
@@ -157,6 +159,10 @@ def validate(d: Any) -> list[str]:
         errs.append("ssh.tailnet_only: bool")
     elif ssh.get("tailnet_only") and ts_enabled is not True:
         errs.append("ssh.tailnet_only: requires tailscale.enabled")
+
+    ca = sect("tls").get("ca_bundle", "")
+    if not (isinstance(ca, str) and (ca == "" or CA_BUNDLE_RE.fullmatch(ca))):
+        errs.append("tls.ca_bundle: an absolute path (the file may be missing now; doctor reports it) or empty")
 
     fw_enabled = sect("firewall").get("enabled", True)
     if not isinstance(fw_enabled, bool):
@@ -261,6 +267,7 @@ def normalize(d: dict) -> dict:
             "accept_dns": ts.get("accept_dns", False),
         },
         "ssh": {"tailnet_only": d.get("ssh", {}).get("tailnet_only", False)},
+        "tls": {"ca_bundle": d.get("tls", {}).get("ca_bundle", "")},
         "firewall": {"enabled": d.get("firewall", {}).get("enabled", True)},
         "public_address": {"ipv4": pa.get("ipv4", ""), "ipv6": pa.get("ipv6", "")},
         "private_client_cidrs": d.get("private_client_cidrs"),
@@ -327,6 +334,8 @@ def dump(s: dict) -> str:
     body = {k: v for k, v in s.items() if not (k == "private_client_cidrs" and v is None)}
     if body.get("framework_ref") is None:
         body.pop("framework_ref", None)
+    if not body.get("tls", {}).get("ca_bundle"):  # unset is not written either
+        body.pop("tls", None)
     if body.get("sso", {}).get("label") == DEFAULT_SSO_LABEL:  # the default is not written, so old files stay as they were
         body["sso"] = {k: v for k, v in body["sso"].items() if k != "label"}
     header = (

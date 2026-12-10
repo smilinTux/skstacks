@@ -89,6 +89,95 @@ def test_sso_bootstrap_retired_degrades_when_the_api_does_not_answer(env):
     assert env.run("sso.bootstrap_retired").status == WARN
 
 
+def _with_bundle(env, path="/etc/sk-estate/ca.pem", create=True):
+    if create:
+        f = env.host / path.lstrip("/")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("-----BEGIN CERTIFICATE-----\n")
+    ctx = env.context()
+    ctx.secrets()
+    ctx.settings["tls"] = {"ca_bundle": path}
+    return ctx
+
+
+def _bootstrap(ctx, env):
+    return doctor.CHECKS["sso.bootstrap_retired"](ctx, env.opts())
+
+
+def test_sso_api_query_uses_cacert_with_the_configured_bundle_and_never_k(env):
+    ctx = _with_bundle(env)
+    assert _bootstrap(ctx, env).status == PASS
+    argv, stdin = env.world.token_queries[-1]
+    assert argv[argv.index("--cacert") + 1] == "/etc/sk-estate/ca.pem"
+    assert "-k" not in argv and "--insecure" not in argv
+    assert "--resolve" in argv and argv[argv.index("--resolve") + 1].endswith(":443:127.0.0.1")
+    assert "@-" in argv and stdin.split("Bearer ")[1].strip() not in " ".join(argv)
+
+
+def test_sso_api_query_without_a_bundle_uses_the_system_store_and_keeps_the_skip(env):
+    env.world.bootstrap_token_rows = 0
+    assert env.run("sso.bootstrap_retired").status == PASS
+    argv, _ = env.world.token_queries[-1]
+    assert "--cacert" not in argv and "-k" not in argv and "--insecure" not in argv
+    env.world.token_api_rc = 60
+    r = env.run("sso.bootstrap_retired")
+    assert r.status == SKIP and "tls.ca_bundle" in r.detail
+
+
+def test_sso_bootstrap_retired_fails_naming_the_setting_when_the_bundle_file_is_missing(env):
+    ctx = _with_bundle(env, "/etc/sk-estate/absent.pem", create=False)
+    before = len(getattr(env.world, "token_queries", []))
+    r = _bootstrap(ctx, env)
+    assert r.status == FAIL and "tls.ca_bundle" in r.detail and "/etc/sk-estate/absent.pem" in r.detail
+    assert len(getattr(env.world, "token_queries", [])) == before          # no request, so no token left the host
+
+
+def test_sso_bootstrap_retired_fails_when_the_bundle_does_not_verify_the_edge(env):
+    ctx = _with_bundle(env)
+    env.world.token_api_rc = 60
+    r = _bootstrap(ctx, env)
+    assert r.status == FAIL and "verification" in r.detail and "tls.ca_bundle" in r.detail
+
+
+def test_broken_bundle_does_not_hide_a_bootstrap_secret_still_deployed(env):
+    env.world.service_env["sksso-prod_worker"] = ["AUTHENTIK_BOOTSTRAP_TOKEN=x-not-real"]
+    ctx = _with_bundle(env, "/etc/sk-estate/absent.pem", create=False)
+    r = _bootstrap(ctx, env)
+    assert r.status == FAIL and "sksso-prod_worker has AUTHENTIK_BOOTSTRAP_TOKEN" in r.detail
+    assert "x-not-real" not in r.detail
+
+
+def test_curl_exit_60_names_the_bundle_path(env):
+    ctx = _with_bundle(env)
+    env.world.token_api_rc = 60
+    assert "did not verify against /etc/sk-estate/ca.pem" in _bootstrap(ctx, env).detail
+
+
+def test_other_curl_failure_with_a_bundle_does_not_blame_the_system_store(env):
+    ctx = _with_bundle(env)
+    env.world.token_api_up = False
+    r = _bootstrap(ctx, env)
+    assert r.status == SKIP and "system trust store" not in r.detail and "set tls.ca_bundle" not in r.detail
+    assert "tls.ca_bundle" in r.detail
+
+
+def test_sso_bootstrap_retired_fails_when_curl_cannot_read_the_bundle(env):
+    ctx = _with_bundle(env)
+    env.world.token_api_rc = 77
+    r = _bootstrap(ctx, env)
+    assert r.status == FAIL and "tls.ca_bundle" in r.detail
+
+
+def test_doctor_never_asks_curl_to_skip_verification_for_the_sso_api():
+    import re
+    src = Path(doctor.__file__).read_text()
+    start = src.index("def bootstrap_token_exists")
+    body = src[start:src.index("def check_bootstrap_retired")]
+    argv_lines = [l for l in body.splitlines() if "argv" in l or '"curl"' in l or "--cacert" in l]
+    assert argv_lines and not any(re.search(r'"(-k|--insecure)"', l) for l in argv_lines)
+    assert '"--cacert"' in body
+
+
 def test_sso_bootstrap_retired_is_skipped_when_sso_is_not_running(env):
     for n in [n for n in env.world.services if n.startswith("sksso-prod_")]:
         del env.world.services[n]
