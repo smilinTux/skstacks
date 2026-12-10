@@ -5,6 +5,33 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### Fail loudly when no cluster name is set, never a literal default
+
+- v1: an unset `CLUSTERNAME` with no inventory `cluster_name` no longer turns into a made-up value
+  in the places the earlier fail-closed change did not reach:
+  - skport, skwhoami, skpulse and sksync: the URL banner in `deploy.j2` fell back to a literal
+    cluster name and `example.com`. It now renders the fallback from
+    `<svc>.CLUSTERNAME | default(cluster_name)` and `<svc>.DOMAIN | default(domain)`, like skboard
+    and skpeek. Display only; routing was already fail-closed.
+  - skorch and skseek: the public URL defaults (`N8N_HOST`, `WEBHOOK_URL`, `NEXT_PUBLIC_API_URL`,
+    `NEXT_PUBLIC_WS_URL`) fell back to a literal cluster name and domain. The literals are gone and a
+    new assert task fails the deploy with a message naming `cluster_name`/`domain` and
+    `<svc>.CLUSTERNAME`/`<svc>.DOMAIN`. The order is unchanged: the inventory host var still wins
+    over the vault key for these four URLs.
+  - skhealth: the alert label fell back to a literal. It now asserts that `skhealth.cluster_label` or
+    the inventory `cluster_name` is set.
+- The inventory `cluster_name` fallback is unchanged everywhere. Tests, READMEs and v2 examples use
+  the neutral example name `cluster1`. New test `v1/tests/test_clustername_fails_loudly.py` scans
+  `v1/ansible` for any shell or Jinja fallback to a literal cluster name and runs the new asserts
+  through real Ansible.
+- **Instance action**: before upgrading, every instance must set its cluster name explicitly:
+  either the inventory host var `cluster_name` (and `domain`) for the hosts it deploys to, or, per
+  service, `<svc>.CLUSTERNAME` and `<svc>.DOMAIN` in that service's vault file (for skhealth,
+  `skhealth.cluster_label` or the inventory `cluster_name`). An instance that already sets the
+  inventory `cluster_name` and `domain` needs no change. An instance that sets neither now fails at
+  the skorch, skseek or skhealth deploy with a message naming the variable, instead of deploying
+  under a placeholder name.
+
 ### docs: starter limits list the SSO server and worker uid
 
 - `docs/starter-estate/QUICKSTART.md` and `DESIGN.md`: the known limits now say the SSO server and
