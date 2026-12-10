@@ -5,6 +5,17 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skpods: private registry login on every swarm node, not only the manager
+
+- `optional/skpods/tasks/engine_nextcloud.yml`: with `skpods.REGISTRY_LOGIN` set, the deploy now runs
+  `docker login` on every Ready, active swarm node the inventory knows under its Swarm hostname (and on
+  the manager), before the pre-pull. The pre-pull pulls on each node with that node's own login, so a
+  private engine image failed it on workers without one ("no basic auth credentials", seen on a skpods
+  dev instance, fixed by hand then). Swarm nodes missing from the inventory are reported, not logged in.
+  The password goes on stdin only, under `no_log`.
+- **Instance action**: none. Use a read-only pull token for `REGISTRY_LOGIN`: it is now stored in root's
+  docker config on every node, not only the manager.
+
 ### skpods: no forced restart on top of a new engine image's rollout
 
 - v1 skpods: the deploy script force-updated `nextcloud` and `cron` 5 s after every
