@@ -51,7 +51,12 @@ jobs:
     # running 4 xdist workers.
     needs: changes
     if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-latest
+    # Pinned: the ubuntu-26.04 runner image (rolled out as ubuntu-latest) has apt
+    # sources without the Ubuntu archive, so `apt-get install restic` cannot
+    # locate the package and the shard fails before any test runs. restic itself
+    # is in the 26.04 archive. Revisit: go back to ubuntu-latest once apt on the
+    # ubuntu-26.04 image indexes the Ubuntu archive.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
