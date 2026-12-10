@@ -8,7 +8,7 @@
 #     source             = "../../modules/cloudflare-dns"
 #     cloudflare_token   = var.cloudflare_token
 #     zone_id            = var.cloudflare_zone_id
-#     cluster_name       = "skstack01"
+#     cluster_name       = "cluster1"
 #     domain             = "your-domain.com"
 #     public_ip          = module.cluster.vip_address
 #   }
@@ -57,7 +57,7 @@ resource "cloudflare_dns_record" "cluster_root" {
   comment = "SKStacks ${var.cluster_name} VIP — managed by OpenTofu"
 }
 
-# ── Wildcard record (*.skstack01.domain.com → cluster A record) ──────────────
+# ── Wildcard record (*.cluster1.domain.com → cluster A record) ──────────────
 
 resource "cloudflare_dns_record" "cluster_wildcard" {
   zone_id = var.zone_id

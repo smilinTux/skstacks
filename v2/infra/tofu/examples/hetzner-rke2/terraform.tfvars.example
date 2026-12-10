@@ -13,7 +13,7 @@ cloudflare_zone_id    = "CHANGEME_CF_ZONE_ID"
 
 # ── Cluster identity ──────────────────────────────────────────────────────────
 
-cluster_name = "skstack01"
+cluster_name = "cluster1"
 env          = "prod"
 domain       = "CHANGEME_DOMAIN"          # e.g. your-domain.com
 

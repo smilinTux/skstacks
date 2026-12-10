@@ -81,7 +81,7 @@ for i in 01 02 03; do
         sleep 5
     done
     if [[ "$REPLICAS" == "1/1" ]]; then
-        echo -e "${GREEN}${STACK_NAME} whoami${i} is healthy: https://skwhoami${i}{% if env != 'prod' %}-{{ env }}{% endif %}.${CLUSTERNAME:-skstack01}.${DOMAIN:-example.com}${NC}"
+        echo -e "${GREEN}${STACK_NAME} whoami${i} is healthy: https://skwhoami${i}{% if env != 'prod' %}-{{ env }}{% endif %}.${CLUSTERNAME:-{{ skwhoami.CLUSTERNAME | default(cluster_name) }}}.${DOMAIN:-{{ skwhoami.DOMAIN | default(domain) }}}${NC}"
         HEALTHY=$((HEALTHY + 1))
     else
         echo -e "${RED}${STACK_NAME} whoami${i} health check: ${REPLICAS}${NC}"

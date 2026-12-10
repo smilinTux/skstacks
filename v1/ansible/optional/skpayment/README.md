@@ -48,7 +48,7 @@ Upgrading the app = set the new `APP_REF` and its `APP_SHA256`
 
 ```yaml
 skpayment:
-  CLUSTERNAME: skstack01          # default: inventory cluster_name
+  CLUSTERNAME: cluster1           # default: inventory cluster_name
   DOMAIN: example.com             # default: inventory domain
   CLOUDFLARED: false              # true: default host is under DOMAIN, not CLUSTERNAME.DOMAIN
   HOSTNAME: ""                    # public host; default skpayment[-dev|-staging].<base domain>

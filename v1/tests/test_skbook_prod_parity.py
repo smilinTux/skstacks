@@ -43,7 +43,7 @@ def _env():
 
 
 def render(**skbook_overrides):
-    skbook = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com"}
+    skbook = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
     skbook.update(skbook_overrides)
     out = _env().from_string(SKBOOK.read_text()).render(app="skbook", env="prod", skbook=skbook)
     return yaml.safe_load(out)
@@ -90,7 +90,7 @@ def test_db_backup_dump_mount_matches_prod_layout():
 @pytest.mark.parametrize("env,expected", [("staging", "/var/data/skbook-staging/bookstack/config:/config"),
                                            ("dev", "/var/data/skbook-dev/bookstack/config:/config")])
 def test_bookstack_config_mount_layout_is_the_same_shape_in_every_env(env, expected):
-    skbook = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com"}
+    skbook = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
     out = _env().from_string(SKBOOK.read_text()).render(app="skbook", env=env, skbook=skbook)
     doc = yaml.safe_load(out)
     assert expected in doc["services"]["bookstack"]["volumes"]
@@ -101,7 +101,7 @@ def test_bookstack_config_mount_layout_is_the_same_shape_in_every_env(env, expec
 def test_router_and_service_name_match_live_prod():
     doc = render()
     labels = _labels(doc, "bookstack")
-    assert "traefik.http.routers.skbook.rule=Host(`skbook.skstack01.example.com`)" in labels
+    assert "traefik.http.routers.skbook.rule=Host(`skbook.cluster1.example.com`)" in labels
     assert "traefik.http.routers.skbook.service=skbook" in labels
     assert "traefik.http.services.skbook.loadbalancer.server.port=80" in labels
     assert not any("routers.skbook-secure" in l or "services.skbook-secure" in l for l in labels)

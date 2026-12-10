@@ -21,7 +21,7 @@ import yaml
 ANSIBLE = pathlib.Path(__file__).resolve().parents[1] / "ansible"
 SKMAIL_ENV = ANSIBLE / "optional/skmail/src/config/skmail/skmail.env.j2"
 SKMAIL_COMPOSE = ANSIBLE / "optional/skmail/src/config/skmail/skmail.yml.j2"
-BASE_VARS = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com"}
+BASE_VARS = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
 
 
 def _tpl_env():

@@ -66,6 +66,22 @@
       tags:
         - networks
 
+    - name: Fail loudly when the cluster name or domain is not set
+      # No literal fallback: with neither the inventory host vars nor the
+      # skseek vault keys set, the public URLs used to render under a
+      # placeholder cluster and domain instead of failing the deploy.
+      assert:
+        that:
+          - (cluster_name | default((skseek | default({})).CLUSTERNAME | default(''))) | string | length > 0
+          - (domain | default((skseek | default({})).DOMAIN | default(''))) | string | length > 0
+        fail_msg: >-
+          ERROR: skseek needs a cluster name and a domain. Set the inventory host
+          vars cluster_name and domain, or skseek.CLUSTERNAME and skseek.DOMAIN in
+          the skseek vault file. There is no framework default.
+        quiet: true
+      tags:
+        - always
+
     - name: Set skseek default variables
       set_fact:
         skseek: "{{ skseek_defaults | combine(skseek | default({}), recursive=True) }}"
@@ -74,8 +90,8 @@
           PORT: "3000"
           SIMILARITY_MEASURE: "cosine"
           SEARXNG_API_URL: "http://skpeek-{{ env }}_skpeek:8080"
-          NEXT_PUBLIC_API_URL: "https://skseek{{ '' if env == 'prod' else '-' + env }}.{{ cluster_name | default(skseek.CLUSTERNAME | default('cluster1')) }}.{{ domain | default(skseek.DOMAIN | default('example.com')) }}/api"
-          NEXT_PUBLIC_WS_URL: "wss://skseek{{ '' if env == 'prod' else '-' + env }}.{{ cluster_name | default(skseek.CLUSTERNAME | default('cluster1')) }}.{{ domain | default(skseek.DOMAIN | default('example.com')) }}/ws"
+          NEXT_PUBLIC_API_URL: "https://skseek{{ '' if env == 'prod' else '-' + env }}.{{ cluster_name | default(skseek.CLUSTERNAME) }}.{{ domain | default(skseek.DOMAIN) }}/api"
+          NEXT_PUBLIC_WS_URL: "wss://skseek{{ '' if env == 'prod' else '-' + env }}.{{ cluster_name | default(skseek.CLUSTERNAME) }}.{{ domain | default(skseek.DOMAIN) }}/ws"
           # OPENAI_API_KEY, GROQ_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY,
           # CUSTOM_OPENAI_API_KEY/API_URL/MODEL_NAME, DEEPSEEK_API_KEY,
           # OLLAMA_API_URL, LM_STUDIO_API_URL should be in vault if used

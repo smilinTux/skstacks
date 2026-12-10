@@ -8,7 +8,7 @@
 #     source            = "../../modules/proxmox-cluster"
 #     proxmox_endpoint  = "https://proxmox.your-domain.com:8006"
 #     proxmox_api_token = var.proxmox_api_token
-#     cluster_name      = "skstack01"
+#     cluster_name      = "cluster1"
 #     env               = "prod"
 #
 #     server_count      = 3

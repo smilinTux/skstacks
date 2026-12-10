@@ -12,7 +12,7 @@
 # ── Identity ────────────────────────────────────────────────────────────────
 
 env: prod
-cluster_name: CHANGEME_CLUSTER_NAME       # e.g. skstack01
+cluster_name: CHANGEME_CLUSTER_NAME       # e.g. cluster1
 domain: CHANGEME_DOMAIN                    # e.g. your-domain.com
 
 # ── Networking ──────────────────────────────────────────────────────────────

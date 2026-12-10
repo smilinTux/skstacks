@@ -15,7 +15,7 @@ SKGIT_ENV = ANSIBLE / "optional/skgit/src/config/skgit/skgit.env.j2"
 APP_INI = ANSIBLE / "optional/skgit/src/config/skgit/app.ini.j2"
 
 BASE_SKGIT = {
-    "CLUSTERNAME": "skstack01",
+    "CLUSTERNAME": "cluster1",
     "DOMAIN": "example.com",
     "POSTGRES_PASSWORD": "pw",
     "SHARED_SECRET": "shared",

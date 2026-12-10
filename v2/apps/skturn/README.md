@@ -19,7 +19,7 @@ by **Nextcloud Talk (spreed)**, **netbird**, and **skchat**.
 - **Never** reuse the leaked Nextcloud app-password (`NC_PASS`) for anything.
 
 ## DNS + ports
-- `turn-<cluster>.<domain>` (e.g. `turn-skstack01.example.com`) **A → edge public IP**, **grey-cloud**.
+- `turn-<cluster>.<domain>` (e.g. `turn-cluster1.example.com`) **A → edge public IP**, **grey-cloud**.
 - Open on the edge node (UFW) + publish in the engine:
   `3478/udp`, `3478/tcp`, `5349/tcp`, `5349/udp` (turns), and the relay range
   **`49160-49200/udp`**.
@@ -52,6 +52,6 @@ OpenBao). hostNetwork is required so the relay sees the real public IP.
 
 ## Naming note (from the skchat session)
 For **cloudflared-fronted** FQDNs, flatten nested clusters to a single level
-(`sk*-skstack01.example.com`, not `sk*.skstack01.example.com`) — the Cloudflare wildcard
+(`sk*-cluster1.example.com`, not `sk*.cluster1.example.com`), because the Cloudflare wildcard
 cert only covers one level. coturn is grey-cloud so it's exempt, but this applies
 to all Traefik-fronted services behind cloudflared.

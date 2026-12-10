@@ -116,7 +116,7 @@ done
 
 if [[ "$REPLICAS" == "1/1" ]]; then
     echo -e "${GREEN}✅ ${STACK_NAME} SKPulse is healthy and running!${NC}"
-    echo -e "${GREEN}🌐 SKPulse UI: https://skpulse{% if env == 'staging' %}-staging{% elif env == 'dev' %}-dev{% endif %}.${CLUSTERNAME:-cluster1}.${DOMAIN:-example.com}${NC}"
+    echo -e "${GREEN}🌐 SKPulse UI: https://skpulse{% if env == 'staging' %}-staging{% elif env == 'dev' %}-dev{% endif %}.${CLUSTERNAME:-{{ skpulse.CLUSTERNAME | default(cluster_name) }}}.${DOMAIN:-{{ skpulse.DOMAIN | default(domain) }}}${NC}"
     echo -e "${YELLOW}💡 Tip: Use the discovery script to automatically add Traefik frontends as monitors${NC}"
     echo -e "${YELLOW}   Run: /var/data/config/${APPNAME}-{% if env == 'prod' %}prod{% elif env == 'staging' %}staging{% else %}dev{% endif %}/discover-traefik-frontends.sh --env {% if env == 'prod' %}prod{% elif env == 'staging' %}staging{% else %}dev{% endif %}{% if env == 'prod' %}{% endif %}${NC}"
 else

@@ -19,7 +19,7 @@ all:
     rke2_channel: stable                     # stable | latest | testing
 
     # Cluster identity
-    cluster_name: CHANGEME_CLUSTER_NAME      # e.g. skstack01
+    cluster_name: CHANGEME_CLUSTER_NAME      # e.g. cluster1
     cluster_domain: CHANGEME_DOMAIN          # e.g. your-domain.com
 
     # VIP for the kube-apiserver (required for HA)

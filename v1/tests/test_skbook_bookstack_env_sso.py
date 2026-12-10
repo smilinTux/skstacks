@@ -26,7 +26,7 @@ def _ansible_bool(v):
 
 def render(**skbook_overrides):
     skbook = {
-        "CLUSTERNAME": "skstack01",
+        "CLUSTERNAME": "cluster1",
         "DOMAIN": "example.com",
         "APP_KEY": "base64:test",
         "DB_DATABASE": "db",

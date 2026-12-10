@@ -10,7 +10,7 @@ variable "zone_id" {
 }
 
 variable "cluster_name" {
-  description = "Cluster identifier used as the DNS subdomain, e.g. 'skstack01'."
+  description = "Cluster identifier used as the DNS subdomain, e.g. 'cluster1'."
   type        = string
 }
 

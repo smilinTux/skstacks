@@ -160,7 +160,7 @@ come from the secret backend.
 ```
 overlays/
 ├── prod/
-│   └── values.yaml          # DOMAIN=your-domain.com, CLUSTER=skstack01, etc.
+│   └── values.yaml          # DOMAIN=your-domain.com, CLUSTER=cluster1, etc.
 ├── staging/
 │   └── values.yaml
 └── dev/

@@ -40,5 +40,5 @@ revenue threshold in your decision log.
   the edge VPS) — it is the only component that needs a public IP.
 
 > Naming (from the skchat session): for tunnel-fronted FQDNs, flatten nested
-> clusters to a single level (`sk*-skstack01.example.com`) so a one-level wildcard
+> clusters to a single level (`sk*-cluster1.example.com`) so a one-level wildcard
 > cert covers them.

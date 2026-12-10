@@ -13,7 +13,7 @@ ANSIBLE = pathlib.Path(__file__).resolve().parents[1] / "ansible"
 APP_INI = ANSIBLE / "optional/skgit/src/config/skgit/app.ini.j2"
 
 SKGIT = {
-    "CLUSTERNAME": "skstack01",
+    "CLUSTERNAME": "cluster1",
     "DOMAIN": "example.com",
     "POSTGRES_PASSWORD": "pw",
     "SECRET_KEY": "secret",

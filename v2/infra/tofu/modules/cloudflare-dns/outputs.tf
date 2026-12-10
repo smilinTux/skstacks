@@ -1,5 +1,5 @@
 output "cluster_fqdn" {
-  description = "The cluster FQDN, e.g. skstack01.your-domain.com"
+  description = "The cluster FQDN, e.g. cluster1.your-domain.com"
   value       = "${var.cluster_name}.${var.domain}"
 }
 

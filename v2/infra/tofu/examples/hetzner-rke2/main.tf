@@ -10,7 +10,7 @@
 #   # Initialize with S3/MinIO state
 #   tofu init \
 #     -backend-config="bucket=skstacks-tofu-state" \
-#     -backend-config="key=prod/skstack01/terraform.tfstate" \
+#     -backend-config="key=prod/cluster1/terraform.tfstate" \
 #     -backend-config="endpoint=https://minio.your-domain.com" \
 #     -backend-config="access_key=$MINIO_ACCESS_KEY" \
 #     -backend-config="secret_key=$MINIO_SECRET_KEY"

@@ -197,7 +197,7 @@ def test_the_rendered_blueprint_file_is_not_secret_bearing():
 
 # ----------------------------------------------------------------- skgit side
 
-SKGIT_VAULT = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com", "POSTGRES_PASSWORD": "pw",
+SKGIT_VAULT = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com", "POSTGRES_PASSWORD": "pw",
                "SECRET_KEY": "secret", "INTERNAL_TOKEN": "internal"}
 
 

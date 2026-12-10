@@ -25,7 +25,7 @@ def _env():
 
 
 def render(**overrides):
-    skbook = {"CLUSTERNAME": "skstack01", "DOMAIN": "example.com", **overrides}
+    skbook = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com", **overrides}
     out = _env().from_string(SKBOOK.read_text()).render(app="skbook", env="prod", skbook=skbook)
     return yaml.safe_load(out)["services"]
 
