@@ -77,12 +77,12 @@
       tags:
         - always
 
-    - name: Work out the Authentik release from the image tag (gates the 2025.10+, 2025.12+ and 2026.8+ settings)
+    - name: Work out the Authentik release from the image tag (gates the 2025.10+ and 2026.8+ settings)
       # The image the server and worker run (sksso.IMAGE, else authentik_version on the stock
       # image), read from its tag as YYYY * 100 + M: 2025.10.4 is 202510. A digest is
       # stripped first. A tag that is not a YYYY.M[.P] version (a bare digest pin, latest)
       # gives 0, which keeps every release-gated setting at what the role rendered before
-      # (Redis, /media, no base URL). README "Authentik release gates".
+      # (Redis, no base URL). README "Authentik release gates".
       set_fact:
         sksso_authentik_series: >-
           {%- set _last = ((sksso.IMAGE | default('ghcr.io/goauthentik/server:' ~ (sksso.authentik_version | default('2024.4.2')))) | string).split('@')[0].split('/')[-1] -%}
@@ -97,6 +97,7 @@
       # AUTHENTIK_WEB__BASE_URL exists from 2026.8 and is required from 2026.11. The host is the
       # one users reach Authentik on: CAPAUTH_SSO_HOST when set, else sso[-<env>].<base>, the
       # router's own host. WEB_BASE_URL wins and renders on any release. Empty = not rendered.
+      # Authentik only uses it to fill an empty stored Base URL: a value set in the admin UI wins.
       set_fact:
         sksso_web_base_url: >-
           {{ (sksso.WEB_BASE_URL | string) if (sksso.WEB_BASE_URL | default('', true) | string | length > 0)

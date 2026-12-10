@@ -3,9 +3,8 @@
 # password-recovery flow exists, and wires "Forgot password?" into the login
 # page. Idempotent. The emails and the remaining "authentik" flow titles are
 # handled by apply_email.py (shared set in branding/_email, values in
-# skworld/email.yml). Files are deployed to media/public/skworld/ by the role
-# (see README "Branding"): /data/media inside the container from Authentik
-# 2025.12, /media before. SKSSO_MEDIA_DIR (set by apply-branding) names it. No secrets here: recovery email is sent through
+# skworld/email.yml). Files are deployed to /media/public/skworld/ by the role
+# (see README "Branding"). No secrets here: recovery email is sent through
 # sksso's global email settings.
 import os
 
@@ -16,10 +15,7 @@ from authentik.stages.identification.models import IdentificationStage
 
 TITLE = os.environ.get("SKWORLD_BRAND_TITLE", "SKWorld")
 FLOW_TITLE = os.environ.get("SKWORLD_FLOW_TITLE", "Welcome to the Kingdom")
-MEDIA = os.environ.get("SKSSO_MEDIA_DIR") or (
-    "/data/media" if os.path.isdir("/data/media/public/skworld") else "/media"
-)
-PACK = MEDIA + "/public/skworld"
+PACK = "/media/public/skworld"
 RECOVERY_SLUG = "default-recovery-flow"
 BLUEPRINT = "/blueprints/example/flows-recovery-email-verification.yaml"
 

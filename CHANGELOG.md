@@ -24,25 +24,26 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none beyond deploying this version to the storage hosts running skbackup.
   A host that failed with this error backs up again on its next restic run.
 
-### sksso: Redis, media path and base URL follow the Authentik release
+### sksso: Redis and the base URL follow the Authentik release
 
 - v1 sksso: the deploy reads the Authentik release from the image tag (`sksso.IMAGE`, else
   `authentik_version`) and renders what that release needs. The default 2024.4.2 renders
   byte-identical to before. README "Authentik release gates" has the table.
   - 2025.10 and newer: no `redis` service and no `AUTHENTIK_REDIS__HOST`. The deploy script
     removes a `<stack>_redis` service left from an older release; the Redis data dir is kept.
-  - 2025.12 and newer: the media dir is mounted at `/data/media` on server and worker instead of
-    `/media` (same host dir). `apply-branding`, `apply-email-branding` and `apply_branding.py`
-    find the pack in either place.
   - 2026.8 and newer: `AUTHENTIK_WEB__BASE_URL=https://<sso host>` (required from 2026.11). New
-    optional vault key `sksso.WEB_BASE_URL` replaces it and renders on any release.
+    optional vault key `sksso.WEB_BASE_URL` replaces it and renders on any release. Authentik
+    only uses it to fill an empty stored Base URL: a value set in the admin UI always wins.
+  - Media stays mounted at `/media` on every release: from 2025.12 through 2026.11 the image
+    links `/data/media` to `/media`, so no file moves (README "Authentik release gates").
   - A tag that is not a version (a bare digest pin, `latest`) keeps the old behaviour.
 - **Instance action**: none for an instance on the default or any release before 2025.10. An
   instance already past 2025.10 on a bare digest pin should pin by tag and digest
   (`server:<version>@sha256:...`) so the gates apply. An instance that set
   `AUTHENTIK_WEB__BASE_URL` in `extra_env` can keep it (the role then renders no line of its own)
-  or move it to `WEB_BASE_URL`; not both. An instance that already added a `/data/media` mount
-  through its own override should drop the override once on 2025.12 or newer with this release.
+  or move it to `WEB_BASE_URL`; not both. An instance whose Base URL is already set in the admin
+  UI needs nothing: the stored value wins. On 2025.10 or newer the next deploy removes the unused
+  `<stack>_redis` service (cleanup only, Authentik no longer talks to it).
 
 ### Fail loudly when no cluster name is set, never a literal default
 

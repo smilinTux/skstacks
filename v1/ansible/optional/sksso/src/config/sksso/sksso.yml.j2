@@ -40,14 +40,14 @@ networks:
    Swarm secrets are immutable. The AUTHENTIK_BOOTSTRAP_* pair cannot be read from a file by Authentik,
    so it stays an env_file value, in sksso-bootstrap.env for server and worker only, and none at all
    with sksso.BOOTSTRAP_RETIRED. Unset, nothing below renders and the file is what it always was. #}
-{# Authentik release gates (README "Authentik release gates"). sksso_authentik_series is the
+{# Authentik release gate (README "Authentik release gates"). sksso_authentik_series is the
    playbook's fact (YYYY * 100 + M of the image tag, 0 when the tag is not a version), so a
-   default render and an unreadable tag keep what this file rendered before:
-   - 202510 (2025.10) and newer: Authentik never uses Redis, so no redis service;
-   - 202512 (2025.12) and newer: local storage lives under /data, so the same host media dir
-     is mounted at /data/media on server and worker instead of /media. #}
+   default render and an unreadable tag keep what this file rendered before. From 202510
+   (2025.10) Authentik never uses Redis, so there is no redis service.
+   The media dir stays at /media on every release: from 2025.12 the image itself links
+   /data/media to /media (Dockerfile `ln -s /media /data/media`, still there in 2026.11.0),
+   so files written under /data/media land in this mount. #}
 {% set _ak = sksso_authentik_series | default(0, true) | int %}
-{% set _media = '/data/media' if _ak >= 202512 else '/media' %}
 {% set _sec_swarm = (sksso.SENSITIVE_STORE | default('env', true)) == 'swarm' %}
 {% set _bs_keys = namespace(n=0) %}
 {% for _k in (sksso.extra_env | default({})).keys() %}
@@ -312,7 +312,7 @@ services:
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-http.loadbalancer.server.scheme=http"
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-http.loadbalancer.server.port=9000"
     volumes:
-      - /var/data/{{ app }}-{{ env }}/media:{{ _media }}
+      - /var/data/{{ app }}-{{ env }}/media:/media
 {% if sksso.user_settings_py | default("") %}
       - /var/data/config/{{ app }}-{{ env }}/custom/user_settings.py:/data/user_settings.py:ro
 {% endif %}
@@ -377,7 +377,7 @@ services:
     networks:
       - {{ app }}-{{ env }}
     volumes:
-      - /var/data/{{ app }}-{{ env }}/media:{{ _media }}
+      - /var/data/{{ app }}-{{ env }}/media:/media
       - /var/data/{{ app }}-{{ env }}/certs:/certs
 {% if sksso.user_settings_py | default("") %}
       - /var/data/config/{{ app }}-{{ env }}/custom/user_settings.py:/data/user_settings.py:ro
