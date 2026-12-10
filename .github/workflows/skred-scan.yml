@@ -59,8 +59,9 @@ jobs:
           GL=8.21.2
           curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GL}/gitleaks_${GL}_linux_x64.tar.gz" \
             | tar -xz -C "$HOME/.local/bin" gitleaks
-          # semgrep
-          pip install semgrep
+          # semgrep: version-pinned only. Its tree is about 65 packages with platform-specific
+          # wheels, so a hash-locked file is not worth carrying here. Bump deliberately.
+          pip install semgrep==1.187.0
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: skred gate (scope-locked, fail on HIGH+)
@@ -99,9 +100,13 @@ jobs:
       # no set -x, no env dump, and the value never appears on a command line. Output is -q --tb=short, and the test fails with pytrace=False, so
       # all pytest prints is the test's own message: file, line and entry number, never a pattern or
       # the matched text. Fork PRs do not get the secret and the condition below skips them.
-      - name: install the branding test's dependencies (no secret in this step)
+      - name: install the branding test's dependencies into their own venv (no secret in this step)
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: pip install pytest==9.0.3 PyYAML==6.0.3
+        # A separate venv: the scanners above (semgrep, about 65 unhashed packages) share the
+        # default site-packages, and any .pth there would run at interpreter start in the secret step.
+        run: |
+          python -m venv "$RUNNER_TEMP/branding-venv"
+          "$RUNNER_TEMP/branding-venv/bin/pip" install --require-hashes --no-deps -r .github/requirements/branding-test.txt
 
       - name: estate denylist in the sksso branding pack (pattern values stay in the env)
         if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -109,7 +114,7 @@ jobs:
           ESTATE_DENYLIST: ${{ secrets.ESTATE_DENYLIST }}
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
         run: |
-          python -m pytest -q --tb=short -p no:cacheprovider --noconftest -c /dev/null \
+          "$RUNNER_TEMP/branding-venv/bin/python" -I -m pytest -q --tb=short -p no:cacheprovider --noconftest -c /dev/null \
             --rootdir "$GITHUB_WORKSPACE/v1/tests" \
             v1/tests/test_sksso_skworld_branding.py::test_no_estate_identifiers_in_pack
 

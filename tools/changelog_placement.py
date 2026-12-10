@@ -19,6 +19,7 @@ Usage: changelog_placement.py <base-ref> [file]   (exit 1 on a misplaced line)
 """
 import os
 import re
+import http.client
 import json
 import subprocess
 import sys
@@ -237,8 +238,9 @@ def main(argv, api=None):
             try:
                 state = label_is_fresh(api or github_api, pr,
                                        os.environ.get("CHANGELOG_EVENT_HEAD_SHA", ""))
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                # urllib's URLError/HTTPError are OSErrors. Fail closed with a one-line reason.
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
+                # urllib's URLError/HTTPError are OSErrors; IncompleteRead is an HTTPException.
+                # Fail closed with a one-line reason.
                 print(f"{LABEL}: label lookup failed ({type(exc).__name__}); treating it as absent",
                       file=sys.stderr)
                 state = "absent"

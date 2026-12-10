@@ -12,6 +12,24 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none beyond deploying this version; each service picks up its patched image
   at its next deploy.
 
+### ci: placement check tests assert the lookup path, skred-scan installs hash-pinned
+
+- `tools/test_changelog_placement.py`: `run_label` now asserts that "label lookup failed" is absent
+  from stderr unless a test passes `expect_lookup_error=True` (only the API-error tests do). A bug in
+  the fake API (KeyError, TypeError) is caught as an absent label and exits 1, so exit-code-only
+  tests could pass for the wrong reason.
+- `tools/changelog_placement.py`: the label lookup also catches `http.client.HTTPException`
+  (IncompleteRead and friends), so a truncated response fails closed with the one-line reason
+  instead of a traceback. Test added.
+- `.github/workflows/skred-scan.yml`: the branding test, in the job that holds the estate secret,
+  now runs from its own venv (`$RUNNER_TEMP/branding-venv`, `python -I`), installed with
+  `pip install --require-hashes --no-deps -r .github/requirements/branding-test.txt` (pytest 9.0.3,
+  PyYAML 6.0.3 and their transitive dependencies, hash-pinned for Python 3.12 on x86_64 Linux,
+  wheels only). The scanner packages no longer share site-packages with the secret step. semgrep is
+  pinned to `1.187.0` by version only, not hashes: its tree is about 65 packages with
+  platform-specific wheels. It is therefore not hash-verified, but it is outside the test's venv.
+- **Instance action**: none.
+
 ### skfence, skfenceha: rebuild the error-pages image when its source changes
 
 - The error-pages image is built on the deploy node and used to be tagged `:latest` and built only
@@ -226,15 +244,15 @@ Each entry says what an instance must do, if anything.
 ### ci: the changelog placement check allows released-section edits only with an explicit, fresh label
 
 - `tools/changelog_placement.py` still fails a PR that adds lines under a released heading. A
-  maintainer who must reword released entries puts the PR label `changelog-edit-released` on the
-  PR. The workflow now runs on every PR (no `paths` filter, so it can be a required check), on
-  `labeled`, `unlabeled` and in the merge queue (`merge_group`, same job name `placement`), and
-  the script prints each hunk it waves through (heading, line range, added and removed counts),
-  also to the job summary. A truncated API listing or a failed lookup counts as no fresh label. The label counts only if it was applied
-  after the PR's current head was pushed (read-only API lookup); otherwise the check fails with
-  "re-apply it after reviewing the printed hunks". Without the label nothing changes. Two parser
-  holes close for everyone: an added line starting with `++` was skipped as a file header, and
-  lines added above the first `## ` heading were never checked.
+  maintainer who must reword released entries puts the PR label `changelog-edit-released` on the PR.
+  The workflow now runs on every PR (no `paths` filter, so it can be a required check), on `labeled`,
+  `unlabeled` and in the merge queue (`merge_group`, same job name `placement`), and the script prints
+  each hunk it waves through (heading, line range, added and removed counts), also to the job summary.
+  A truncated API listing or a failed lookup counts as no fresh label. The label counts only if it was
+  applied after the PR's current head was pushed (read-only API lookup); otherwise the check fails
+  with "re-apply it after reviewing the printed hunks". Without the label nothing changes. Two parser
+  holes close for everyone: an added line starting with `++` was skipped as a file header, and lines
+  added above the first `## ` heading were never checked.
 - **Instance action**: none.
 
 ## skstacks-v2.26.45 - 2026-12-08
