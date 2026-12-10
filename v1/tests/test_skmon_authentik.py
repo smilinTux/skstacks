@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+from authentik_api_fixtures import VERSION_TAGS, admin_version
+
 from skmon_support import (BASE, CFG, GUARDS, PLAYS, ROLE, all_play_tasks, ansible_environment, eval_asserts, guard_facts,
                            load_tasks, render, services, task_named)
 
@@ -278,14 +280,16 @@ class FakeAuthentik:
         "/providers/oauth2/": {"name"},
         "/flows/instances/": {"slug"},
         "/propertymappings/provider/scope/": {"managed", "scope_name"},
+        "/propertymappings/scope/": {"managed", "scope_name"},  # before 2024.8
         "/crypto/certificatekeypairs/": {"name", "has_key"},
         "/core/groups/": {"name"},
         "/policies/bindings/": {"target"},
         "/outposts/instances/": {"managed__iexact", "managed__icontains"},
     }
 
-    def __init__(self, version="2026.8.5"):
+    def __init__(self, version="2026.8.5", version_body=None):
         self.version = version
+        self.version_body = version_body
         self.writes = 0
         self.deleted = []
         self.apps, self.providers, self.groups = {}, {}, {"skadmin": "grp-skadmin"}
@@ -316,7 +320,7 @@ class FakeAuthentik:
 
     def get(self, path, **q):
         if path == "/admin/version/":
-            return {"version_current": self.version}
+            return self.version_body if self.version_body is not None else {"version_current": self.version}
         page = int(q.pop("page", 1))
         supported = self.FILTERS.get(path, set())
         rows = self._rows_for(path, {k: v for k, v in q.items() if k in supported})
@@ -645,3 +649,26 @@ def test_main_reports_api_errors_with_exit_one(capsys, monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(input_for())))
     assert ap.main() == 1
     assert MARKER not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("tag", VERSION_TAGS)
+def test_provisioner_reads_the_version_from_each_releases_answer(tag, capsys):
+    """2026.11 turned version_latest into an object and dropped version_latest_valid;
+    version_current, the only field read, is a string on every release."""
+    body = admin_version(tag)
+    fake = FakeAuthentik(version_body=body)
+    run_provisioner(fake, input_for())
+    assert f"authentik: {body['version_current']}" in capsys.readouterr().out
+    redirect = fake.providers["skmon"]["redirect_uris"]
+    assert isinstance(redirect, list) is (ap.version_tuple(body["version_current"]) >= (2024, 8))
+    n = fake.writes
+    run_provisioner(fake, input_for())
+    assert fake.writes == n
+
+
+@pytest.mark.parametrize("body", [{}, {"version_current": {"version": "2026.11.0"}}])
+def test_provisioner_fails_clearly_without_a_version_string(body):
+    fake = FakeAuthentik(version_body=body)
+    with pytest.raises(ap.ApiError, match="no version_current string"):
+        run_provisioner(fake, input_for())
+    assert fake.writes == 0

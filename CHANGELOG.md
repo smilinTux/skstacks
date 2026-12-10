@@ -5,6 +5,28 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### Authentik API automation checked against Authentik 2026.11
+
+- Checked every Authentik API call in v1 against the 2026.11 API schema and release notes.
+  Two 2026.11 changes touch them, and both already work on 2026.11 without a behaviour change:
+  - `GET /admin/version/`: `version_latest` is now an object and `version_latest_valid` is gone.
+    The skmesh, skmon, skrac and sksso (CapAuth) provisioners read only `version_current`, which is
+    still a version string. They now read it through one `current_version()` helper per script,
+    which stops with "no version_current string" before any write if that ever changes, instead of
+    a `KeyError`.
+  - `GET /core/applications/` dropped `superuser_full_list`, `for_user` and
+    `only_with_launch_url` and no longer evaluates policies: it lists every application the token
+    may view. sksso `check-access.py` still sends `superuser_full_list=true`, which it needs before
+    2026.11 and which 2026.11 ignores, so it sees every application on both.
+  - Not used here, so nothing changed: the `attributes` filter on the users and groups lists, and
+    `/rac/endpoints/` (skrac's MeshCentral app is an OAuth2 provider, not a RAC provider).
+- Tests: new `v1/tests/fixtures/authentik_api/` holds `/admin/version/` answers for 2024.4.4,
+  2026.8.7 and 2026.11.0 (plus 2026.11's answer before its first update check), written from the
+  upstream serializers and schema at each tag. Each provisioner's tests run against all of them and
+  against an answer without a version string. `test_sksso_check_access.py` models the applications
+  list before and after 2026.11 and checks the report is the same.
+- **Instance action**: none. The framework `authentik_version` default is unchanged.
+
 ### skbackup: restic engine mounts a parent dataset that went from container to file-holding
 
 - With `SRC_RECURSIVE=1` the engine prepares every dataset's directory on a tmpfs, then mounts

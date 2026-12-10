@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 import http_test_server
+from authentik_api_fixtures import VERSION_TAGS, admin_version
 
 SKSSO = pathlib.Path(__file__).resolve().parents[1] / "ansible/optional/sksso"
 PROVISIONER = SKSSO / "src/sksso/capauth_provision.py"
@@ -223,6 +224,7 @@ class FakeAuthentik:
 
     def __init__(self, version="2025.12.3"):
         self.version = version
+        self.version_body = None  # a recorded /admin/version/ answer, when a test sets one
         self.flows = [{"pk": pk, "slug": s} for s, pk in self.FLOWS.items()]
         self.sources, self.ident, self.login, self.bindings, self.conns = [], [], [], [], []
         self.users = [{"pk": 7, "username": "alice"}]
@@ -244,7 +246,7 @@ class FakeAuthentik:
         q = {k: v[0] for k, v in query.items()}
         p = path[len("/api/v3"):]
         if p == "/admin/version/":
-            return 200, {"version_current": self.version}
+            return 200, self.version_body if self.version_body is not None else {"version_current": self.version}
         if p.startswith("/sources/oauth/"):
             rest = p[len("/sources/oauth/"):].strip("/")
             if method in ("POST", "PATCH"):
@@ -677,3 +679,34 @@ def test_linker_refuses_moving_a_key_and_unknown_users(monkeypatch):
     with pytest.raises(SystemExit, match="fingerprint"):
         _run_linker([{"username": "alice", "fingerprint": "nope"}], conns, monkeypatch)
     assert len(conns) == 1
+
+
+@pytest.mark.parametrize("tag", VERSION_TAGS)
+def test_provisioner_reads_the_version_from_each_releases_answer(fake_authentik, tag):
+    """2026.11 turned version_latest into an object and dropped version_latest_valid;
+    version_current, the only field read, is a string on every release. 2024.4 is
+    still refused for its missing source PKCE, as before."""
+    body = admin_version(tag)
+    fake = fake_authentik(body["version_current"])
+    fake.version_body = body
+    out = _provision(_cfg(fake))
+    assert f"authentik: {body['version_current']}" in out.stdout
+    if body["version_current"] == "2024.4.4":
+        assert out.returncode == 1 and "2025.2" in out.stderr
+        assert fake.sources == []
+        return
+    assert out.returncode == 0, out.stderr
+    assert len(fake.sources) == 1
+    again = _provision(_cfg(fake))
+    assert again.returncode == 0 and "created" not in again.stdout
+
+
+@pytest.mark.parametrize("body", [{}, {"version_current": {"version": "2026.11.0"}}])
+def test_provisioner_fails_clearly_without_a_version_string(fake_authentik, body):
+    fake = fake_authentik()
+    fake.version_body = body
+    out = _provision(_cfg(fake))
+    assert out.returncode != 0
+    assert "no version_current string" in out.stderr
+    assert fake.sources == []
+

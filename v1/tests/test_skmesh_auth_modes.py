@@ -32,6 +32,7 @@ import pytest
 import yaml
 
 import http_test_server
+from authentik_api_fixtures import VERSION_TAGS, admin_version
 
 SKMESH = pathlib.Path(__file__).resolve().parents[1] / "ansible/optional/skmesh"
 SKSSO = pathlib.Path(__file__).resolve().parents[1] / "ansible/optional/sksso"
@@ -318,6 +319,7 @@ class FakeAuthentik:
 
     def __init__(self, version="2025.12.3"):
         self.version = version
+        self.version_body = None  # a recorded /admin/version/ answer, when a test sets one
         self.modern = version >= "2024.8"
         self.objects = {"provider": [], "application": [], "role": [], "group": [], "user": [], "token": []}
         self.bindings = []
@@ -334,7 +336,7 @@ class FakeAuthentik:
         q = {k: v[0] for k, v in query.items()}
         p = path[len("/api/v3"):]
         if p == "/admin/version/":
-            return 200, {"version_current": self.version}
+            return 200, self.version_body if self.version_body is not None else {"version_current": self.version}
         if p == "/flows/instances/":
             known = {"default-provider-authorization-implicit-consent": "f-auth",
                      "capauth-authentication": "f-capauth"}
@@ -685,3 +687,31 @@ def test_provisioner_rejects_an_unknown_sub_mode(fake_authentik):
     out = _provision(_cfg(fake, sub_mode="nonsense"))
     assert out.returncode != 0
     assert not fake.objects.get("provider")
+
+
+@pytest.mark.parametrize("tag", VERSION_TAGS)
+def test_provisioner_reads_the_version_from_each_releases_answer(fake_authentik, tag):
+    """2026.11 turned version_latest into an object and dropped version_latest_valid;
+    version_current, the only field read, is a string on every release."""
+    body = admin_version(tag)
+    fake = fake_authentik(body["version_current"])
+    fake.version_body = body
+    out = _provision(_cfg(fake))
+    assert out.returncode == 0, out.stderr
+    assert f"authentik: {body['version_current']}" in out.stdout
+    prov = fake.objects["provider"][0]
+    assert isinstance(prov["redirect_uris"], list) is fake.modern
+    assert ("grant_types" in prov) is body["version_current"].startswith("2026.")
+    again = _provision(_cfg(fake))
+    assert again.returncode == 0 and "created" not in again.stdout and "updated (" not in again.stdout
+
+
+@pytest.mark.parametrize("body", [{}, {"version_current": {"version": "2026.11.0"}}])
+def test_provisioner_fails_clearly_without_a_version_string(fake_authentik, body):
+    fake = fake_authentik()
+    fake.version_body = body
+    out = _provision(_cfg(fake))
+    assert out.returncode != 0
+    assert "no version_current string" in out.stderr
+    assert not any(m in ("POST", "PATCH") for m, *_ in fake.log)
+
