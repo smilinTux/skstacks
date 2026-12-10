@@ -516,7 +516,7 @@ def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
                   "\"Retiring the bootstrap token\")", token_object=True)
     if token is None:
         why = ("the Authentik API did not answer or it refused the API token (the configured tls.ca_bundle was "
-               "accepted: the certificate verified)" if (ctx.settings.get("tls") or {}).get("ca_bundle") else
+               "not rejected)" if (ctx.settings.get("tls") or {}).get("ca_bundle") else
                "the Authentik API did not answer, its certificate did not verify against the system trust store "
                "(if the edge uses an internal or staging CA, set tls.ca_bundle in estate.yml to its bundle), or it "
                "refused the API token")
