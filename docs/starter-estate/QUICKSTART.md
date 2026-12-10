@@ -488,6 +488,22 @@ Read these before you rely on it.
   token"). `doctor` warns until then. `overrides.sksso.SENSITIVE_STORE: swarm` also moves the database
   password and the secret key into Swarm secrets (README "Secrets as Swarm secrets"); `init` does not
   turn either on.
+- **The SSO server and worker run as host uid 1000.** The sksso template sets no `user:` for them and
+  the starter does not turn on Docker userns-remap, so the Authentik image's own uid 1000 is also
+  uid 1000 on the host. On a stock Ubuntu install that is the first account created. Any process
+  running as that uid can read the SSO processes' environment (`/proc/<pid>/environ`) and their files
+  (`/proc/<pid>/root`), which in the starter hold the signing secret key, the database password and
+  the bootstrap password and token. `SENSITIVE_STORE: swarm` does not help here: it moves the
+  database password and the secret key out of the environment, but the same process can still read
+  them from the container's `/run/secrets` through `/proc/<pid>/root`. If uid 1000 is the operator
+  who already has sudo, this adds nothing. It is a leak if uid 1000 is a non-admin account or runs
+  untrusted software. This is an accepted risk of the starter, and no framework fix (a dedicated
+  reserved uid for server and worker) exists yet. To stay clear of it, make sure uid 1000 is the
+  trusted admin account (on a fresh install, the first user you create), not a shared or service
+  account, and that nothing untrusted runs as it. Or enable Docker userns-remap yourself: it
+  applies to every container on the host, needs a Docker restart (which restarts the swarm), and
+  changes who owns files in bind mounts and existing volumes, so existing data may need its
+  ownership changed. The starter does not test it.
 - **`private` trusts the whole tailnet,** including devices shared into it from other
   tailnets and anything another node forwards. Restrict who may reach this machine's ports 80
   and 443 with your tailnet's access rules, and do not share this node out.

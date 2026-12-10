@@ -5,6 +5,14 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### docs: starter limits list the SSO server and worker uid
+
+- `docs/starter-estate/QUICKSTART.md` and `DESIGN.md`: the known limits now say the SSO server and
+  worker run as host uid 1000 (no `user:` in the sksso template, no Docker userns-remap), so any
+  process running as that uid can read their environment. Accepted for the starter. Says when it
+  matters and what an operator can do instead. Docs only, no code change.
+- **Instance action**: none.
+
 ### ci: placement check tests assert the lookup path, skred-scan installs hash-pinned
 
 - `tools/test_changelog_placement.py`: `run_label` now asserts that "label lookup failed" is absent
