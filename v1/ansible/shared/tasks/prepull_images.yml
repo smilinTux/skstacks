@@ -19,7 +19,7 @@
 #
 # Why: `docker stack deploy` changes the service spec first and only then do the
 # nodes pull. A registry that refuses a pull (a transient `denied` from ghcr was
-# seen on a nor sksso deploy, 2026-11-27) leaves every new task at 0/1 while the
+# seen on one estate's sksso deploy, 2026-11-27) leaves every new task at 0/1 while the
 # old spec is already gone: `docker service rollback` restores nothing, because
 # PreviousSpec is the new spec. Pulling first moves that failure in front of the
 # deploy, where nothing running has been touched. A node that already holds a

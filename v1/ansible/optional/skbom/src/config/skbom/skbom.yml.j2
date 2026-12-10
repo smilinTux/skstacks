@@ -181,7 +181,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
-      # first-boot initdb on NFS /var/data can take minutes; 30s killed skbom's init half-way on nor 2026-11-21
+      # first-boot initdb on NFS /var/data can take minutes; 30s killed skbom's init half-way on one estate 2026-11-21
       start_period: {{ skbom.POSTGRES_HEALTH_START_PERIOD | default('300s', true) }}
     deploy:
       mode: replicated

@@ -236,7 +236,7 @@ def test_unit_has_modest_limits_restart_and_env_file_per_instance(host):
 
 
 def test_softflowd_1_0_gets_no_dash_n(host):
-    """Ubuntu 22.04's softflowd 1.0.0 rejects -N and exits (nor, 2026-11-26)."""
+    """Ubuntu 22.04's softflowd 1.0.0 rejects -N and exits (one estate, 2026-11-26)."""
     host.ok()
     exec_line = next(l for l in host.unit_text().splitlines() if l.startswith("ExecStart="))
     assert " -N " not in exec_line and " -T full -p " in exec_line

@@ -1,5 +1,5 @@
 """mariadb-dump without --single-transaction takes a read lock per database
-for the whole dump. On skhub (NAM, 2026-10-16 ~13:13-13:27Z) the daily
+for the whole dump. On skhub (one estate, 2026-10-16 ~13:13-13:27Z) the daily
 `db-backup` service ran `mariadb-dump --all-databases` with no
 --single-transaction against a ~1.5GB Nextcloud DB; the dump sat 13+ min
 "Writing to net" on oc_filecache, 152 Nextcloud queries queued on "Waiting

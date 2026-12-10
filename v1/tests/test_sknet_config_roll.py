@@ -3,7 +3,7 @@ Akvorado configuration changes.
 
 They fetch akvorado.yaml from the orchestrator once, at startup. A changed
 config rolls the orchestrator (the Swarm config is named after its content)
-but not them, so on nor (v2.26.35, 2026-11-27) new classifiers stayed
+but not them, so on one estate (v2.26.35, 2026-11-27) new classifiers stayed
 unapplied until a manual `docker service update --force`.
 
 The rendered script runs against a fake `docker` (and a no-op `sleep`) on PATH

@@ -102,7 +102,7 @@ Each one checks a different link in the chain.
    cluster and expect their normal 200/302, not 403.
 6. A ban is enforced (optional, end to end). Ban an address you control and
    can lose for two minutes, never a host other estates depend on (banning a
-   chi worker cuts chi off from skgit, see the 2026-11 crowdsec 403 incident):
+   an internal worker cuts that site off from the git host, see the 2026-11 crowdsec 403 incident):
    `cscli decisions add --ip <addr> --duration 2m --reason sksec-verify`. Within
    one update interval a request from that address gets 403. Then
    `cscli decisions delete --ip <addr>` and the next pull lets it through again.

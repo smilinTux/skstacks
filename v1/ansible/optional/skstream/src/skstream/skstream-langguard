@@ -4,7 +4,7 @@
 Release-name filters (skstream-converge) cannot see what is inside a file: an
 untagged Spanish or Italian dub scores like an English release, and a MULTi or
 iTA-ENG release carries English but marks a foreign track as the default. On
-nor (2026-11-15) a Plex scan found ~1150 files whose default audio was not
+one estate (2026-11-15) a Plex scan found ~1150 files whose default audio was not
 English, ~60 of them with no English audio at all. This looks at the real audio
 tracks Plex indexed and enforces one rule:
 

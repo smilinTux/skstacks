@@ -279,6 +279,8 @@
         retention_days: "{{ skfence.LOGROTATE_ROTATE | default('7' if env == 'prod' else '3') }}"
 
     - name: Create the {{ app }} directories
+      tags:
+        - always
       file:
         path: "{{ item }}"
         state: directory
@@ -371,6 +373,8 @@
     # never built it, where it is refused and rescheduled, and the pre-pull step
     # rightly fails on such a node.
     - name: Read this node's Swarm node ID (error-pages runs where it was built)
+      tags:
+        - always
       command: docker info --format '{{ '{{' }}.Swarm.NodeID{{ '}}' }}'
       register: skfence_build_node
       changed_when: false

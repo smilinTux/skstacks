@@ -86,7 +86,7 @@ If debug information shows "unknown" values:
    - Verify socket-proxy is accessible: `curl http://tasks.error-pages-docker-proxy:2375/swarm`
    - Check service logs for API errors: `docker service logs skfenceha-{env}_error-pages`
 2. **Container/Node Information Issues**:
-   - Ensure Docker socket is mounted: `/var/run/docker.sock:/var/run/docker.sock:ro` (fallback)
+   - No Docker socket is mounted; all Docker API access goes through `SOCKET_PROXY_URL` (a read-only proxy).
    - Verify environment variables are set correctly
    - Check service logs: `docker service logs skfenceha-{env}_error-pages`
 

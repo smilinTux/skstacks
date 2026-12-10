@@ -1,5 +1,5 @@
 """skfenceha (and skfence)'s dashboard/API router always builds
-`<name>[-env].<cluster>.<domain>` for its Host() rule. NAM's old dashboard
+`<name>[-env].<cluster>.<domain>` for its Host() rule. One estate's old dashboard
 router had no cluster segment (`skfenceha.<domain>`) while every other
 router in the same file kept building the full cluster-qualified hostname.
 `skfenceha.DASHBOARD_HOST` (and `skfence.DASHBOARD_HOST`) is an optional

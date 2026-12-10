@@ -233,3 +233,19 @@ def test_a_tag_on_a_tree_says_it_does_not_point_at_a_commit(world, tmp_path):
     with pytest.raises(EstateError) as exc:
         instance.GitOps()._checkout_tag(world.fw, bad)
     assert "does not point at a commit" in str(exc.value) and "local changes" not in exc.value.next_action
+
+
+def role_vault_files(w):
+    return sorted((w.inst / "v1" / "ansible").rglob("*_vault.yml"))
+
+
+def test_a_corrupt_role_vault_stops_before_the_pin_moves_anything(world):
+    publish_connected_new_tag(world)
+    vaults = role_vault_files(world)
+    assert vaults, "init should have written role vaults"
+    vaults[len(vaults) // 2].write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\nnot-base64-!!!\n")
+    before = full_state(world) + tuple(v.read_bytes() for v in vaults)
+    with pytest.raises(EstateError) as exc:
+        update(world, NEW)
+    assert "cannot decrypt" in str(exc.value) and "_vault.yml" in str(exc.value)
+    assert full_state(world) + tuple(v.read_bytes() for v in role_vault_files(world)) == before

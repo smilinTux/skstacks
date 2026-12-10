@@ -70,6 +70,6 @@ def test_unknown_returns_suggestions_not_a_dead_end():
 
 
 def test_a_single_pick_never_silently_adds_everything():
-    # the bug Chef hit: asking for one must NOT default to the whole stack
+    # the bug the operator hit: asking for one must NOT default to the whole stack
     i = interpret("I just want huggingface downloads")
     assert i.kind == "add_one" and i.target == "skhf"

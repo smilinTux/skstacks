@@ -1,7 +1,7 @@
 """shared/tasks/postgres_hba_guard.yml: an existing data dir always gets the network login rule.
 
 The postgres entrypoint writes `host all all all scram-sha-256` only when it creates the
-cluster. A hand-made data dir (manual initdb during the nor skgit restore, 2026-11-11) lacked
+cluster. A hand-made data dir (manual initdb during one estate's skgit restore, 2026-11-11) lacked
 it and the app was refused until the line was added by hand. The guard runs before the stack
 deploy, in both data-dir layouts, and never touches a fresh dir or an existing rule.
 """

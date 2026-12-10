@@ -1,6 +1,6 @@
 """skbook hardcoded `node.role == worker` on bookstack, db and db-backup,
 while the live skbook-prod stack has no placement constraint at all (its
-tasks run on managers). On skstack01 the whole /var/data tree, including
+tasks run on managers). On a production instance the whole /var/data tree, including
 /var/data/runtime where the db volume's bind device lives, is one NFS export
 mounted on every node, so any node can run any of the three services.
 

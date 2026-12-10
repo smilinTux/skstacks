@@ -6,7 +6,7 @@
 
 ## Capability / Provider
 - **Capability:** Observability — metrics, logs, traces with OTel standard
-- **Provider:** Prometheus (metrics) + Grafana (dashboards) + Loki (logs; the strategic log store, Chef 2026-11-11) + Tempo (traces) + Grafana Alloy (OTel)
+- **Provider:** Prometheus (metrics) + Grafana (dashboards) + Loki (logs; the strategic log store, decided 2026-11-11) + Tempo (traces) + Grafana Alloy (OTel)
 - **Alternates:** SigNoz (all-in-one, ClickHouse)
 - **Platforms:** docker-swarm, kubernetes
 

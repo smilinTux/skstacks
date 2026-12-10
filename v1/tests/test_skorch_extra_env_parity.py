@@ -1,4 +1,4 @@
-"""Live-parity hook: skorch (n8n) on skstack01 sets N8N_MCP_SERVER_ENABLED/
+"""Live-parity hook: skorch (n8n) on a production instance sets N8N_MCP_SERVER_ENABLED/
 HOST/PATH/PORT (confirmed via docker service inspect skorch-prod_n8n, names
 only), which skorch.env.j2 had no place for. skorch_cfg.extra_env closes the
 gap generically, matching the pattern already used for sksso/skpeek."""

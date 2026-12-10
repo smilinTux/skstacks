@@ -62,6 +62,15 @@ def test_the_shipped_example_is_valid_and_loads(raw):
     (lambda e: e["sso"].update(label="a" * 64), "sso.label: one DNS label"),
     (lambda e: e["sso"].update(label=7), "sso.label: one DNS label"),
     (lambda e: e["sso"].update(label="-x"), "sso.label: one DNS label"),
+    (lambda e: e.update(cluster_name="demo\n"), "cluster_name"),
+    (lambda e: e.update(framework_ref="skstacks-v1.2.3\n"), "framework_ref"),
+    (lambda e: e.update(acme_email="ops@example.com\n"), "acme_email"),
+    (lambda e: e["sso"].update(admin_email="ops@example.com\n"), "sso.admin_email"),
+    (lambda e: e["sso"].update(image=settings.DEFAULT_SSO_IMAGE + "\n"), "sso.image"),
+    (lambda e: e["cloudflare"].update(account_id="a" * 32 + "\n"), "account_id"),
+    (lambda e: e["sso"].update(label="login\n"), "sso.label: one DNS label"),
+    (lambda e: e["dashboard"].update(label="panel\n"), "dashboard.label: one DNS label"),
+    (lambda e: e.update(domain="example.com\n"), "domain"),
     (lambda e: (e["sso"].update(label="same"), e["dashboard"].update(label="same")),
      "sso.label: must differ from dashboard.label"),
     (lambda e: e["sso"].update(label="traefik"), "sso.label: must differ from dashboard.label"),
@@ -346,3 +355,11 @@ def test_the_default_label_sso_is_not_reserved_and_the_clash_helper_sees_both_ho
     assert "login host" in settings.framework_host_clash(s, "mylogin")
     assert "dashboard host" in settings.framework_host_clash(s, "traefik")
     assert settings.framework_host_clash(s, "hello") is None
+
+
+def test_sso_label_of_another_framework_role_is_accepted_for_now(raw):
+    """Pins the narrower reserved list (the 7 deployable roles, not framework_role_names()):
+    validate() has no framework checkout to read the directory names from."""
+    e = copy.deepcopy(raw)
+    e["sso"]["label"] = "skmon"
+    assert not [x for x in settings.validate(e) if "sso.label" in x]

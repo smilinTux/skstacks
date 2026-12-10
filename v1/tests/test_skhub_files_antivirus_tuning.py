@@ -1,7 +1,7 @@
 """The files_antivirus app's own scan-size settings (av_max_file_size,
 av_stream_max_length) must track clamd's StreamMaxLength (test_skhub_clamav_tuning
 covers the clamd.conf side), but only when files_antivirus is actually installed and
-enabled: NAM runs the clamav container without ever installing files_antivirus, so an
+enabled: one production estate runs the clamav container without ever installing files_antivirus, so an
 unconditional occ config:app:set would write orphaned appconfig rows for an app that is
 not there. This task is gated on a new skhub.enable_files_antivirus flag, the same
 pattern already used for skhub.enable_collabora / skhub.enable_talk_hpb. It is additional

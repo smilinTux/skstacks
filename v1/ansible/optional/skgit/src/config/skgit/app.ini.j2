@@ -46,7 +46,7 @@ MAX_GIT_DIFF_LINES = 1000000
 # Global git config for every git process Forgejo spawns (repack, gc, upload
 # pack); Forgejo writes it into its own git home at startup. Bounded so
 # concurrent repacks of big repositories cannot take the container past its
-# memory limit (nor skgit was OOM-killed this way on 2026-11-11, and the hand
+# memory limit (one estate's skgit was OOM-killed this way on 2026-11-11, and the hand
 # patch was lost on the next re-render). gc.auto off because Forgejo's own
 # cron runs housekeeping. skgit.GIT_CONFIG (a dict of git config key: value)
 # replaces a default or adds a key.

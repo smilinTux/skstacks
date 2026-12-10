@@ -181,7 +181,7 @@ is the same knob for skfence's own dumper, independent of this one.
 **Cert reload without a restart (`traefik-certs-watch`)**: `traefik-worker`
 reads `acme.json` once, at container start, and never again -- a cert renewed
 or newly issued by `traefik-acme` never reached a running worker without
-restarting it (confirmed on the NAM estate, 2026-10-24; a worker cert expired
+restarting it (confirmed on a production estate, 2026-10-24; a worker cert expired
 on one estate because nothing ever restarted the workers after a renewal).
 Fixed by `traefik-certs-watch`: a tiny sidecar (global mode, same placement
 as `traefik-worker`, no Docker socket, no network) that runs on every

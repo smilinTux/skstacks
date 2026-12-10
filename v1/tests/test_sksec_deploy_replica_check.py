@@ -1,6 +1,6 @@
 """sksec deploy script: the health check must accept any converged replica
-count (nor runs the bouncer at 2/2 "max 1 per node") and a failing log dump
-must not abort the script under `set -e`. v2.26.38 on nor exited 1 after a
+count (one estate runs the bouncer at 2/2 "max 1 per node") and a failing log dump
+must not abort the script under `set -e`. v2.26.38 on one estate exited 1 after a
 fully converged deploy because the check compared against a literal "1/1".
 """
 import re

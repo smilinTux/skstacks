@@ -6,7 +6,7 @@ it with only `node.role == manager`, so Swarm was free to schedule the
 service's task on any of the other managers, which never built the image:
 "failed to resolve reference ... not found", rejected and rescheduled
 every ~5s forever (observed 2026-10-03/04, skfenceha stage of the v2.25.0
-release-gate run, hung 5h+18m twice; same class hit NAM 2026-10-01).
+release-gate run, hung 5h+18m twice; same class hit an HA estate 2026-10-01).
 
 Fix: constrain error-pages to the same node.labels.traefik.acme.master
 label traefik-acme already uses, since it is always the exact node that

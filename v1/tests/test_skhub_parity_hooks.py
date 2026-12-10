@@ -1,5 +1,5 @@
-"""Live-parity hooks for skhub (live_parity run, framework vs skstack01
-prod). Each defaults to the previously rendered value, so an instance that
+"""Live-parity hooks for skhub (live_parity run, framework vs a production
+instance). Each defaults to the previously rendered value, so an instance that
 sets none of them renders unchanged:
 
 - skhub.REDIS_RESOURCES_LIMITS_MEMORY / REDIS_RESOURCES_RESERVATIONS_MEMORY

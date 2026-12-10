@@ -69,7 +69,7 @@ def test_api_chat_install_one_adds_only_that_app():
     out = web.api_chat("just install the hf downloader")
     assert out["kind"] == "add_one"
     assert out["added"] == ["skhf"]
-    # the bug Chef hit: a single ask must NOT pull in the whole stack
+    # the bug the operator hit: a single ask must NOT pull in the whole stack
     assert out["plan"]["services"] >= 1
     assert "skmedia" not in [n["name"] for n in __import__("skwire").all_nodes()]
 

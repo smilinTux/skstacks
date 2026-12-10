@@ -109,7 +109,7 @@
 
     - name: Validate skstream.CLI_DEBRID_VERSION (a clyde commit SHA or '')
       # Release tags install the Windows-only release asset and cli_debrid never
-      # starts (nor 2026-11-28); only a full commit SHA makes DUMB fetch source.
+      # starts (one estate, 2026-11-28); only a full commit SHA makes DUMB fetch source.
       assert:
         that:
           - >-

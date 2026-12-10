@@ -22,7 +22,7 @@ shells out to `src/skdash/generate_dashy_config.py`, a ~580-line script that:
   one.
 - **Detects "technology" and icon** via two large hardcoded dictionaries
   keyed on this estate's own service names (`skfence`, `skgit`, `skmon`,
-  `skgentis`, `skform`, ...) and matches them against this estate's real
+  `skledger`, `skform`, ...) and matches them against this estate's real
   domain and cluster name (both hardcoded into the script's own defaults).
 - **Categorizes into 9 fixed sections** ("Core Infrastructure", "Security
   Services", ...) using the same hardcoded name substrings.
@@ -47,7 +47,7 @@ public framework.
 | Traefik API reachable at a URL | the URL itself (a `skfence.<cluster>.<domain>` hostname built from this estate's own naming convention) is this estate's convention | "query some URL for `/api/http/routers`" is a Traefik API contract every instance shares |
 | Auth to reach that URL | none needed on this estate (network-segmented) | other instances may put Traefik's API behind basic/bearer auth; the framework should support a secret without assuming one is always required |
 | FQDN extraction (`Host()` regex) | no | pure Traefik rule syntax |
-| Technology/icon map (`skfence`->`traefik`, `skgentis`->`treasury`, ...) | yes, keyed on this estate's private service names | the *mechanism* (map a pattern to a group/icon) is generic; the *entries* are not |
+| Technology/icon map (`skfence`->`traefik`, `skledger`->`treasury`, ...) | yes, keyed on this estate's private service names | the *mechanism* (map a pattern to a group/icon) is generic; the *entries* are not |
 | 9 fixed categories | yes, this estate's taxonomy | the *mechanism* (bucket by pattern into a named section) is generic; the categories are not |
 | Docker-label fallback | somewhat (assumes manager-node Docker access, which every swarm node has, but it duplicates the API path for no real gain) | dropped: the static-sections fallback below covers "API unreachable" more simply and without a second discovery code path to maintain |
 | Vault-overrides-everything merge | no | this is exactly the mechanism a generic framework needs |
@@ -165,7 +165,7 @@ skdash:
       - { pattern: "skstor|minio|sksync|syncthing", group: "Storage Services" }
       - { pattern: "skorch|n8n", group: "Workflow Automation" }
       - { pattern: "sketh|geth|lighthouse|skxrpld|xrpl", group: "Blockchain Services" }
-      - { pattern: "skmatrix|matrix|skgentis|skform", group: "Business Applications" }
+      - { pattern: "skmatrix|matrix|skledger|skform", group: "Business Applications" }
     default_group_name: "Other Services"
 ```
 

@@ -20,7 +20,7 @@
 # Why: the official postgres entrypoint appends `host all all all
 # scram-sha-256` to pg_hba.conf only when it creates the cluster itself (no
 # PG_VERSION yet). A data directory made by hand, for example a manual initdb
-# during a restore (nor skgit, 2026-11-11), has only the local trust rules, so
+# during a restore (one estate's skgit, 2026-11-11), has only the local trust rules, so
 # the app container on the overlay network is refused and the service is down
 # until someone adds the line by hand.
 #

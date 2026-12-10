@@ -1,10 +1,12 @@
 """sksso branding: the skworld pack and the optional-parts contract of
 tasks/branding.yml. No network, no Authentik: static checks on the pack files
 and on the task YAML."""
+import os
 import py_compile
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1] / "ansible" / "optional" / "sksso"
@@ -76,12 +78,108 @@ def test_only_framework_packs_ship():
     assert shipped == {"_email", "skworld"}, shipped
 
 
+def _pack_files():
+    return sorted(f for f in PACK.rglob("*") if f.is_file())
+
+
+class _BadEntry(Exception):
+    pass
+
+
+def _compile_denylist():
+    """Same source and format as the CI estate denylist gate: the ESTATE_DENYLIST env var, one
+    regex per line, blank lines and `#` comments ignored, case-insensitive. There is deliberately no
+    built-in list here. Returns (compiled list, None) or (None, safe message): a bad entry is named
+    by number only, with `from None` like v2/skred/denylist.py."""
+    compiled = []
+    try:
+        for ln in os.environ.get("ESTATE_DENYLIST", "").splitlines():
+            ln = ln.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            try:
+                compiled.append(re.compile(ln, re.I))
+            except re.error:
+                raise _BadEntry(f"denylist entry {len(compiled) + 1} is not a valid regex") from None
+    except _BadEntry as e:
+        return None, str(e)
+    return compiled, None
+
+
+def _read_lines(path):
+    """The file's lines, or None for a binary or undecodable file (skipped, like the CI scanner)."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    try:
+        return data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
+
+
+def _scan(rx_list):
+    """Return safe failure strings only: file and line, plus the entry number.
+
+    The patterns, the compiled regexes, the matched text and the file content stay inside this
+    helper, so neither a failure message nor a traceback can print them (CI masks exact secret
+    values only)."""
+    out = []
+    for f in _pack_files():
+        rel = f.relative_to(PACK)
+        lines = _read_lines(f)
+        if lines is None:
+            continue
+        for n, line in enumerate(lines, 1):
+            for i, rx in enumerate(rx_list, 1):
+                if rx.search(line):
+                    out.append(f"{rel}:{n} matched denylist entry {i}")
+    return out
+
+
+_IPV4 = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b")
+_DASHES = re.compile("[\u2013\u2014]")
+
+
+def _scan_generic():
+    out = []
+    for f in _pack_files():
+        rel = f.relative_to(PACK)
+        for n, line in enumerate(_read_lines(f) or [], 1):
+            if _IPV4.search(line):
+                out.append(f"{rel}:{n} has an IPv4 address")
+            if _DASHES.search(line):
+                out.append(f"{rel}:{n} has an em or en dash")
+    return out
+
+
+def _estate_check():
+    """-> ("skip" | "fail" | "ok", safe message). Every pattern, compiled regex and file content lives
+    in frames that have returned by the time the test calls pytest.fail, so not even `-l --full-trace`
+    has a value to print."""
+    patterns, err = _compile_denylist()
+    if err:
+        return "fail", err
+    if not patterns:
+        return "skip", "ESTATE_DENYLIST is not set; the CI denylist gate covers this check"
+    hits = _scan(patterns)
+    return ("fail", "; ".join(hits)) if hits else ("ok", "")
+
+
+def test_no_ip_addresses_or_typographic_dashes_in_pack():
+    hits = _scan_generic()
+    if hits:
+        pytest.fail("; ".join(hits), pytrace=False)
+
+
 def test_no_estate_identifiers_in_pack():
-    banned = re.compile(r"douno\.it|skstack01|nativeasset|\b\d{1,3}(\.\d{1,3}){3}\b", re.I)
-    for f in PACK.rglob("*"):
-        if f.is_file():
-            assert not banned.search(f.read_text()), f
-            assert "—" not in f.read_text() and "–" not in f.read_text(), f
+    kind, msg = _estate_check()
+    if kind == "skip":
+        pytest.skip(msg)
+    if kind == "fail":
+        pytest.fail(msg, pytrace=False)
 
 
 # --- sksso.branding_dir: instance-owned packs -------------------------------

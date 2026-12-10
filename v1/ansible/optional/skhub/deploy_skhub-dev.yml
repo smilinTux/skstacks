@@ -1210,7 +1210,7 @@
 
     - name: Tune ClamAV scan size limits in Nextcloud (files_antivirus)
       # Only when files_antivirus is actually installed/enabled (skhub.enable_files_antivirus):
-      # NAM runs the clamav container without installing files_antivirus at all, and an
+      # one production estate runs the clamav container without installing files_antivirus at all, and an
       # unconditional occ config:app:set would write orphaned appconfig rows for an app that
       # is not there. The byte value is derived from the same CLAMD_STREAM_MAX_LENGTH_MB knob
       # clamd.conf.j2 uses, so the two never drift apart.
@@ -1314,7 +1314,7 @@
         - maintenance
 
     # 2026-08-15: nextcloud.log had grown to 303G apparent / 24G on disk on
-    # skstack01 because loglevel was 0 (DEBUG) and log_rotate_size was unset
+    # a production instance because loglevel was 0 (DEBUG) and log_rotate_size was unset
     # (Nextcloud never rotates unless this is non-zero). Enforce sane values
     # on every deploy. NOTE: loglevel 2 also means the log goes quiet, so a
     # healthcheck must NOT key off log freshness (see the cron service in

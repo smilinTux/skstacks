@@ -342,7 +342,7 @@ def _task(pb_text, name):
 
 
 def test_account_gets_a_fixed_non_system_uid_outside_the_container_range():
-    # Found on the ziowk01 gate 2026-11-06: `system: true` handed skpatch-ro uid
+    # Found on a lab host gate 2026-11-06: `system: true` handed skpatch-ro uid
     # 999, the uid the postgres containers run as, so userdel refused forever
     # ("currently used by process"). The account must own a fixed uid/gid far
     # above the SYS_UID range (100..999) and the first regular users.

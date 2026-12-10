@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import sk_estate_doctor_testkit as dk  # noqa: E402
 import sk_estate_testkit as kit  # noqa: E402
-from sk_estate import apps_cmd, status  # noqa: E402
+from sk_estate import EstateError, apps_cmd, status  # noqa: E402
 
 IMG = "traefik/whoami:v1.12.0@sha256:" + "c" * 64
 
@@ -429,8 +429,8 @@ def test_loading_apps_refuses_an_existing_file_that_takes_the_login_label(env):
     (env.inst / "estate.yml").write_text(yaml.safe_dump(est, sort_keys=False))
     (env.inst / "apps" / "mylogin.yml").write_text(yaml.safe_dump(
         {"schema": 1, "name": "mylogin", "kind": "container", "image": IMG, "port": 80, "visibility": "sso"}))
-    ctx = env.context() if hasattr(env, "context") else None
-    with pytest.raises(Exception) as exc:
+    ctx = env.context()
+    with pytest.raises(EstateError) as exc:
         load_apps(ctx)
     assert "mylogin.example.com" in str(exc.value) and "login host" in str(exc.value)
     assert settings_mod.sso_host(ctx.settings) == "mylogin.example.com"

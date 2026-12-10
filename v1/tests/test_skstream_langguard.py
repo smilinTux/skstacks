@@ -1,6 +1,6 @@
 """skstream-langguard: English audio for every Plex viewer, foreign dubs re-fetched.
 
-nor (2026-11-15): release-name filters let through ~1150 files whose default
+one estate (2026-11-15): release-name filters let through ~1150 files whose default
 audio was not English (MULTi/iTA-ENG releases, untagged dubs), ~60 of them with
 no English audio at all, and a friend account (no language preference of its
 own on our side) got French on Heart of the Beast. The guard reads the audio

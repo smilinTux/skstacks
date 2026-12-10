@@ -13,7 +13,7 @@
 # Why every manager node runs its own copy of this script, instead of one
 # shared instance dumping straight into the NFS-backed dynamic directory:
 # NFS gives no change notification to a DIFFERENT node than the one that
-# wrote the file. Confirmed on the NAM estate, 2026-10-24: a write to the
+# wrote the file. Confirmed on a production estate, 2026-10-24: a write to the
 # shared dynamic config directory on node A never fired node B's inotify
 # watch (see CHANGELOG and docs/runbooks). A single shared writer would
 # only ever wake up the node it happens to run on.

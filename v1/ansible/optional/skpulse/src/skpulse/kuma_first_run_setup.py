@@ -23,7 +23,7 @@ the just-created account can actually log in before moving on.
 Reused by two callers: the role's own fresh-install task (setup only is
 load-bearing there; the login+setSettings tail is this redundant but
 harmless proof), and an operator completing first-run setup by hand on
-an existing instance (nor, NAM) exactly as done live on nor 2026-10-24.
+an existing instance exactly as done live on a production estate 2026-10-24.
 
 Reads {"host": "...", "port": 3001} from argv[1] (no secrets) and a
 password from argv[2] (a local file, never a command-line argument).

@@ -1,6 +1,6 @@
 """skbom enables Dependency-Track's OSV vulnerability source.
 
-On the nor estate, Dependency-Track 4.14.7 had only NVD enabled. NVD matches
+On one estate, Dependency-Track 4.14.7 had only NVD enabled. NVD matches
 CPEs and a Trivy CycloneDX SBOM carries purls, so 100 projects with hundreds of
 components showed zero vulnerabilities. The fix was applied by hand through the
 admin API; Dependency-Track keeps it in its database, so a fresh skbom lost it.

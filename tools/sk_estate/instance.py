@@ -489,6 +489,17 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
     sec_text = dump_yaml(sec, "# Source of truth for every secret. Encrypted; edit with sk-estate or ansible-vault.\n")
     role_vaults = render_role_vaults(final, sec)
     inventory = inventory_text(final, instance, hooks.hostname())
+    # Every existing role vault is read again by write_if_changed below. Decrypt them now, so a corrupt one or a
+    # wrong password fails here, before the pin, instead of after secrets.vault.yml and estate.yml were written.
+    for role in role_vaults:
+        existing = instance / role_vault_rel(role)
+        if existing.exists():
+            try:
+                vault.view_text(existing)
+            except EstateError:
+                raise EstateError(f"cannot decrypt {existing}: corrupt file or wrong vault password file?",
+                                  next_action="restore the vault password file this instance was created with, "
+                                              "or delete that generated role vault so it is rewritten") from None
 
     # --- framework pin, then the writes. A failed fetch or checkout raises here and leaves
     # estate.yml, secrets.vault.yml and framework/ as they were.

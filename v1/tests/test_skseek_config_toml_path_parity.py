@@ -1,5 +1,5 @@
 """Live-parity hook: skseek's config.toml lives at
-/var/data/skseek-prod/config/config.toml on skstack01 (verified via
+/var/data/skseek-prod/config/config.toml on a production instance (verified via
 `docker service inspect skseek-prod_skseek`), not
 /var/data/config/skseek-prod/config.toml the framework hardcodes.
 skseek.CONFIG_TOML_PATH makes the path instance-settable, wired through both

@@ -82,7 +82,7 @@ def test_relay_hostname_and_key_are_optional_cli_flags():
 def test_image_tag_is_overridable_per_instance():
     """skdesk.IMAGE_TAG lets an instance pin its own tag (as the old
     private-repo source did) instead of the framework's digest default -
-    caught by NAM's phase-4 render-proof: the prior image line read from a
+    caught by one estate's phase-4 render-proof: the prior image line read from a
     bare, unnamespaced `skdesk_image` var with no vault wiring at all, so
     an instance's skdesk.IMAGE_TAG was silently ignored."""
     doc = render("prod", IMAGE_TAG="1.1.14")
