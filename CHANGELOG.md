@@ -35,6 +35,21 @@ Each entry says what an instance must do, if anything.
   `cluster_name`. An instance that sets neither now fails at the skorch, skseek or skhealth deploy
   with a message naming the variable, instead of deploying under a placeholder name.
 
+### docs: sksso Authentik upgrade runbook (2024.4.2 to 2026.11)
+
+- New `docs/runbooks/sksso-authentik-upgrade.md`, linked from the sksso README. Upstream allows no
+  skipped releases (enforced from 2026.8 on), so the path from the framework default is every minor
+  at its latest patch: 2024.4.4, 2024.6.5, 2024.8.6, 2024.10.5, 2024.12.5, 2025.2.4, 2025.4.4,
+  2025.6.4, 2025.8.6, 2025.10.4, 2025.12.6, 2026.2.7, 2026.5.9, 2026.8.7, 2026.11.0. Per-hop notes
+  for Swarm: the 2025.8 task system (drain the old worker), Redis unused from 2025.10, files at
+  `/data/media` from 2025.12, trusted proxies in 2026.8, and the Base URL that 2026.11 requires
+  (`AUTHENTIK_WEB__BASE_URL`).
+- It lists four role gaps to close before the default can move: the unused `redis` service, the
+  `/media` mount (2025.12 expects `/data/media`), no `AUTHENTIK_WEB__BASE_URL`, and two API calls
+  that 2026.11 changes (`check-access.py`'s `superuser_full_list`, `/admin/version/` readers).
+- **Instance action**: none (documentation). Read the runbook before any Authentik version change;
+  an instance on 2026.8.x needs only the 2026.11 hop.
+
 ### docs: starter limits list the SSO server and worker uid
 
 - `docs/starter-estate/QUICKSTART.md` and `DESIGN.md`: the known limits now say the SSO server and
