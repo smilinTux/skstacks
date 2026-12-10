@@ -471,8 +471,8 @@ def bootstrap_token_exists(ctx: Context) -> bool | None:
     if bundle and p.rc == CURL_BAD_CA_FILE:
         raise BundleProblem(f"tls.ca_bundle is {bundle}, which curl could not read as a CA bundle")
     if bundle and p.rc == CURL_PEER_VERIFY:
-        raise BundleProblem(f"TLS verification of {host} against tls.ca_bundle ({bundle}) failed: the edge certificate "
-                            "is not signed by a CA in that file")
+        raise BundleProblem(f"TLS verification of {host} did not verify against {bundle} (tls.ca_bundle): the "
+                            "edge certificate is not signed by a CA in that file, or its name or dates are wrong")
     if not p.ok:
         return None
     try:
@@ -496,8 +496,10 @@ def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
     except BundleProblem as e:
         # FAIL, not SKIP or WARN: the operator named a bundle and this check cannot do its job with it, and
         # tls.certs fails the same way for a certificate that does not verify. Nothing was sent to the edge.
+        still = ("; still deployed: " + "; ".join(f"{svc} has {', '.join(v)}" for svc, v in sorted(found.items()))
+                 if found else "")
         return _r("sso.bootstrap_retired", FAIL, "The SSO API could not be verified with the configured CA bundle",
-                  f"{e}. The bootstrap token object was not checked", "fix the file, or set tls.ca_bundle in estate.yml "
+                  f"{e}. The bootstrap token object was not checked{still}", "fix the file, or set tls.ca_bundle in estate.yml "
                   "to the bundle that signed the edge certificate (or remove it to use the system trust store)")
     nxt = ("after you have signed in as the admin: set overrides.sksso.BOOTSTRAP_RETIRED: true in estate.yml, run "
            "`sk-estate up --execute --from gate`, then retire the token (v1/ansible/optional/sksso/README.md, "
@@ -513,10 +515,13 @@ def check_bootstrap_retired(ctx: Context, o: Opts) -> CheckResult:
                   "`authentik-bootstrap-token` is still in the database", "run retire-bootstrap-token.sh (sksso README, "
                   "\"Retiring the bootstrap token\")", token_object=True)
     if token is None:
+        why = ("the Authentik API did not answer or it refused the API token (the configured tls.ca_bundle was "
+               "accepted: the certificate verified)" if (ctx.settings.get("tls") or {}).get("ca_bundle") else
+               "the Authentik API did not answer, its certificate did not verify against the system trust store "
+               "(if the edge uses an internal or staging CA, set tls.ca_bundle in estate.yml to its bundle), or it "
+               "refused the API token")
         return _r("sso.bootstrap_retired", SKIP, "The SSO bootstrap token object was not checked",
-                  "no bootstrap password or token is in the SSO service specs, but the Authentik API did not answer, "
-                  "its certificate did not verify against the system trust store (if the edge uses an internal or "
-                  "staging CA, set tls.ca_bundle in estate.yml to its bundle), or it refused the API token")
+                  "no bootstrap password or token is in the SSO service specs, but " + why)
     return _r("sso.bootstrap_retired", PASS, "No bootstrap password or token in the SSO service specs or in Authentik")
 
 

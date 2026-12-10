@@ -34,9 +34,6 @@ tailscale:
 ssh:
   tailnet_only: false               # true needs tailscale.enabled
 
-tls:
-  ca_bundle: ""                     # optional absolute path of a CA bundle on this host (internal or staging CA); doctor verifies the local SSO API with it (--cacert). Empty: the system trust store
-
 firewall:
   enabled: true                     # must be true in the tailnet profile (sso.<domain> is private by DNS and firewall only)
 

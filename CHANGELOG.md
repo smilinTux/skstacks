@@ -11,7 +11,8 @@ Each entry says what an instance must do, if anything.
   estate whose edge certificate comes from an internal or staging CA it always came back SKIP. New optional
   `estate.yml` setting `tls.ca_bundle`: an absolute path to a CA bundle on the estate host. When set, doctor
   passes it to that curl as `--cacert` (the connection stays pinned to 127.0.0.1 with the SSO name, and the token
-  still goes on stdin). `-k` and `--insecure` are not used anywhere.
+  still goes on stdin). `-k` and `--insecure` are not used anywhere. Documented in the QUICKSTART doctor
+  section and the DESIGN settings table; `estate.yml.example` is unchanged (the key is optional).
 - A configured file that is missing or unreadable, or a bundle that does not verify the edge certificate, is a FAIL
   that names `tls.ca_bundle` (no request is sent for a missing file). Unset behaves as before: system trust store,
   and a certificate it does not know stays SKIP, now with a hint to set the key. `sk-estate validate` accepts a

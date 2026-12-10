@@ -139,6 +139,28 @@ def test_sso_bootstrap_retired_fails_when_the_bundle_does_not_verify_the_edge(en
     assert r.status == FAIL and "verification" in r.detail and "tls.ca_bundle" in r.detail
 
 
+def test_broken_bundle_does_not_hide_a_bootstrap_secret_still_deployed(env):
+    env.world.service_env["sksso-prod_worker"] = ["AUTHENTIK_BOOTSTRAP_TOKEN=x-not-real"]
+    ctx = _with_bundle(env, "/etc/sk-estate/absent.pem", create=False)
+    r = _bootstrap(ctx, env)
+    assert r.status == FAIL and "sksso-prod_worker has AUTHENTIK_BOOTSTRAP_TOKEN" in r.detail
+    assert "x-not-real" not in r.detail
+
+
+def test_curl_exit_60_names_the_bundle_path(env):
+    ctx = _with_bundle(env)
+    env.world.token_api_rc = 60
+    assert "did not verify against /etc/sk-estate/ca.pem" in _bootstrap(ctx, env).detail
+
+
+def test_other_curl_failure_with_a_bundle_does_not_blame_the_system_store(env):
+    ctx = _with_bundle(env)
+    env.world.token_api_up = False
+    r = _bootstrap(ctx, env)
+    assert r.status == SKIP and "system trust store" not in r.detail and "set tls.ca_bundle" not in r.detail
+    assert "tls.ca_bundle" in r.detail
+
+
 def test_sso_bootstrap_retired_fails_when_curl_cannot_read_the_bundle(env):
     ctx = _with_bundle(env)
     env.world.token_api_rc = 77

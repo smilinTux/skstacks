@@ -43,6 +43,7 @@ DEFAULT_SSO_LABEL = "sso"
 # accepted by this check; an app that takes the login label is still refused where apps are loaded.
 RESERVED_LABELS = ("traefik", "www", "capauth") + ROLES
 # Always use fullmatch with these patterns: `$` also matches before a final newline, so `match` would accept "login\n".
+CA_BUNDLE_RE = re.compile(r"/[^\x00-\x1f\x7f]*")
 LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 FRAMEWORK_REF_RE = re.compile(r"^skstacks-v\d+\.\d+\.\d+$")
@@ -160,7 +161,7 @@ def validate(d: Any) -> list[str]:
         errs.append("ssh.tailnet_only: requires tailscale.enabled")
 
     ca = sect("tls").get("ca_bundle", "")
-    if not (isinstance(ca, str) and (ca == "" or (ca.startswith("/") and "\n" not in ca and "\0" not in ca))):
+    if not (isinstance(ca, str) and (ca == "" or CA_BUNDLE_RE.fullmatch(ca))):
         errs.append("tls.ca_bundle: an absolute path (the file may be missing now; doctor reports it) or empty")
 
     fw_enabled = sect("firewall").get("enabled", True)

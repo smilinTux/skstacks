@@ -87,6 +87,8 @@ def test_the_shipped_example_is_valid_and_loads(raw):
     (lambda e: e.update(tls={"ca_bundle": "ca.pem"}), "tls.ca_bundle"),
     (lambda e: e.update(tls={"ca_bundle": 7}), "tls.ca_bundle"),
     (lambda e: e.update(tls={"ca_bundle": "/etc/ca.pem\n"}), "tls.ca_bundle"),
+    (lambda e: e.update(tls={"ca_bundle": "/etc/ca.pem\r"}), "tls.ca_bundle"),
+    (lambda e: e.update(tls={"ca_bundle": "/etc/ca\t.pem"}), "tls.ca_bundle"),
     (lambda e: e.update(tls={"bundle": "/etc/ca.pem"}), "tls.bundle: unknown key"),
 ])
 def test_invalid_settings_are_refused(raw, mutate, needle):
