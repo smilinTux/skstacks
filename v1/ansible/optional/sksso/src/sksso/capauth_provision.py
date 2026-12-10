@@ -102,6 +102,24 @@ def version_tuple(v):
     return tuple(parts)
 
 
+def current_version(api):
+    """The running Authentik version, from GET /admin/version/.
+
+    `version_current` is a plain version string on every release this
+    supports, 2024.4 through 2026.11. Authentik 2026.11 changed the shape of
+    this endpoint elsewhere: `version_latest` became an object and
+    `version_latest_valid` is gone. Neither is read here. If
+    `version_current` itself ever stops being a string, fail with a message
+    that says so rather than a KeyError or a wrong version comparison.
+    """
+    body = api.get("/admin/version/")
+    version = body.get("version_current") if isinstance(body, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise ApiError("GET /admin/version/: no version_current string in the answer "
+                       "(an Authentik API change?)")
+    return version
+
+
 def same(have, want):
     if isinstance(want, list) and isinstance(have, list):
         return sorted(json.dumps(x, sort_keys=True) for x in have) == sorted(json.dumps(x, sort_keys=True) for x in want)
@@ -132,7 +150,7 @@ def flow_pk(api, slug):
 
 
 def provision(api, cfg):
-    version = api.get("/admin/version/")["version_current"]
+    version = current_version(api)
     print(f"authentik: {version}")
     if version_tuple(version) < MIN_VERSION:
         raise ApiError(f"Authentik {version} has no PKCE on OAuth sources; the CapAuth source needs 2025.2+")

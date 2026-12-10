@@ -99,6 +99,24 @@ def version_tuple(v):
     return tuple(parts)
 
 
+def current_version(api):
+    """The running Authentik version, from GET /admin/version/.
+
+    `version_current` is a plain version string on every release this
+    supports, 2024.4 through 2026.11. Authentik 2026.11 changed the shape of
+    this endpoint elsewhere: `version_latest` became an object and
+    `version_latest_valid` is gone. Neither is read here. If
+    `version_current` itself ever stops being a string, fail with a message
+    that says so rather than a KeyError or a wrong version comparison.
+    """
+    body = api.get("/admin/version/")
+    version = body.get("version_current") if isinstance(body, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise ApiError("GET /admin/version/: no version_current string in the answer "
+                       "(an Authentik API change?)")
+    return version
+
+
 def same(have, want):
     if isinstance(want, list) and isinstance(have, list):
         # Compare list-of-object entries on the keys we set only: newer
@@ -203,7 +221,7 @@ def find_proxy(api, slug):
 
 def ensure_oidc(api, app):
     """Grafana's OAuth2 provider and application. Returns one status line."""
-    version = version_tuple(api.get("/admin/version/")["version_current"])
+    version = version_tuple(current_version(api))
     modern = version >= (2024, 8)
     provider = {
         "name": app["slug"],
@@ -313,7 +331,7 @@ def ensure_outpost(api, slugs):
 
 def provision(api, cfg):
     group = cfg.get("group") or DEFAULT_GROUP
-    print(f"authentik: {api.get('/admin/version/')['version_current']}")
+    print(f"authentik: {current_version(api)}")
     # Resolve the group before any write: an application created without its binding is open.
     if find_one(api, "group", "/core/groups/", "name", group, name=group) is None:
         raise ApiError(f"group '{group}' not found in Authentik (it is created by sksso, not here)")
