@@ -73,7 +73,7 @@ mount_source_snapshot() {
 }
 mount_newest_snapshot() {
   skb_discover_datasets
-  local ds candidate selected rel target listing child parent probe content captures=()
+  local ds candidate selected rel target listing child parent probe content mnt under_source captures=() SOURCE_MOUNTS=()
   trap unmount_tree EXIT
   trap 'exit 143' TERM INT
   if [ "$SRC_RECURSIVE" = 1 ]; then
@@ -123,6 +123,11 @@ mount_newest_snapshot() {
     for child in "${SKB_DATASETS[@]}"; do
       if [[ "$child" = "$ds/"* ]]; then parent=1; break; fi
     done
+    rel="${ds#"$SRC_DATASET"}"; target="$RESTIC_SRC_MNT$rel"
+    under_source=0
+    for mnt in "${SOURCE_MOUNTS[@]}"; do
+      if [[ "$target" = "$mnt/"* ]]; then under_source=1; break; fi
+    done
     if [ "$parent" = 1 ]; then
       # Inspect the frozen parent outside the backup tree. Keep this mount
       # until EXIT so partial failures and signals share reverse-order cleanup.
@@ -130,19 +135,33 @@ mount_newest_snapshot() {
       PROBE_DIRS+=("$probe")
       mount_source_snapshot "$candidate" "$probe"
       content=$(find "$probe" -xdev -mindepth 1 -path "$probe/.zfs" -prune -o ! -type d -printf 1 -quit) || skb_die "snapshot inspection failed: $candidate"
-      if [ -z "$content" ]; then
+      # A container under a mounted file-holding parent has no tmpfs scaffold
+      # (that parent's snapshot covers it). Where the parent shows only an
+      # empty mountpoint directory, mount the container too: its own snapshot
+      # carries the mountpoint directories of its children.
+      if [ -z "$content" ] && { [ "$under_source" = 0 ] || [ ! -d "$target" ] || [ -L "$target" ] \
+          || [ -n "$(find "$target" -mindepth 1 -print -quit)" ]; }; then
         skb_log "source: $candidate is a container, using prepared directories"
         continue
       fi
     fi
-    rel="${ds#"$SRC_DATASET"}"; target="$RESTIC_SRC_MNT$rel"
     # A file-holding parent may hide the scaffold. Never write into its
     # read-only snapshot or follow a symlink to invent a child mountpoint.
     [ -d "$target" ] || skb_die "snapshot mount directory missing: $target"
     [ ! -L "$target" ] || skb_die "symlink mount directory refused: $target"
     [ "$(realpath -m -- "$target")" = "$target" ] || skb_die "unsafe snapshot mount path: $target"
     if [ "$SRC_RECURSIVE" != 1 ] && mountpoint -q "$target"; then umount "$target"; fi
+    if [ "$SRC_RECURSIVE" = 1 ] && [ "$parent" = 1 ] && [ "$under_source" = 0 ]; then
+      # mount.zfs refuses a directory that is not empty ("zfs_mount_at()
+      # failed: directory is not empty"), and the tmpfs scaffold above put the
+      # children's directories in it. They are only our own empty directories:
+      # remove them, and the parent's snapshot brings each child mountpoint
+      # back. Anything else in there (a file, a mount) fails closed.
+      find "$target" -xdev -mindepth 1 -depth -type d -empty -delete || skb_die "cannot clear scaffold: $target"
+      [ -z "$(find "$target" -mindepth 1 -print -quit)" ] || skb_die "snapshot mount directory not empty: $target"
+    fi
     mount_source_snapshot "$candidate" "$target"
+    SOURCE_MOUNTS+=("$target")
     skb_log "source: $candidate mounted at $target"
   done
 }
