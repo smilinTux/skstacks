@@ -3,7 +3,14 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## Unreleased
+## skstacks-v2.26.46 - 2026-12-10
+
+### Patched images refreshed (#654)
+
+- skpatch run 48144893115: 82 pinned upstream images rebuilt with their fixable OS-package HIGH and
+  CRITICAL CVEs patched, pushed to the skpatched registry and pinned by digest.
+- **Instance action**: none beyond deploying this version; each service picks up its patched image
+  at its next deploy.
 
 ### skfence, skfenceha: rebuild the error-pages image when its source changes
 
