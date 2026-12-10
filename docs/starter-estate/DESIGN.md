@@ -1018,6 +1018,9 @@ Shared files and how they merge:
 - skfence's socket proxy can read service specs, so the ACME token (DNS edit on one
   zone) is readable by anything that reaches it. That is why it is separate from the
   tunnel token.
+- The SSO server and worker run as host uid 1000 (no `user:` in the sksso template, no userns-remap),
+  so any process running as that uid can read their environment, including the signing secret key.
+  Accepted for the starter; see the QUICKSTART limits for when it matters and what to do instead.
 - Add-on roles without `CLOUDFLARED` cannot use flat hostnames on the starter.
 - Port 8082 (Traefik metrics and ping) is published on every interface; skhostfw
   closes it to the outside.
