@@ -140,7 +140,8 @@ class Result:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def run_label(tmp_path, new, label, api=None, mode="true", event_head=""):
+def run_label(tmp_path, new, label, api=None, mode="true", event_head="",
+              expect_lookup_error=False):
     """label=False runs the script as a subprocess with no override env, like a run without the
     label; label=True runs main() in-process with the fake API and the override env set."""
     import contextlib, io, os
@@ -170,6 +171,10 @@ def run_label(tmp_path, new, label, api=None, mode="true", event_head=""):
     finally:
         os.chdir(old_cwd)
         os.environ.clear(); os.environ.update(old_env)
+    if not expect_lookup_error:
+        # A Fake API bug (KeyError, TypeError) is caught and exits 1 like an absent label, so an
+        # exit-code check alone would pass for the wrong reason.
+        assert "label lookup failed" not in err.getvalue(), err.getvalue()
     return Result(rc, out.getvalue(), err.getvalue())
 
 
@@ -402,6 +407,16 @@ def test_an_api_error_fails_closed_with_a_one_line_reason(tmp_path):
     import urllib.error
     def broken(path):
         raise urllib.error.URLError("unreachable")
-    r = run_label(tmp_path, RELEASED_EDIT, label=True, api=broken)
+    r = run_label(tmp_path, RELEASED_EDIT, label=True, api=broken,
+                  expect_lookup_error=True)
     assert r.returncode == 1 and "waving through" not in r.stdout
     assert "label lookup failed (URLError)" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_an_incomplete_read_fails_closed_with_a_one_line_reason(tmp_path):
+    import http.client
+    def broken(path):
+        raise http.client.IncompleteRead(b"par", 10)
+    r = run_label(tmp_path, RELEASED_EDIT, label=True, api=broken, expect_lookup_error=True)
+    assert r.returncode == 1 and "waving through" not in r.stdout
+    assert "label lookup failed (IncompleteRead)" in r.stderr and "Traceback" not in r.stderr
