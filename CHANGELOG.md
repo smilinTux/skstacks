@@ -25,6 +25,8 @@ Each entry says what an instance must do, if anything.
   upstream serializers and schema at each tag. Each provisioner's tests run against all of them and
   against an answer without a version string. `test_sksso_check_access.py` models the applications
   list before and after 2026.11 and checks the report is the same.
+  The sksso golden render digests for `rich-dev` and `rich-prod` are re-taken, because
+  `capauth_provision.py` is copied into the rendered config; it is the only file that differs.
 - **Instance action**: none. The framework `authentik_version` default is unchanged.
 
 ### skbackup: restic engine mounts a parent dataset that went from container to file-holding
