@@ -22,15 +22,18 @@ Each entry says what an instance must do, if anything.
     the inventory `cluster_name` is set.
 - The inventory `cluster_name` fallback is unchanged everywhere. Tests, READMEs and v2 examples use
   the neutral example name `cluster1`. New test `v1/tests/test_clustername_fails_loudly.py` scans
-  `v1/ansible` for any shell or Jinja fallback to a literal cluster name and runs the new asserts
-  through real Ansible.
-- **Instance action**: before upgrading, every instance must set its cluster name explicitly:
-  either the inventory host var `cluster_name` (and `domain`) for the hosts it deploys to, or, per
-  service, `<svc>.CLUSTERNAME` and `<svc>.DOMAIN` in that service's vault file (for skhealth,
-  `skhealth.cluster_label` or the inventory `cluster_name`). An instance that already sets the
-  inventory `cluster_name` and `domain` needs no change. An instance that sets neither now fails at
-  the skorch, skseek or skhealth deploy with a message naming the variable, instead of deploying
-  under a placeholder name.
+  `v1/ansible` for any shell, Jinja (`default(` or `d(`) or `or` fallback to a literal cluster name
+  or domain, and runs the new asserts through real Ansible.
+- **Instance action**: before upgrading, every instance must set its cluster name explicitly. The
+  simplest way is the inventory host vars `cluster_name` and `domain` for the hosts it deploys to;
+  an instance that already sets both needs no change. Per service, `<svc>.CLUSTERNAME` and
+  `<svc>.DOMAIN` in that service's vault file also work, with one gap: skorch and skseek pass the
+  new assert with only those two keys, but their deploy then stops at the portal tile
+  (`shared/tasks/authentik_portal_tile.yml` reads the inventory `domain`, and the tile is on by
+  default). For skorch and skseek, set the inventory `domain` as well, or set
+  `<svc>.AUTHENTIK_TILE: false`. For skhealth, set `skhealth.cluster_label` or the inventory
+  `cluster_name`. An instance that sets neither now fails at the skorch, skseek or skhealth deploy
+  with a message naming the variable, instead of deploying under a placeholder name.
 
 ### docs: starter limits list the SSO server and worker uid
 

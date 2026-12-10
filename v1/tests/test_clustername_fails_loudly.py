@@ -30,12 +30,22 @@ import render_playbooks as rp  # noqa: E402
 
 ENVS = ("dev", "staging", "prod")
 
-# --- repo-wide: no literal cluster name fallback anywhere ------------------
+# --- repo-wide: no literal cluster name or domain fallback anywhere -------
 
-_SHELL_LITERAL = re.compile(r"\$\{(?:CLUSTERNAME|CLUSTER_NAME)(?::-|-)(?!\{\{)")
-_JINJA_LITERAL = re.compile(
-    r"(?:CLUSTERNAME|cluster_name)\s*\)*\s*\|\s*default\(\s*(['\"])(?!\1)[^'\"]+\1"
-)
+# The bare variable names only. A lookbehind keeps longer keys out
+# (TURN_DOMAIN, COOKIE_DOMAIN, mail_domain and other *_DOMAIN / *_domain
+# keys may legitimately default to a literal); a `svc.` prefix still matches.
+_NAME = r"(?<![\w-])(?:CLUSTERNAME|CLUSTER_NAME|cluster_name|DOMAIN|domain)"
+_LITERAL = r"(['\"])(?!\1)[^'\"]+\1"  # a non-empty quoted string
+
+# ${CLUSTERNAME:-x} / ${DOMAIN-x}; a fallback that renders a Jinja var is fine.
+_SHELL_LITERAL = re.compile(r"\$\{(?:CLUSTERNAME|CLUSTER_NAME|DOMAIN)(?::-|-)(?!\{\{)")
+# x.CLUSTERNAME | default('x'), domain | d("x"), (x.DOMAIN) | default('x', true)
+_JINJA_LITERAL = re.compile(_NAME + r"\s*\)*\s*\|\s*(?:default|d)\(\s*" + _LITERAL)
+# x.CLUSTERNAME or 'x'
+_OR_LITERAL = re.compile(_NAME + r"\s*\)*\s+or\s+" + _LITERAL)
+
+LITERAL_PATTERNS = {"shell": _SHELL_LITERAL, "jinja": _JINJA_LITERAL, "or": _OR_LITERAL}
 
 
 def _ansible_files():
@@ -44,24 +54,76 @@ def _ansible_files():
             yield path
 
 
-def test_no_shell_fallback_to_a_literal_cluster_name():
+def _scan(pattern, skip_comments):
     bad = []
     for path in _ansible_files():
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            if _SHELL_LITERAL.search(line):
-                bad.append(f"{path.relative_to(ANSIBLE)}:{n}: {line.strip()}")
-    assert not bad, "shell fallback to a literal cluster name:\n" + "\n".join(bad)
-
-
-def test_no_jinja_default_to_a_literal_cluster_name():
-    bad = []
-    for path in _ansible_files():
-        for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            if line.strip().startswith("#"):
+            if skip_comments and line.strip().startswith("#"):
                 continue
-            if _JINJA_LITERAL.search(line):
+            if pattern.search(line):
                 bad.append(f"{path.relative_to(ANSIBLE)}:{n}: {line.strip()}")
-    assert not bad, "Jinja default to a literal cluster name:\n" + "\n".join(bad)
+    return bad
+
+
+def test_no_shell_fallback_to_a_literal_cluster_name_or_domain():
+    bad = _scan(_SHELL_LITERAL, skip_comments=False)
+    assert not bad, "shell fallback to a literal cluster name or domain:\n" + "\n".join(bad)
+
+
+def test_no_jinja_default_to_a_literal_cluster_name_or_domain():
+    bad = _scan(_JINJA_LITERAL, skip_comments=True)
+    assert not bad, "Jinja default to a literal cluster name or domain:\n" + "\n".join(bad)
+
+
+def test_no_or_fallback_to_a_literal_cluster_name_or_domain():
+    bad = _scan(_OR_LITERAL, skip_comments=True)
+    assert not bad, "`or` fallback to a literal cluster name or domain:\n" + "\n".join(bad)
+
+
+# Each line below is a literal fallback the scan must catch if it came back.
+CAUGHT = [
+    ("shell", 'echo "https://x.${CLUSTERNAME:-cluster1}.${DOMAIN:-{{ x.DOMAIN }}}"'),
+    ("shell", 'echo "https://x.${CLUSTER_NAME-cluster1}"'),
+    ("shell", 'echo "https://x.${CLUSTERNAME:-{{ x.CLUSTERNAME }}}.${DOMAIN:-example.com}"'),
+    ("shell", 'echo "https://x.${DOMAIN-example.com}"'),
+    ("jinja", "host: \"{{ x.CLUSTERNAME | default('cluster1') }}\""),
+    ("jinja", "host: \"{{ cluster_name | default(\"cluster1\") }}\""),
+    ("jinja", "host: \"{{ cluster_name|d('cluster1') }}\""),
+    ("jinja", "host: \"{{ (x.CLUSTERNAME) | default('cluster1', true) }}\""),
+    ("jinja", "host: \"{{ x.DOMAIN | default('example.com') }}\""),
+    ("jinja", "host: \"{{ domain | default(\"example.com\") }}\""),
+    ("jinja", "host: \"{{ domain | d('example.com') }}\""),
+    ("or", "host: \"{{ x.CLUSTERNAME or 'cluster1' }}\""),
+    ("or", "host: \"{{ cluster_name or \"cluster1\" }}\""),
+    ("or", "host: \"{{ (x.DOMAIN | default(domain)) or 'example.com' }}\""),
+]
+
+# And these must not trip it: inventory fallbacks, empty defaults and
+# unrelated *_DOMAIN keys that legitimately default to a literal.
+ALLOWED = [
+    'echo "https://x.${CLUSTERNAME:-{{ x.CLUSTERNAME | default(cluster_name) }}}"',
+    'echo "https://x.${DOMAIN:-{{ x.DOMAIN | default(domain) }}}"',
+    'echo "${TURN_DOMAIN:-turn.example.com}"',
+    "host: \"{{ x.CLUSTERNAME | default(cluster_name) }}\"",
+    "host: \"{{ x.DOMAIN | default(domain, true) }}\"",
+    "host: \"{{ x.CLUSTERNAME | default('') }}\"",
+    "host: \"{{ x.TURN_DOMAIN | default('turn.example.com') }}\"",
+    "host: \"{{ x.COOKIE_DOMAIN | d('example.com') }}\"",
+    "host: \"{{ x.mail_domain | default('example.com') }}\"",
+    "host: \"{{ x.SSO_DOMAIN or 'example.com' }}\"",
+    "host: \"{{ x.CLUSTERNAME or cluster_name }}\"",
+]
+
+
+@pytest.mark.parametrize("kind,line", CAUGHT, ids=[f"{k}-{i}" for i, (k, _) in enumerate(CAUGHT)])
+def test_scan_catches_a_reintroduced_literal(kind, line):
+    assert LITERAL_PATTERNS[kind].search(line), line
+
+
+@pytest.mark.parametrize("line", ALLOWED, ids=[str(i) for i in range(len(ALLOWED))])
+def test_scan_allows_inventory_fallbacks_and_other_domain_keys(line):
+    hits = [k for k, pat in LITERAL_PATTERNS.items() if pat.search(line)]
+    assert not hits, (hits, line)
 
 
 # --- deploy.j2 URL banners render from the validated var -------------------
