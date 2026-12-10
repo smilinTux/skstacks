@@ -293,6 +293,18 @@ the config template.
   `config-template-drift` red until someone regenerates and pushes the template repo by hand.
 - **Concurrent sessions:** other agents often work this repo at the same time. Branch from a fresh
   `origin/main`, keep PRs small, and never leave edits uncommitted across turns.
+- **Task-level `vars:` in v1 playbooks:** `v1/tests/test_secret_files_not_world_readable.py`
+  renders every task's `vars:` block itself, outside Ansible, with a small set of filters and no
+  facts from earlier tasks. A `vars:` block that uses `regex_findall`, the `version` test or a method on a
+  fact (`skb_image.split(...)`) fails `test_every_playbook_resolves` in the ansible shards, which a
+  targeted local test run does not catch. Compute derived values with `set_fact` tasks instead,
+  and run that test before pushing any playbook change.
+- **Parallel PRs and the CHANGELOG:** every PR that inserts its entry directly under
+  `## Unreleased` conflicts with every other such PR, and the merge queue drops the second one.
+  When several of your PRs are open at once, put each entry at a different place inside the top
+  section (before a different existing `###` entry; `tools/changelog_placement.py` accepts any
+  line in that section). After rebasing onto a moved `main`, rebuild the file as `main`'s copy plus
+  your entry, so the diff is additions only.
 
 ## See also
 

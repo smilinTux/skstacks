@@ -61,6 +61,14 @@ Each entry says what an instance must do, if anything.
   platform-specific wheels. It is therefore not hash-verified, but it is outside the test's venv.
 - **Instance action**: none.
 
+### docs: AGENTS.md hazards for task-level vars and parallel CHANGELOG entries
+
+- `AGENTS.md` Hazards: task-level `vars:` blocks in v1 playbooks are rendered outside Ansible by the
+  secret-file walker test, so derived values belong in `set_fact`; open PRs that all add their entry
+  directly under `## Unreleased` conflict in the merge queue, so place each entry at a different
+  point in that section. Docs only.
+- **Instance action**: none.
+
 ### sk-estate: doctor verifies the local SSO API with the estate CA bundle (`tls.ca_bundle`), never `-k`
 
 - `sso.bootstrap_retired` queries the local Authentik API with curl against the system trust store only, so on an
