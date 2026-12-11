@@ -39,6 +39,22 @@ Each entry says what an instance must do, if anything.
   which is the case the forced update exists for (changed bind-mounted config files). Test:
   `v1/tests/test_skpods_no_force_on_changed_spec.py`.
 
+### skbom: opt-in Dependency-Track 5.x (`DTRACK_MAJOR: 5`) and the v4 to v5 migration runbook
+
+- New `v1/ansible/optional/skbom/MIGRATING-TO-V5.md`: back up, stop v4, create the v5 database, run
+  the pinned `dependencytrack/v4-migrator:5.2.3` (bootstrap, verify, dry run, run, verify, cleanup),
+  switch the vault, deploy, then restore what the migrator wipes (vulnerability source and analyzer
+  keys, repository passwords, notification rules) and the rollback.
+- New vault keys: `DTRACK_MAJOR` (4 default, or 5), `V5_DATABASE` (`migrated` or `fresh`, required
+  with 5) and `DB_NAME_V5` (default `dtrack5`). With 5 the role defaults to apiserver and frontend
+  5.2.3 (digest-pinned), renders `DT_*` config into v5's own database, health-checks port 9000
+  (`/health`, Traefik `/health/ready`), stops writing `TZ` for the apiserver, keeps OIDC usernames
+  on `preferred_username`, and skips the v4-only OSV automation.
+- Guards: `DTRACK_MAJOR` must be 4 or 5 and match the apiserver image's major; 5 needs
+  `V5_DATABASE`, a `DB_NAME_V5` different from `DB_NAME`, and no `ALPINE_*` keys in `EXTRA_ENV`.
+- **Instance action**: none by default (4.x stays the default). Moving to 5.x is a planned,
+  manual migration with downtime: follow MIGRATING-TO-V5.md.
+
 ### skbom: Dependency-Track 4.14.8 (OIDC login security fix; 4.x support has ended)
 
 - Default `APISERVER_IMAGE` and `FRONTEND_IMAGE` move from 4.14.7 to 4.14.8, both pinned by their

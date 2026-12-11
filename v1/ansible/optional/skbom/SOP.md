@@ -153,6 +153,10 @@ skbom:
   POSTGRES_BACKUP_IMAGE: ""                 # dump sidecar, default postgres:17.12-bookworm@sha256:...; must carry @sha256:
   DB_USERNAME: dtrack                       # Postgres role name AND ALPINE_DATABASE_USERNAME
   DB_NAME: dtrack                           # Postgres database name
+  # Dependency-Track 5.x (MIGRATING-TO-V5.md). Leave all three unset to stay on 4.x.
+  DTRACK_MAJOR: 4                           # 4 (default) or 5: picks the default images, ALPINE_* vs DT_* config, health port and database
+  V5_DATABASE: ""                           # required with DTRACK_MAJOR 5: migrated (v4 migrator has loaded DB_NAME_V5) or fresh (new install)
+  DB_NAME_V5: dtrack5                       # v5's own database, next to DB_NAME (never the same name; v4's stays for rollback)
   EXTRA_JAVA_OPTIONS: "-Xmx3g"               # apiserver JVM heap; the target node has 8GB
   LOGGING_LEVEL: INFO                       # apiserver LOGGING_LEVEL
   TZ: UTC

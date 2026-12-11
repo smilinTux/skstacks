@@ -43,6 +43,14 @@ in **[SOP.md](./SOP.md)**.
   5.x: it is a manual, offline migration (v4 must be 4.14.2 or newer and
   stopped), not an image swap. Do not point `APISERVER_IMAGE`/`FRONTEND_IMAGE`
   at a 5.x tag on a running 4.x database.
+- **5.x (opt-in, `DTRACK_MAJOR: 5`).** The role can run Dependency-Track
+  5.2.3 (`dependencytrack/apiserver` and `dependencytrack/frontend`, same
+  names, pinned by digest) after the offline migration in
+  [MIGRATING-TO-V5.md](./MIGRATING-TO-V5.md). v5 gets its own database
+  (`DB_NAME_V5`, default `dtrack5`) in the same Postgres, `DT_*` config
+  instead of `ALPINE_*`, and its health on the management port 9000. The
+  deploy refuses `DTRACK_MAJOR: 5` until `V5_DATABASE` says the database is
+  `migrated` or `fresh`, and refuses an image whose major does not match.
 - **Phone-home.** Not audited for this role. Review the instance's own
   Dependency-Track settings after the first deploy if this matters for a
   given estate.
@@ -114,6 +122,10 @@ and the stack never schedules.
   The apiserver image ships `curl` (Debian trixie base); `/api/version`
   is a second unauthenticated endpoint that also works, used in this
   README's verification command.
+- `apiserver` on 5.x (`DTRACK_MAJOR: 5`): the image's own check, `wget` on
+  `http://127.0.0.1:9000/health` (the management port; 8080 is the API only).
+  Traefik's load-balancer check uses `/health/ready` on port 9000. Neither
+  router exposes 9000, so `/metrics` there stays internal.
 - `frontend`: `wget --spider` on `/` (nginx, Alpine base, ships both
   `curl` and `wget`).
 - `postgres`: `pg_isready`, with a 300s start period
@@ -265,6 +277,10 @@ skbom:
   POSTGRES_BACKUP_IMAGE: ""                 # dump sidecar, default postgres:18.7-bookworm@sha256:...; must carry @sha256:
   DB_USERNAME: dtrack                       # Postgres role name AND ALPINE_DATABASE_USERNAME
   DB_NAME: dtrack                           # Postgres database name
+  # Dependency-Track 5.x (MIGRATING-TO-V5.md). Leave all three unset to stay on 4.x.
+  DTRACK_MAJOR: 4                           # 4 (default) or 5: picks the default images, ALPINE_* vs DT_* config, health port and database
+  V5_DATABASE: ""                           # required with DTRACK_MAJOR 5: migrated (v4 migrator has loaded DB_NAME_V5) or fresh (new install)
+  DB_NAME_V5: dtrack5                       # v5's own database, next to DB_NAME (never the same name; v4's stays for rollback)
   EXTRA_JAVA_OPTIONS: "-Xmx3g"               # apiserver JVM heap; the target node has 8GB
   LOGGING_LEVEL: INFO                       # apiserver LOGGING_LEVEL
   TZ: UTC

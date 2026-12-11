@@ -306,8 +306,11 @@ def test_playbook_default_images_equal_the_compose_literals():
         assert re.search(r'skb_default_frontend_image: "([^"]+)"', pb).group(1) == FRONTEND_IMAGE, env
         assert re.search(r'skb_default_pg_image: "([^"]+)"', pb).group(1) == PG_IMAGE, env
         assert re.search(r'skb_default_pg_backup_image: "([^"]+)"', pb).group(1) == PG_BACKUP_IMAGE, env
-    assert template.count(f"default('{APISERVER_IMAGE}', true)") == 1
-    assert template.count(f"default('{FRONTEND_IMAGE}', true)") == 1
+    # The apiserver/frontend defaults pick v5 or v4 by DTRACK_MAJOR; both
+    # literals must equal the playbook's (test_skbom_v5.py covers the switch).
+    for name, v4 in (("apiserver", APISERVER_IMAGE), ("frontend", FRONTEND_IMAGE)):
+        v5 = re.search(rf'skb_default_{name}_image_v5: "([^"]+)"', pb).group(1)
+        assert template.count(f"default(('{v5}' if skb_major | default('4') == '5' else '{v4}'), true)") == 1, name
     assert template.count(f"default('{PG_IMAGE}', true)") == 1
     assert template.count(f"default('{PG_BACKUP_IMAGE}', true)") == 1
 
