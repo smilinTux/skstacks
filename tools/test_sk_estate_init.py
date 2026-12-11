@@ -601,6 +601,7 @@ def test_a_custom_sso_label_reaches_every_rendered_place(env, hostnames, profile
 
 # Digests taken from the code as it was BEFORE sso.label existed. With no sso section the rendered role
 # vaults and the written estate.yml must hash the same, so the default is byte-identical.
+# Re-taken 2026-12-11 for the 2026.11.0 starter image only: with the old image they still match.
 GOLDEN_DEFAULT = {
     "tunnel-flat": ({}, "5ae39ae12b6b4f90e0d1b1bac54b963fdd45b7902c6a742b852e08ebc3f76610",
                     "aa415c32eb72ec8e93114d7ec92f7a667f6e579a7fc4392e98d00f2ea876bc51"),
