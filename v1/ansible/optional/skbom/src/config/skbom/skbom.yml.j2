@@ -42,7 +42,7 @@ services:
     # them equal). Runs as uid 1000 (no root entrypoint step), so the data
     # directory below is chowned to 1000:1000 by the deploy, not by the
     # container.
-    image: {{ skbom.APISERVER_IMAGE | default('dependencytrack/apiserver:4.14.7@sha256:a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e', true) }}
+    image: {{ skbom.APISERVER_IMAGE | default('dependencytrack/apiserver:4.14.8@sha256:1880087588c1e52758a944fc798d20c9c2a8357a8bfc99ed2241653de0fade3b', true) }}
     env_file: /var/data/config/skbom-{{ env }}/apiserver.env
     volumes:
       - {{ skb_apiserver_data_path }}:/data
@@ -111,7 +111,7 @@ services:
   frontend:
     # Default = skb_default_frontend_image in the playbook. Stateless SPA:
     # no volume. Runs as uid 101 (nginx); ships curl and wget both.
-    image: {{ skbom.FRONTEND_IMAGE | default('dependencytrack/frontend:4.14.7@sha256:3ca8ca16bce633525a12b535803cc046a0870dfb6ea0c78904e9b130534bf696', true) }}
+    image: {{ skbom.FRONTEND_IMAGE | default('dependencytrack/frontend:4.14.8@sha256:9fc409ebb44f325ba7902b082fc06b53196e6be698f3a5b5c470d3a686c5a1db', true) }}
     env_file: /var/data/config/skbom-{{ env }}/frontend.env
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]

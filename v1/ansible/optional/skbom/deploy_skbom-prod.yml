@@ -45,15 +45,16 @@
     env: prod
     service_name: skbom
     service_type: optional
-    # Dependency-Track 4.14.7 (the latest 4.x stable release at the time
-    # this role was written; v5 exists but is a separate major line, see
+    # Dependency-Track 4.14.8 (2026-12-09, the day 4.x security support
+    # ended; it fixes GHSA-58v4-33qg-wxj8 in the OIDC login. v5 is a
+    # separate major line with a manual migration, see
     # README.md "Upstream, license and image"), Postgres 18.7-alpine (the
     # same literal skflow's own default uses) and (for the bash dump loop)
     # Postgres 18.7 Debian, all multi-arch manifest-list digests. The
     # compose template writes the same literals so v1/scripts/list_images.py
     # sees the pins; test_skbom_render.py keeps the two equal.
-    skb_default_apiserver_image: "dependencytrack/apiserver:4.14.7@sha256:a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e"
-    skb_default_frontend_image: "dependencytrack/frontend:4.14.7@sha256:3ca8ca16bce633525a12b535803cc046a0870dfb6ea0c78904e9b130534bf696"
+    skb_default_apiserver_image: "dependencytrack/apiserver:4.14.8@sha256:1880087588c1e52758a944fc798d20c9c2a8357a8bfc99ed2241653de0fade3b"
+    skb_default_frontend_image: "dependencytrack/frontend:4.14.8@sha256:9fc409ebb44f325ba7902b082fc06b53196e6be698f3a5b5c470d3a686c5a1db"
     skb_default_pg_image: "postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
     skb_default_pg_backup_image: "postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1"
     # Ecosystems the OSV source mirrors (google.osv.enabled). Covers what Trivy
