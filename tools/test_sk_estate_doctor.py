@@ -369,8 +369,18 @@ def test_gate_sso_up(env):
     env.world.curl_override[("sso.example.com", "/-/health/live/")] = (503, "")
     r = env.run("gate.sso_up")
     assert r.status == FAIL and "503" in r.detail
-    env.world.services["sksso-prod_redis"] = (0, 1)
+    env.world.services["sksso-prod_worker"] = (0, 1)
     assert env.run("gate.sso_up").status == FAIL
+
+
+def test_sso_services_follow_the_authentik_release():
+    from sk_estate import settings as settings_mod
+    img = "ghcr.io/goauthentik/server:{}@sha256:" + "a" * 64
+    base = ["sksso-prod_server", "sksso-prod_worker", "sksso-prod_postgres"]
+    for ver, want in (("2024.4.2", base + ["sksso-prod_redis"]), ("2025.8.4", base + ["sksso-prod_redis"]),
+                      ("2025.10.0", base), ("2026.8.7", base), ("2026.11.0", base)):
+        assert settings_mod.sso_services({"sso": {"image": img.format(ver)}}) == want, ver
+    assert settings_mod.sso_services({"sso": {"image": settings_mod.DEFAULT_SSO_IMAGE}}) == base
 
 
 def test_gate_closed_passes_with_a_redirect_and_fails_when_the_gate_is_opened(env):

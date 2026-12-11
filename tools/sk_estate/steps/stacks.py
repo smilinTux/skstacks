@@ -273,14 +273,14 @@ class Gate(RoleStep):
         checks = [("/-/health/live/", 200)] + [(c["path"], int(c["expect_status"])) for c in probe_def.get("http_checks") or []]
 
         def probe() -> Verdict:
-            v = services_up(ctx, [f"sksso-prod_{n}" for n in ("server", "worker", "postgres", "redis")])
+            v = services_up(ctx, settings_mod.sso_services(ctx.settings))
             if not v.ok:
                 return v
             for path, want in checks:
                 code, _ = curl_status(ctx, host, path)  # curl -k --resolve sso.<domain>:443:127.0.0.1 (DNS does not exist yet)
                 if code != want:
                     return Verdict(False, f"https://{host}{path} through the edge gave {code}, want {want}")
-            return Verdict(True, f"server, worker, postgres, redis running; {host} answers through the edge")
+            return Verdict(True, f"{', '.join(n.removeprefix('sksso-prod_') for n in settings_mod.sso_services(ctx.settings))} running; {host} answers through the edge")
 
         v = wait_until(ctx, probe, 900, 10)
         return Verdict(v.ok, v.detail, None if v.ok else "read `docker service logs sksso-prod_server`, then `sk-estate up --execute --from gate`")
