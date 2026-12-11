@@ -5,6 +5,18 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### starter: Authentik 2026.11.0 for new starter estates
+
+- The starter template (`estate.yml.example`, the sksso vault example) and the `sk-estate` default
+  `sso.image` move from Authentik 2026.8.7 to 2026.11.0, the newest stable release, pinned by its
+  multi-arch index digest (`sha256:2621c13c...`, read from the registry; the same method returns the
+  old 2026.8.7 pin exactly). The role renders `AUTHENTIK_WEB__BASE_URL` from 2026.8 on, which
+  2026.11 requires, and the API automation works on 2026.11 since the role gap 4 fix.
+- The v1 `sksso.authentik_version` default is unchanged (2024.4.2): an existing instance moves one
+  hop at a time, per `docs/runbooks/sksso-authentik-upgrade.md`.
+- **Instance action**: none for an existing estate (its own `sso.image` pin wins). An estate on
+  2026.8.x can take the 2026.11.0 hop by the runbook: back up first, Authentik has no downgrade.
+
 ### skpods: private registry login on every swarm node, not only the manager
 
 - `optional/skpods/tasks/engine_nextcloud.yml`: with `skpods.REGISTRY_LOGIN` set, the deploy now runs

@@ -16,8 +16,8 @@ acme_email: admin@example.com       # required: Let's Encrypt contact
 
 sso:
   admin_email: admin@example.com    # required: bootstrap admin, put into the skadmin group
-  # Pinned Authentik server image (multi-arch index digest, verified 2026-12-03).
-  image: ghcr.io/goauthentik/server:2026.8.7@sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7
+  # Pinned Authentik server image (multi-arch index digest, verified 2026-12-11).
+  image: ghcr.io/goauthentik/server:2026.11.0@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
 
 cloudflare:
   tunnel_source: api                # api | token ; tunnel profile only
