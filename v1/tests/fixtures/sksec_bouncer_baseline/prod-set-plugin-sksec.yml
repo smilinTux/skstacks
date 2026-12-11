@@ -50,7 +50,7 @@ services:
   # In HA mode: Pinned to ACME master node (exclusive database write access)
   # In single-node: Runs on any manager node
   crowdsec:
-    image: crowdsecurity/crowdsec:v1.6.11@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: crowdsecurity/crowdsec:v1.7.8@sha256:0000000000000000000000000000000000000000000000000000000000000000
     env_file: /var/data/config/sksec-prod/sksec.env
     logging:
       driver: json-file

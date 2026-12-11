@@ -943,7 +943,7 @@ Every image the starter runs has an arm64 build (registry manifests checked
 | `tecnativa/docker-socket-proxy:v0.5.0` | amd64, arm64, arm, 386, ppc64le, s390x |
 | `ldez/traefik-certs-dumper:v2.11.4@sha256:a34b27...` | amd64, arm64, arm, 386 |
 | `python:3.15-slim` (error-pages base, built locally) | amd64, arm64, and others |
-| `crowdsecurity/crowdsec:v1.8.2@sha256:65b749...` | amd64, arm64, arm, 386 |
+| `crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8...` | amd64, arm64, arm, 386 |
 | `postgres:18.6@sha256:e3d24f...`, `postgres:18.7-bookworm@sha256:194e55...` | amd64, arm64, and others |
 | `redis:8.10.3@sha256:1f8829...` | amd64, arm64, and others |
 | `ghcr.io/goauthentik/server` (2024.4.2 and current releases) | amd64, arm64 |

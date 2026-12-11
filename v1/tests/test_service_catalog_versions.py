@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "docs" / "v1-service-catalog.md"
 ANSIBLE = ROOT / "v1" / "ansible"
 ROW = re.compile(r"^\| \[([^\]]+)\]\([^)]*\) \| (\w+) \|")
+# A version a role deploys through a shared task file: the file that pins it counts as
+# that role's own (sksec's Traefik bouncer plugin is vendored and pinned in a shared task
+# that skfence and skfenceha run).
+SHARED = {"sksec": [ANSIBLE / "shared" / "tasks" / "traefik_crowdsec_plugin.yml"]}
 
 
 def rows():
@@ -34,8 +38,14 @@ def role_text(name, tier):
         found = [p for p in ANSIBLE.glob(f"*/{name}") if p.is_dir()]
         role = found[0] if found else None
     assert role is not None, f"catalog names {name}, but there is no v1/ansible/*/{name}"
-    return "\n".join(p.read_text(errors="replace") for p in sorted(role.rglob("*"))
-                     if p.is_file() and p.suffix in (".j2", ".yml", ".yaml"))
+    files = [p for p in sorted(role.rglob("*")) if p.is_file() and p.suffix in (".j2", ".yml", ".yaml")]
+    return "\n".join(p.read_text(errors="replace") for p in files + SHARED.get(name, []))
+
+
+def test_shared_version_files_exist():
+    for name, paths in SHARED.items():
+        for p in paths:
+            assert p.is_file(), f"{name}: shared version file {p} is gone; update SHARED"
 
 
 def test_catalog_has_rows():
