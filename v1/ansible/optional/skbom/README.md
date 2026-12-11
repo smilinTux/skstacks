@@ -22,7 +22,7 @@ in **[SOP.md](./SOP.md)**.
 - **License.** Dependency-Track itself is Apache-2.0: both images are
   vendored by reference only, nothing is rebuilt.
 - **Images.** `dependencytrack/apiserver` and `dependencytrack/frontend`,
-  release **`4.14.7`** (the latest release on the 4.x line; v5 is a
+  release **`4.14.8`** (2026-12-09, the last planned 4.x release; v5 is a
   separate, incompatible major line upstream maintains in parallel, see
   "Why 4.x, not 5.x" below), both multi-arch and pinned by the
   manifest-list digest. Postgres is `postgres:18.7-alpine`, the exact
@@ -33,11 +33,16 @@ in **[SOP.md](./SOP.md)**.
 - **Why 4.x, not 5.x.** At the time this role was written, Dependency-
   Track 5.x had shipped (5.2.1) alongside 4.x still receiving stable
   releases (4.14.7) and support through v4's documented end-of-life in
-  December 2026. 4.x is the conservative choice for a first release of
+  December 2026. 4.x was the conservative choice for a first release of
   this role; a 5.x migration is a separate, deliberate change (new
   architecture, its own upgrade path), not a drive-by version bump.
-  `APISERVER_IMAGE`/`FRONTEND_IMAGE` let an instance move to 5.x on its
-  own schedule without waiting on this role.
+- **4.x end of life.** Upstream security support for 4.x ended on
+  2026-12-09, the day it shipped 4.14.8, which fixes a high severity flaw in
+  the OIDC login (GHSA-58v4-33qg-wxj8). Every instance should take 4.14.8 now
+  (an instance with `OIDC_ENABLED: true` especially), then plan the move to
+  5.x: it is a manual, offline migration (v4 must be 4.14.2 or newer and
+  stopped), not an image swap. Do not point `APISERVER_IMAGE`/`FRONTEND_IMAGE`
+  at a 5.x tag on a running 4.x database.
 - **Phone-home.** Not audited for this role. Review the instance's own
   Dependency-Track settings after the first deploy if this matters for a
   given estate.
@@ -254,8 +259,8 @@ skbom:
   DOMAIN: example.com                       # default: inventory domain
   CLOUDFLARED: false                        # true: default host is under DOMAIN, not CLUSTERNAME.DOMAIN
   HOSTNAME: ""                              # public host; default skbom[-dev|-staging].<base domain>
-  APISERVER_IMAGE: ""                       # default dependencytrack/apiserver:4.14.7@sha256:...; must carry @sha256:
-  FRONTEND_IMAGE: ""                        # default dependencytrack/frontend:4.14.7@sha256:...; must carry @sha256:
+  APISERVER_IMAGE: ""                       # default dependencytrack/apiserver:4.14.8@sha256:...; must carry @sha256:
+  FRONTEND_IMAGE: ""                        # default dependencytrack/frontend:4.14.8@sha256:...; must carry @sha256:
   POSTGRES_IMAGE: ""                        # default postgres:18.7-alpine@sha256:...; must carry @sha256: (same literal as skflow's default)
   POSTGRES_BACKUP_IMAGE: ""                 # dump sidecar, default postgres:18.7-bookworm@sha256:...; must carry @sha256:
   DB_USERNAME: dtrack                       # Postgres role name AND ALPINE_DATABASE_USERNAME

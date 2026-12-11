@@ -27,6 +27,20 @@ Each entry says what an instance must do, if anything.
   which is the case the forced update exists for (changed bind-mounted config files). Test:
   `v1/tests/test_skpods_no_force_on_changed_spec.py`.
 
+### skbom: Dependency-Track 4.14.8 (OIDC login security fix; 4.x support has ended)
+
+- Default `APISERVER_IMAGE` and `FRONTEND_IMAGE` move from 4.14.7 to 4.14.8, both pinned by their
+  multi-arch index digests (apiserver `sha256:18800875...`, frontend `sha256:9fc409eb...`). 4.14.8
+  fixes a high severity flaw in the OpenID Connect login (GHSA-58v4-33qg-wxj8; upstream reworked the
+  OIDC flow).
+- Upstream security support for Dependency-Track 4.x ended on 2026-12-09. The skbom README says so
+  and that 5.x is a manual, offline migration, not an image swap.
+- The skpatched variant of 4.14.7 drops out of the swap until the next skpatch run builds one for
+  4.14.8. The v1 service catalog row named Postgres 17.7; it is 18.7.
+- **Instance action**: redeploy skbom (a patch release on the same database schema line, no
+  migration step). Urgent for an instance with `OIDC_ENABLED: true`. An instance that pins
+  `APISERVER_IMAGE`/`FRONTEND_IMAGE` must move its own pin.
+
 ### skbackup: restic engine mounts a parent dataset that went from container to file-holding
 
 - With `SRC_RECURSIVE=1` the engine prepares every dataset's directory on a tmpfs, then mounts

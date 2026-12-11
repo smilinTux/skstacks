@@ -23,10 +23,10 @@ pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason
 ROLE = rp.ANSIBLE / "optional" / "skbom"
 BASE = yaml.safe_load((rp.VARS / "skbom.example.yml").read_text())["skbom"]
 SET = yaml.safe_load((rp.VARS / "skbom.set.yml").read_text())["skbom"]
-APISERVER_IMAGE = ("dependencytrack/apiserver:4.14.7@sha256:"
-                   "a936a5560df5647db11942775941d5f9e3d84eac5dab7848fd3f2b2165cf0e7e")
-FRONTEND_IMAGE = ("dependencytrack/frontend:4.14.7@sha256:"
-                  "3ca8ca16bce633525a12b535803cc046a0870dfb6ea0c78904e9b130534bf696")
+APISERVER_IMAGE = ("dependencytrack/apiserver:4.14.8@sha256:"
+                   "1880087588c1e52758a944fc798d20c9c2a8357a8bfc99ed2241653de0fade3b")
+FRONTEND_IMAGE = ("dependencytrack/frontend:4.14.8@sha256:"
+                  "9fc409ebb44f325ba7902b082fc06b53196e6be698f3a5b5c470d3a686c5a1db")
 PG_IMAGE = ("postgres:18.7-alpine@sha256:"
             "0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71")
 PG_BACKUP_IMAGE = ("postgres:18.7-bookworm@sha256:"
