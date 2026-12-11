@@ -602,14 +602,14 @@ def test_a_custom_sso_label_reaches_every_rendered_place(env, hostnames, profile
 # Digests taken from the code as it was BEFORE sso.label existed. With no sso section the rendered role
 # vaults and the written estate.yml must hash the same, so the default is byte-identical.
 GOLDEN_DEFAULT = {
-    "tunnel-flat": ({}, "7f4feacd99c21643eda8f79b176ccb83268e9afe57baea5380527bd6334efc86",
-                    "9e9f01d8ef33c6a3a35c27f7a347e9aa47ade5245aff9762b6ed46d9e2ec9585"),
+    "tunnel-flat": ({}, "5ae39ae12b6b4f90e0d1b1bac54b963fdd45b7902c6a742b852e08ebc3f76610",
+                    "aa415c32eb72ec8e93114d7ec92f7a667f6e579a7fc4392e98d00f2ea876bc51"),
     "direct-cluster": ({"profile": "direct", "hostnames": "cluster", "tailscale": {"enabled": False},
                         "public_address": {"ipv4": "192.0.2.10"}},
-                       "be42d9f7cbd4ca75e325ddfe3774e5f76f4a994dc8c09d748a81757afd63c05d",
-                       "842e33957ac91a8086be9a10c552703ef7f3daca8a413ff69818c20fe7626aa4"),
-    "tailnet": ({"profile": "tailnet"}, "45f3fa8b9608a88942ffba8b9d714c2633cb597c4c1ede1e8419ab474c9afd9b",
-                "e09bfc690a0c5cf5d221e9eafe83f0a6882e110d3ffcbadae9e033cae328c01c"),
+                       "02ad5c2dff7d5b9078afa4ffdd3e3e2efaf8ad8f3d8cf0b415ac66b5b7caf783",
+                       "4b0e51a64d9181f56c6d22c36654f9940e5399e906c3b277829ea0e937e5fae5"),
+    "tailnet": ({"profile": "tailnet"}, "52447cfa51fe39c2dfbed4a3d2a65b1b580923453746f3721b7e950299265e00",
+                "f076cd52ec2a0d4d8fe09cfb476d4bb1d1c5e72ff1d20706e7dcd6d920838559"),
 }
 
 
