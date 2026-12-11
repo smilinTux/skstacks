@@ -21,6 +21,28 @@ preexisted() {
     return 1
 }
 
+# Never force-restart a service the stack deploy just changed either. A changed
+# spec (new image, env or config) means swarm is already replacing its task,
+# and a forced update a few seconds later replaces the new task again, in the
+# middle of its startup work: the engine image runs `occ upgrade` from a
+# before-starting hook when it brings a new app version, and killing that
+# leaves Nextcloud in maintenance mode (pods-dev 2026-12-10, engine 009090f,
+# killed 14 s in). The forced update stays for an unchanged spec, where it is
+# what picks up changed bind-mounted config files.
+declare -A SPEC_BEFORE=()
+spec_hash() {
+    docker service inspect --format '{% raw %}{{json .Spec}}{% endraw %}' "$1" 2>/dev/null | sha256sum | cut -d' ' -f1
+}
+record_spec() {
+    local svc
+    for svc in "$@"; do SPEC_BEFORE[$svc]="$(spec_hash "$svc")"; done
+}
+spec_unchanged() {
+    [ "$(spec_hash "$1")" = "${SPEC_BEFORE[$1]:-}" ] && return 0
+    echo "$1: the stack deploy changed its spec and swarm is rolling it out, no forced restart on top"
+    return 1
+}
+
 # SKPods deploy script (Solid pod server, engine: {{ skp_engine }})
 # Environment: {{ env }}
 APPNAME=skpods
@@ -53,7 +75,7 @@ echo -e "${BLUE}Compose file: ${COMPOSE_FILE}${NC}"
 cd "${CONFIG_DIR}"
 
 SERVICES="postgres redis nextcloud cron"
-for s in $SERVICES; do record_preexisting "${STACK_NAME}_${s}"; done
+for s in $SERVICES; do record_preexisting "${STACK_NAME}_${s}"; record_spec "${STACK_NAME}_${s}"; done
 
 docker stack deploy \
     -c "${COMPOSE_FILE}" \
@@ -65,7 +87,7 @@ sleep 5
 
 echo -e "${YELLOW}Forcing service updates to pick up changed config...${NC}"
 for s in nextcloud cron; do
-    preexisted "${STACK_NAME}_${s}" && docker service update --force --detach=true --with-registry-auth "${STACK_NAME}_${s}" || true
+    preexisted "${STACK_NAME}_${s}" && spec_unchanged "${STACK_NAME}_${s}" && docker service update --force --detach=true --with-registry-auth "${STACK_NAME}_${s}" || true
 done
 
 echo -e "${YELLOW}Checking service replicas...${NC}"
