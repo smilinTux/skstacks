@@ -27,6 +27,8 @@ Each entry says what an instance must do, if anything.
   list before and after 2026.11 and checks the report is the same.
   The sksso golden render digests for `rich-dev` and `rich-prod` are re-taken, because
   `capauth_provision.py` is copied into the rendered config; it is the only file that differs.
+- `docs/runbooks/sksso-authentik-upgrade.md`: the 2026.11 API notes now say what upstream changed
+  (`version_latest`, not `version_current`) and role gap 4 is marked done.
 - **Instance action**: none. The framework `authentik_version` default is unchanged.
 
 ### skbackup: restic engine mounts a parent dataset that went from container to file-holding
