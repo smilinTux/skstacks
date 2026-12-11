@@ -131,6 +131,15 @@ if docker service inspect "${STACK_NAME}_capauth" >/dev/null 2>&1; then
     docker service rm "${STACK_NAME}_capauth"
 fi
 {% endif %}
+{% if (sksso_authentik_series | default(0, true) | int) >= 202510 %}
+# Authentik 2025.10 and newer never uses Redis, so the compose file has no redis service.
+# docker stack deploy never removes a service that left the compose file: remove one left
+# from an older release. Its data dir is kept.
+if docker service inspect "${STACK_NAME}_redis" >/dev/null 2>&1; then
+    echo -e "${YELLOW}Removing ${STACK_NAME}_redis (Authentik 2025.10 and newer does not use Redis)${NC}"
+    docker service rm "${STACK_NAME}_redis"
+fi
+{% endif %}
 
 echo -e "${YELLOW}Waiting for services to stabilize...${NC}"
 sleep 15
