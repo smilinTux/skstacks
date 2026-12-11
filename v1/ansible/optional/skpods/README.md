@@ -90,7 +90,7 @@ from the very first start.
 | `DB_PASSWORD` | required | Postgres password (16+ characters). |
 | `DB_USER`, `DB_NAME` | `nextcloud` | Postgres role and database. |
 | `POSTGRES_IMAGE`, `REDIS_IMAGE` | pinned digests (`postgres:18.7-alpine`) | Override the datastore images (keep them pinned). `POSTGRES_IMAGE` also serves the `pgdump` sidecar, and its major decides the data mount; an existing 17 cluster needs a pin or the runbook in [Upgrading Postgres to 18](#upgrading-postgres-to-18). |
-| `REGISTRY_LOGIN` | unset | `{registry, username, password}`: `docker login` on the manager before the stack deploy (`--with-registry-auth` hands it to the node that pulls). Needed when the engine image is private. Use a read-only pull token. |
+| `REGISTRY_LOGIN` | unset | `{registry, username, password}`: `docker login` on the manager and on every Ready, active swarm node the inventory knows under its Swarm hostname, before the pre-pull (which pulls on each node with that node's own login) and the stack deploy (`--with-registry-auth`). Nodes it cannot reach are reported. Needed when the engine image is private. Use a read-only pull token. |
 | `INGRESS_NETWORK` | `cloud-public-<env>` | The Traefik overlay the Nextcloud service joins. A dev stack on a cluster whose Traefik only joins `cloud-public-prod` sets `cloud-public-prod`, and lists it in `skpods_<env>_networks` too. |
 | `skpods_<env>_networks` (top-level) | `skpods-<env>` + `cloud-public-<env>` | Overlay networks and subnets (`172.16.184/185/186.0/24` for prod/staging/dev). |
 | `TRUSTED_PROXIES` | subnet of `INGRESS_NETWORK` | Nextcloud `trusted_proxies` (space separated). |
