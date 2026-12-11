@@ -14,11 +14,11 @@
    "files": 16
   },
   "rich-dev": {
-   "combined": "9a219cec6556af433768781e",
+   "combined": "7f5d236bbd0a65a8f660c9ba",
    "files": 23
   },
   "rich-prod": {
-   "combined": "84be5c02b99e9bd82ba4fe1e",
+   "combined": "6cf873b59ea9c43e8c92d2a9",
    "files": 23
   },
   "starter-prod": {
@@ -26,5 +26,8 @@
    "files": 16
   }
  },
- "digest": "per case: number of rendered files, and the first 24 hex characters of sha256 over the sorted lines 'path<TAB>sha256(file)' (full per-file digests were taken on main at baseline_commit)"
+ "digest": "per case: number of rendered files, and the first 24 hex characters of sha256 over the sorted lines 'path<TAB>sha256(file)' (full per-file digests were taken on main at baseline_commit)",
+ "updates": [
+  "rich-dev, rich-prod: re-taken when capauth_provision.py (copied into the rendered config dir) gained current_version() for Authentik 2026.11; that file is the only rendered file that differs from the baseline render."
+ ]
 }

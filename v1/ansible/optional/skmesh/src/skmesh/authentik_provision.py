@@ -93,6 +93,24 @@ def version_tuple(v):
     return tuple(parts)
 
 
+def current_version(api):
+    """The running Authentik version, from GET /admin/version/.
+
+    `version_current` is a plain version string on every release this
+    supports, 2024.4 through 2026.11. Authentik 2026.11 changed the shape of
+    this endpoint elsewhere: `version_latest` became an object and
+    `version_latest_valid` is gone. Neither is read here. If
+    `version_current` itself ever stops being a string, fail with a message
+    that says so rather than a KeyError or a wrong version comparison.
+    """
+    body = api.get("/admin/version/")
+    version = body.get("version_current") if isinstance(body, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise ApiError("GET /admin/version/: no version_current string in the answer "
+                       "(an Authentik API change?)")
+    return version
+
+
 GRANT_TYPES = (
     "authorization_code",
     "refresh_token",
@@ -187,7 +205,7 @@ def truthy(value):
 def provision(api, cfg):
     if (cfg.get("sub_mode") or "user_id") not in SUB_MODES:
         raise ApiError(f"sub_mode {cfg.get('sub_mode')!r} is not one of {', '.join(SUB_MODES)}")
-    version = api.get("/admin/version/")["version_current"]
+    version = current_version(api)
     modern = version_tuple(version) >= (2024, 8)
     print(f"authentik: {version}")
 

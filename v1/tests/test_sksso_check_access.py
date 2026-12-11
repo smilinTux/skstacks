@@ -568,3 +568,113 @@ def test_declared_catchall_slug_that_does_not_exist_is_reported_once(tmp_path, c
                          bindings=[gbind("app-pulse", "skadmin")])
     assert run(fake, "--declarations", decls) == 1
     assert c7(capsys) == ["gone C7 declared catch-all application does not exist"]
+
+
+# --- the applications list before and after Authentik 2026.11 ------------------------------------
+#
+# Before 2026.11, GET /core/applications/ evaluated policies for the token's user and hid
+# meta_hide apps, unless a superuser sent superuser_full_list=true. 2026.11 dropped that
+# parameter (with for_user and only_with_launch_url) and returns every application the token
+# may view, without policies; a removed parameter is ignored, not refused (upstream
+# authentik/core/api/applications.py at version/2024.4.4, version/2026.8.7 and version/2026.11.0,
+# and the 2026.11 release notes). Items keep the same fields (the Application schema did not
+# change), so these fakes serve full-shape items and differ only in which items they return.
+
+def recorded_app(slug, **kw):
+    """An application item with every field the 2026.8 and 2026.11 schemas list."""
+    item = app(slug, **kw)
+    item.update({
+        "pbm_uuid": item["pk"], "provider_obj": None, "backchannel_providers": [],
+        "backchannel_providers_obj": [], "launch_url": f"https://{slug}.example.test/",
+        "open_in_new_tab": True, "meta_launch_url": "", "meta_icon": "", "meta_icon_url": None,
+        "meta_icon_themed_urls": None, "meta_description": "", "meta_publisher": "", "group": "",
+        "meta_hide": False,
+    })
+    return item
+
+
+class ApplicationsListFake(FakeAuthentik):
+    """FakeAuthentik whose /core/applications/ behaves like one Authentik release.
+
+    `token_passes` are the slugs whose policies the token's user passes; the pre-2026.11
+    list without superuser_full_list shows only those, and never a meta_hide app."""
+
+    def __init__(self, release, token_passes=(), **kw):
+        super().__init__(**kw)
+        self.release = release
+        self.token_passes = set(token_passes)
+        self.app_queries = []
+
+    def __call__(self, req, timeout=None):
+        u = urllib.parse.urlsplit(req.full_url)
+        if u.path.endswith("/api/v3/core/applications/"):
+            q = dict(urllib.parse.parse_qsl(u.query))
+            self.app_queries.append(q)
+            everything = self.data["/core/applications/"]
+            if self.release == "2026.11":
+                visible = everything  # RBAC only; the removed parameters are ignored
+            elif q.get("superuser_full_list") == "true":
+                visible = everything  # a superuser token, as the check requires before 2026.11
+            else:
+                visible = [a for a in everything if a["slug"] in self.token_passes and not a["meta_hide"]]
+            saved = self.data["/core/applications/"]
+            self.data["/core/applications/"] = visible
+            try:
+                return super().__call__(req, timeout)
+            finally:
+                self.data["/core/applications/"] = saved
+        return super().__call__(req, timeout)
+
+
+def _estate(release):
+    """A catch-all, a conforming app, an unbound app (C1) and a hidden app the token's own
+    user is not let into: the check has to see all four on every release."""
+    hidden = recorded_app("hidden")
+    hidden["meta_hide"] = True
+    apps = [recorded_app("gate", provider=99), recorded_app("skpulse"), recorded_app("open"), hidden]
+    return ApplicationsListFake(
+        release, token_passes={"gate", "open"}, apps=apps, groups=BASE_GROUPS, users=BASE_USERS,
+        proxy=[{"pk": 99, "mode": "forward_domain"}], outposts=[{"providers": [99]}],
+        bindings=[gbind("app-gate", "skadmin"), gbind("app-skpulse", "skadmin"),
+                  gbind("app-hidden", "skadmin")])
+
+
+@pytest.mark.parametrize("release", ["2026.8", "2026.11"])
+def test_every_application_is_checked_before_and_after_2026_11(release, capsys):
+    fake = _estate(release)
+    assert run(fake) == 1
+    out = capsys.readouterr().out
+    assert "# summary: 4 applications" in out
+    assert findings(out) == ["open C1 no policy bindings: Authentik admits every authenticated user"]
+
+
+def test_both_releases_give_the_same_report(capsys):
+    reports = []
+    for release in ("2026.8", "2026.11"):
+        assert run(_estate(release)) == 1
+        reports.append(capsys.readouterr().out)
+    assert reports[0] == reports[1]
+
+
+def test_the_full_list_parameter_is_still_needed_before_2026_11():
+    """Negative control for the fake: without superuser_full_list, a pre-2026.11 list hides
+    the apps the token's user is not let into, so dropping the parameter would make the
+    check miss them. 2026.11 returns the same full list either way."""
+    def slugs(fake, **params):
+        api = ca.Api("http://sksso-prod_server:9000", "sso.example.invalid", TOKEN, opener=fake)
+        return sorted(a["slug"] for a in api.list_all("/core/applications/", **params))
+    everything = ["gate", "hidden", "open", "skpulse"]
+    assert slugs(_estate("2026.8")) == ["gate", "open"]
+    assert slugs(_estate("2026.8"), superuser_full_list="true") == everything
+    assert slugs(_estate("2026.11")) == everything
+    assert slugs(_estate("2026.11"), superuser_full_list="true") == everything
+
+
+def test_the_check_asks_for_the_full_list_and_nothing_else_removed_in_2026_11(capsys):
+    fake = _estate("2026.11")
+    run(fake)
+    assert fake.app_queries
+    for q in fake.app_queries:
+        assert q.get("superuser_full_list") == "true"
+        assert not {"for_user", "only_with_launch_url"} & set(q)
+

@@ -158,8 +158,16 @@ class State:
     """Everything read from Authentik, indexed."""
 
     def __init__(self, api):
-        # superuser_full_list: without it Authentik lists only the apps the
-        # token's own user may access, and the check would miss the rest.
+        # Every application, not only the ones the token's user passes the
+        # policies of. Before Authentik 2026.11 the list evaluated policies
+        # unless a superuser asked for superuser_full_list, so it is still
+        # sent. 2026.11 removed the parameter (and for_user and
+        # only_with_launch_url) and lists every application the token may
+        # view without evaluating policies, which is the same full list; the
+        # removed parameter is ignored there, not refused. The per-user list
+        # moved to /core/applications/@accessible/, which this check does not
+        # want. On 2026.11 a token without view rights on applications gets
+        # an empty list, and zero applications is an error below.
         self.apps = api.list_all("/core/applications/", superuser_full_list="true")
         if not self.apps:
             raise CheckError("zero applications returned (wrong URL, host or token rights?)")

@@ -1,0 +1,13 @@
+{
+  "version_current": "2026.11.0",
+  "version_latest": {
+    "version": "2026.11.0",
+    "changelog": "https://docs.goauthentik.io/releases/2026.11/",
+    "changelog_url": "https://docs.goauthentik.io/releases/2026.11/",
+    "reason": "feature",
+    "valid": true
+  },
+  "build_hash": "",
+  "outdated": false,
+  "outpost_outdated": false
+}

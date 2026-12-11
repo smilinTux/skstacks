@@ -186,14 +186,21 @@ through `extra_env`.
   schemas exist, the upgrade stops before migrating until
   `AUTHENTIK_TENANTS__ACKNOWLEDGE_REMOVAL=true` is set. Remove
   `AUTHENTIK_TENANTS__*` from `extra_env`.
-- **API changes that touch this repo's automation (role gap 4):**
+- **API changes that touch this repo's automation (role gap 4, handled):**
   - `GET /core/applications/` no longer evaluates policies and drops
-    `superuser_full_list`, `for_user` and `only_with_launch_url`.
-    `sksso/src/sksso/check-access.py` passes `superuser_full_list=true`.
-  - `/admin/version/` "changed shape". The skmesh, skmon, skrac and sksso
-    (capauth) provisioners read `version_current` from it.
+    `superuser_full_list`, `for_user` and `only_with_launch_url`. It lists every
+    application the token may view. `sksso/src/sksso/check-access.py` still sends
+    `superuser_full_list=true`: older releases need it, and 2026.11 ignores it, so
+    the check sees every application on both.
+  - `/admin/version/`: `version_latest` is now an object and `version_latest_valid`
+    is gone. `version_current` is still a version string, and it is the only field
+    the skmesh, skmon, skrac and sksso (capauth) provisioners read. They read it
+    through a helper that stops before any write if that ever changes.
   - The `attributes` query parameter is gone from the users and groups lists.
-  - Test each of these against a 2026.11 lab before the production hop.
+    Nothing in this repo sends it.
+  - The tests use response shapes written from the upstream schema, not live
+    answers. Run `check-access.py` and one provisioner against a 2026.11 lab
+    before the production hop.
 - Also in 2026.11:
   - Property mappings must return a dict or `None`.
   - SAML providers require signed logout messages.
@@ -214,7 +221,9 @@ gated on them:
 3. Done: `AUTHENTIK_WEB__BASE_URL` from 2026.8, from the SSO host the role
    already computes, with `sksso.WEB_BASE_URL` as the override.
 4. Make `check-access.py` and the `/admin/version/` readers work on 2026.11,
-   with tests against recorded 2026.11 responses.
+   with tests against recorded 2026.11 responses. Done: both already worked on
+   2026.11 (see the 2026.11 section); the tests run them against 2024.4, 2026.8
+   and 2026.11 response shapes.
 5. Then move `authentik_version` to the newest supported release, by digest,
    with the hop list above in the release notes. A fresh install can start
    there directly; an existing instance on an old version follows this runbook.
