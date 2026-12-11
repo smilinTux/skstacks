@@ -290,7 +290,7 @@ def check_swarm(ctx: Context, o: Opts) -> CheckResult:
 
 
 def expected_services(ctx: Context) -> list[str]:
-    names = [EDGE_SERVICE, "sksec-prod_crowdsec"] + [f"sksso-prod_{n}" for n in ("server", "worker", "postgres", "redis")]
+    names = [EDGE_SERVICE, "sksec-prod_crowdsec"] + settings_mod.sso_services(ctx.settings)
     if is_tunnel(ctx):
         names.append("skdoor-prod_cloudflared")
     names += [f"skapp-{a.name}-prod_app" for a in ctx.apps() if a.kind == "container"]
@@ -374,7 +374,7 @@ def check_dashboard(ctx: Context, o: Opts) -> CheckResult:
 
 
 def check_sso_up(ctx: Context, o: Opts) -> CheckResult:
-    up = services_up(ctx, [f"sksso-prod_{n}" for n in ("server", "worker", "postgres", "redis")])
+    up = services_up(ctx, settings_mod.sso_services(ctx.settings))
     if not up.ok:
         return _r("gate.sso_up", FAIL, "The SSO gate is not running", up.detail, "run `sk-estate up --execute --from gate`")
     code, _ = curl_status(ctx, sso_host(ctx), SSO_PATH)

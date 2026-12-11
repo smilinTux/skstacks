@@ -311,6 +311,21 @@ def fqdn(s: dict, label: str) -> str:
     return f"{label}.{s['cluster_name']}.{s['domain']}"
 
 
+AUTHENTIK_NO_REDIS_FROM = 202510  # sksso renders no redis service from Authentik 2025.10 (framework #681)
+
+
+def sso_services(s: dict) -> list[str]:
+    """The sksso-prod Swarm services the sksso role deploys for the estate's Authentik release.
+
+    Authentik 2025.10 and newer never talk to Redis, so the role renders no redis service for them
+    and its deploy removes a leftover one. Older releases keep redis. sso.image is validated as
+    ghcr.io/goauthentik/server:YYYY.M.P@sha256:..., so the release is read from its tag."""
+    m = re.match(r"^ghcr\.io/goauthentik/server:(\d{4})\.(\d+)\.", str(s["sso"]["image"]))
+    series = int(m[1]) * 100 + int(m[2]) if m else 0
+    names = ["server", "worker", "postgres"] + (["redis"] if series < AUTHENTIK_NO_REDIS_FROM else [])
+    return [f"sksso-prod_{n}" for n in names]
+
+
 def sso_host(s: dict) -> str:
     return fqdn(s, s["sso"]["label"])
 

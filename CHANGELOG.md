@@ -17,6 +17,16 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none for an existing estate (its own `sso.image` pin wins). An estate on
   2026.8.x can take the 2026.11.0 hop by the runbook: back up first, Authentik has no downgrade.
 
+### sk-estate: the SSO checks follow the Authentik release (no redis from 2025.10)
+
+- `sk-estate up` (gate step) and `sk-estate doctor` (`gate.sso_up`, the replica check) still required
+  a `sksso-prod_redis` service. Since #681 the sksso role deploys none for Authentik 2025.10 and newer,
+  so a fresh starter estate on the default image stopped at the gate step ("not running:
+  sksso-prod_redis missing"; found by the release gate's starter lane on 2026.11.0, and the 2026.8.7
+  default had the same problem). The expected services now come from `settings.sso_services()`, which
+  reads the release from the `sso.image` tag: server, worker and postgres, plus redis before 2025.10.
+- **Instance action**: none.
+
 ### skpods: private registry login on every swarm node, not only the manager
 
 - `optional/skpods/tasks/engine_nextcloud.yml`: with `skpods.REGISTRY_LOGIN` set, the deploy now runs

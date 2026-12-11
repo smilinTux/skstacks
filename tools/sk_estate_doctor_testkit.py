@@ -24,6 +24,7 @@ if str(HERE) not in sys.path:
 import sk_estate_testkit as kit  # noqa: E402
 import sk_estate_up_testkit as upkit  # noqa: E402
 from sk_estate import cli, doctor, instance, up  # noqa: E402
+from sk_estate import settings as settings_mod  # noqa: E402
 from sk_estate.state import State  # noqa: E402
 from sk_estate.steps.base import Context, Proc, Redactor  # noqa: E402
 
@@ -291,7 +292,7 @@ class DoctorEnv:
     def heal(self):
         w, s = self.world, self.settings()
         w.docker_version, w.swarm, w.docker_enabled = "27.3.1", "active", True
-        names = ["skfence-prod_traefik", "sksec-prod_crowdsec"] + [f"sksso-prod_{n}" for n in ("server", "worker", "postgres", "redis")]
+        names = ["skfence-prod_traefik", "sksec-prod_crowdsec"] + settings_mod.sso_services(s)
         if s["profile"] == "tunnel":
             names.append("skdoor-prod_cloudflared")
         for p in sorted((self.inst / "apps").glob("*.yml")):
