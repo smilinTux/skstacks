@@ -346,6 +346,15 @@ Each entry says what an instance must do, if anything.
   password) are stripped from the message.
 - **Instance action**: none.
 
+### starter estate: independent security review (SE-12)
+
+- New `docs/starter-estate/SECURITY-REVIEW.md`: what an independent reviewer attacked on a lab
+  starter estate (forged Host and headers through the tunnel, gate bypass, direct container
+  access, secrets on disk and in process lists, default-open settings, outside port scan), what
+  held, and the open findings by severity with proposed fixes and accepted risks. One High
+  finding is withheld until its fix ships.
+- **Instance action**: none. Documentation only.
+
 ### starter estate: hardware requirements, measured
 
 - New "Requirements" section near the top of `docs/starter-estate/QUICKSTART.md` (minimum and
