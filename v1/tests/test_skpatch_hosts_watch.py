@@ -345,3 +345,56 @@ def test_the_watch_units_share_state_and_the_talk_env():
     assert "SuccessExitStatus=1" in watch and "--digest" in digest
     assert "OnCalendar=*:0/15" in (units / "skpatch-watch@.timer").read_text()
     assert "OnCalendar=*-*-* 07:00:00" in (units / "skpatch-watch-digest@.timer").read_text()
+
+
+def _node_ssh(tmp_path, report, dash_node):
+    """Fake ssh: only `dash_node` runs the dashboard container; every other node
+    answers like the real remote command does (exit 3, no container)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    out = tmp_path / "report.out"
+    out.write_text("@@SKP-COVERAGE@@{}\n@@SKP-REPORT@@" + json.dumps(report) + "\n")
+    stub = bindir / "ssh"
+    stub.write_text("#!/bin/sh\n"
+                    "for a in \"$@\"; do last_host=\"$prev\"; prev=\"$a\"; done\n"
+                    f"echo \"$last_host\" >> {tmp_path}/tried\n"
+                    f"[ \"$last_host\" = {dash_node} ] || {{ echo 'no dashboard container on this node' >&2; exit 3; }}\n"
+                    f"cat > /dev/null; cat {out}\n")
+    stub.chmod(0o755)
+    return bindir
+
+
+def _run_nodes(tmp_path, nodes, dash_node, report=REPORT):
+    bindir = _node_ssh(tmp_path, report, dash_node)
+    args = [a for n in nodes for a in ("--ssh", n)]
+    return subprocess.run([sys.executable, str(TOOL), *args, "--register-as", "admin",
+                           "--state", str(tmp_path / "state" / "e.json")],
+                          capture_output=True, text=True, env={"PATH": f"{bindir}:/usr/bin:/bin"}, timeout=60)
+
+
+def test_watch_finds_the_dashboard_after_swarm_moves_it(tmp_path):
+    # The swarm rescheduled the dashboard from the first node to the third.
+    proc = _run_nodes(tmp_path, ["wrk1", "wrk2", "wrk3"], dash_node="wrk3")
+    assert "watch failed" not in proc.stderr, proc.stderr
+    assert "open issue(s)" in proc.stdout
+    assert (tmp_path / "tried").read_text().split() == ["wrk1", "wrk2", "wrk3"]
+
+
+def test_watch_fails_when_no_listed_node_runs_the_dashboard(tmp_path):
+    proc = _run_nodes(tmp_path, ["wrk1", "wrk2"], dash_node="wrk9")
+    assert proc.returncode == 2
+    assert "no dashboard container" in proc.stderr
+    assert "wrk1" in proc.stderr and "wrk2" in proc.stderr
+
+
+def test_watch_does_not_try_other_nodes_after_a_real_failure(tmp_path):
+    # exit 3 means "not here"; any other failure on the dashboard's node is reported as is.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "ssh").write_text(f"#!/bin/sh\necho x >> {tmp_path}/tried\necho 'boom' >&2\nexit 1\n")
+    (bindir / "ssh").chmod(0o755)
+    proc = subprocess.run([sys.executable, str(TOOL), "--ssh", "a", "--ssh", "b", "--register-as", "admin",
+                           "--state", str(tmp_path / "e.json")],
+                          capture_output=True, text=True, env={"PATH": f"{bindir}:/usr/bin:/bin"}, timeout=60)
+    assert proc.returncode == 2 and "boom" in proc.stderr
+    assert (tmp_path / "tried").read_text().count("x") == 1
