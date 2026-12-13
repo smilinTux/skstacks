@@ -32,7 +32,7 @@ in the same thread (the hook prints the message id), cut to
 --max-message-chars with an "and N more" line.
 
 Usage:
-    skpatch_watch.py --ssh <dashboard node> --register-as <admin> \\
+    skpatch_watch.py --ssh <node> [--ssh <node> ...] --register-as <admin> \\
         --state ~/.local/state/skpatch-watch/<estate>.json \\
         --alert-hook tools/skpatch-talk-notify.sh [--digest]
 """
@@ -75,10 +75,32 @@ def remote_command(container: str, coverage: str) -> str:
             f"$D exec -i \"$C\" node --no-warnings -e \"$(echo {js} | base64 -d)\"")
 
 
+NOT_HERE = 3  # remote_command's exit when this node runs no dashboard container
+
+
+class NotHere(RuntimeError):
+    """The ssh target runs no dashboard container (swarm placed it elsewhere)."""
+
+
+def fetch_any(nodes: list[str], ssh_base: list[str], container: str, register_as: str, history_days: int,
+              coverage: str) -> dict:
+    """Try each candidate node in order and read the report from the first that runs the
+    dashboard. An unpinned swarm service moves between nodes, so one fixed node goes stale."""
+    missed = []
+    for node in nodes:
+        try:
+            return fetch_report([*ssh_base, node], container, register_as, history_days, coverage)
+        except NotHere:
+            missed.append(node)
+    raise RuntimeError(f"report failed (exit {NOT_HERE}): no dashboard container on {', '.join(missed)}")
+
+
 def fetch_report(ssh: list[str], container: str, register_as: str, history_days: int,
                  coverage: str = "/var/data/config/skpatch-hosts-prod/skpatch-coverage.json") -> dict:
     proc = subprocess.run([*ssh, remote_command(container, coverage)], input=json.dumps(
         {"register_as": register_as, "history_days": history_days}), capture_output=True, text=True, timeout=300)
+    if proc.returncode == NOT_HERE:
+        raise NotHere(proc.stderr.strip()[-200:])
     if proc.returncode != 0:
         raise RuntimeError(f"report failed (exit {proc.returncode}): {proc.stderr.strip()[-800:]}")
     line = next((l for l in proc.stdout.splitlines() if l.startswith(MARK)), None)
@@ -390,7 +412,9 @@ def digest_text(report: dict, open_issues: dict, now: dt.datetime, warn_days: in
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ssh", required=True, help="ssh destination of a node running the dashboard container")
+    ap.add_argument("--ssh", action="append", required=True,
+                    help="ssh destination of a node that may run the dashboard container (repeatable: "
+                         "tried in order, the first node running it is used)")
     ap.add_argument("--ssh-option", action="append", default=[], help="extra ssh argument (repeatable)")
     ap.add_argument("--container", default="skpatch-hosts-prod_dashboard.", help="docker ps name filter")
     ap.add_argument("--register-as", required=True, help="existing dashboard admin (REGISTER_AS)")
@@ -409,9 +433,9 @@ def main() -> int:
                     help="sudo coverage stamp on the dashboard's node (written by provisioning)")
     args = ap.parse_args()
 
-    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *args.ssh_option, args.ssh]
+    ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", *args.ssh_option]
     try:
-        report = fetch_report(ssh, args.container, args.register_as, args.history_days, args.coverage_path)
+        report = fetch_any(args.ssh, ssh, args.container, args.register_as, args.history_days, args.coverage_path)
     except (RuntimeError, subprocess.SubprocessError, OSError, json.JSONDecodeError) as err:
         print(f"watch failed: {err}", file=sys.stderr)
         return 2

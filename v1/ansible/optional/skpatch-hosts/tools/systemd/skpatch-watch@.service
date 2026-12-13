@@ -11,7 +11,8 @@
 # ~/.config/skpatch-watch/<estate>.env:
 #   SKPW_TOOL=/path/to/skstacks/v1/ansible/optional/skpatch-hosts/tools/skpatch_watch.py
 #   SKPW_HOOK=/path/to/skstacks/v1/ansible/optional/skpatch-hosts/tools/skpatch-talk-notify.sh
-#   SKPW_ARGS=--ssh <dashboard node> --register-as <dashboard admin>
+#   SKPW_ARGS=--ssh <node> [--ssh <node> ...] --register-as <dashboard admin>
+#     (an unpinned dashboard moves between workers: list every worker it may run on)
 # ~/.config/skpatch-talk/<estate>.env (no secret in it, the app password is a file):
 #   SKP_TALK_URL=https://<nextcloud>
 #   SKP_TALK_ROOM=<room token>
