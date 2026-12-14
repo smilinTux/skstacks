@@ -23,7 +23,7 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:clamav.clamav-latest-skpf964de619b19@sha256:5de418f4218db7d4dbcbf56dbd56bbc35466daceb388ea5d86fd97f9a6812846"
     # critical/high fixable: 0/14 upstream, 0/0 patched
   "clickhouse/clickhouse-server:26.8":
-    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skp7d4fc40c085a@sha256:da2876738dd807205a6c270f113abeaf464642d3e2b2a116462d2435300096cd"
+    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skpdb5cdb73dfbb@sha256:1b1b70c698737bd1e837b74edbd9f7c142846f7a0a08f3067f33af60c92f5a8f"
     # critical/high fixable: 0/2 upstream, 0/0 patched
   "code.forgejo.org/forgejo/forgejo:17.0.2":
     image: "ghcr.io/smilintux/skpatched:code.forgejo.org.forgejo.forgejo-17.0.2-skp2f2ee1e9fb3f@sha256:a75079493703c92e270679aee24297355469c3694397e6c705a12d78708527fb"
@@ -52,9 +52,6 @@ skpatch_patched_images:
   "ghcr.io/cbcoutinho/nextcloud-mcp-server:0.218.0@sha256:e9650d14dbdcf796ce1ef4de48f4505de89c84670bbf4722b3eeace00f57656c":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.cbcoutinho.nextcloud-mcp-server-0.218.0-skp09c5253477c2@sha256:8dc5f12c6f30e49d399e85ec8507646ce1765d2da87c7343c55f6788bd78a76c"
     # critical/high fixable: 5/51 upstream, 5/41 patched
-  "ghcr.io/docker-mailserver/docker-mailserver:17.0.0":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.docker-mailserver.docker-mailserver-17.0.0-skpf3e63ee52c4b@sha256:795db6f16b4348c5861c9321ee7b4526b24da838c4b3026d1bad20aa9f80370b"
-    # critical/high fixable: 0/27 upstream, 0/26 patched
   "ghcr.io/duartesantos8/opengym-api:1.4.5@sha256:397c83e9ac33a413bc8f21e66b2e55038100fc7f9da900d80be28b30fbb12ea8":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.duartesantos8.opengym-api-1.4.5-skp6f6db0c08ace@sha256:9e9662ca54979059f2a55980011c5b6c5cd2e141772a2d9ba72e4e28a093a228"
     # critical/high fixable: 0/7 upstream, 0/0 patched
