@@ -1,0 +1,21 @@
+# restic excludes for sk-laptop-backup.ps1 (case-insensitive on Windows)
+**\AppData\Local\Temp
+**\AppData\Local\Packages\*\LocalCache
+**\AppData\Local\Packages\CanonicalGroupLimited*
+**\AppData\Local\wsl
+**\AppData\Local\Microsoft\Windows\INetCache
+**\AppData\Local\Microsoft\Windows\Explorer\thumbcache_*
+**\AppData\Local\Google\Chrome\User Data\*\Cache
+**\AppData\Local\Google\Chrome\User Data\*\Code Cache
+**\AppData\Local\Microsoft\Edge\User Data\*\Cache
+**\AppData\Local\Microsoft\Edge\User Data\*\Code Cache
+**\AppData\Local\Mozilla\Firefox\Profiles\*\cache2
+**\AppData\Local\CrashDumps
+**\AppData\Local\NVIDIA
+**\AppData\Local\Docker
+**\AppData\Roaming\Code\Cache*
+**\node_modules
+**\*.vhdx
+**\ext4.vhdx
+**\ntuser.dat.LOG*
+**\$Recycle.Bin
