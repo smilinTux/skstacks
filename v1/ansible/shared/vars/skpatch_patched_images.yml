@@ -23,7 +23,7 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:clamav.clamav-latest-skpf964de619b19@sha256:5de418f4218db7d4dbcbf56dbd56bbc35466daceb388ea5d86fd97f9a6812846"
     # critical/high fixable: 0/14 upstream, 0/0 patched
   "clickhouse/clickhouse-server:26.8":
-    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skpdb5cdb73dfbb@sha256:1b1b70c698737bd1e837b74edbd9f7c142846f7a0a08f3067f33af60c92f5a8f"
+    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skpa94db618b3d8@sha256:02019dede5b88b10f4245b4cd1d8b4d420cffa6ddb87a86181dbbc50109b9ea7"
     # critical/high fixable: 0/2 upstream, 0/0 patched
   "code.forgejo.org/forgejo/forgejo:17.0.2":
     image: "ghcr.io/smilintux/skpatched:code.forgejo.org.forgejo.forgejo-17.0.2-skp2f2ee1e9fb3f@sha256:a75079493703c92e270679aee24297355469c3694397e6c705a12d78708527fb"
@@ -70,9 +70,6 @@ skpatch_patched_images:
   "ghcr.io/immich-app/immich-machine-learning:v3.4.2":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-machine-learning-v3.4.2-skpbaa16707f41d@sha256:d15421f833b8901fef59a3c3874d83e0115e402d3f9bf55c7c082fda8dfe5250"
     # critical/high fixable: 2/26 upstream, 2/14 patched
-  "ghcr.io/immich-app/immich-server:v3.4.2":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-server-v3.4.2-skp05d165283a88@sha256:4b3be4712a7b26941f48d3ce58336a87c29699a6f152b3581beba99fcc2bdf0b"
-    # critical/high fixable: 2/191 upstream, 0/77 patched
   "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.postgres-14-vectorchord0.4.3-pgvectors0.2.0-skp268690f7b98b@sha256:e0a887b2272fe8573d3e93d1d05a6ce2ec2d08ec321f83b25d6ed2d08febfec1"
     # critical/high fixable: 20/142 upstream, 4/56 patched
@@ -123,7 +120,7 @@ skpatch_patched_images:
     # critical/high fixable: 0/14 upstream, 0/7 patched
   "louislam/uptime-kuma:2.5.12":
     image: "ghcr.io/smilintux/skpatched:louislam.uptime-kuma-2.5.12-skpac5d91d359ff@sha256:a063d160266e424bb4415e58d4d588c1bfce4f21eaecc541a5033f08cc9e1b02"
-    # critical/high fixable: 13/1094 upstream, 9/116 patched
+    # critical/high fixable: 13/1095 upstream, 9/117 patched
   "lscr.io/linuxserver/bookstack:v26.09-ls285":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.bookstack-v26.09-ls285-skp9cd22fe64162@sha256:532fa1bd924d883c979cfe9edc1b171861729b1016b97ad0f9f83cc92716caa5"
     # critical/high fixable: 128/207 upstream, 0/2 patched
