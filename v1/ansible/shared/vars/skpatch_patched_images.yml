@@ -23,7 +23,7 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:clamav.clamav-latest-skpf964de619b19@sha256:5de418f4218db7d4dbcbf56dbd56bbc35466daceb388ea5d86fd97f9a6812846"
     # critical/high fixable: 0/14 upstream, 0/0 patched
   "clickhouse/clickhouse-server:26.8":
-    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skpa94db618b3d8@sha256:02019dede5b88b10f4245b4cd1d8b4d420cffa6ddb87a86181dbbc50109b9ea7"
+    image: "ghcr.io/smilintux/skpatched:clickhouse.clickhouse-server-26.8-skpfb2750046a4f@sha256:fc33e81b72d122cd01a09e117731e26ca1ff559abb82cfb3eaf1e00642f3928f"
     # critical/high fixable: 0/2 upstream, 0/0 patched
   "code.forgejo.org/forgejo/forgejo:17.0.2":
     image: "ghcr.io/smilintux/skpatched:code.forgejo.org.forgejo.forgejo-17.0.2-skp2f2ee1e9fb3f@sha256:a75079493703c92e270679aee24297355469c3694397e6c705a12d78708527fb"
@@ -70,6 +70,9 @@ skpatch_patched_images:
   "ghcr.io/immich-app/immich-machine-learning:v3.4.2":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-machine-learning-v3.4.2-skpbaa16707f41d@sha256:d15421f833b8901fef59a3c3874d83e0115e402d3f9bf55c7c082fda8dfe5250"
     # critical/high fixable: 2/26 upstream, 2/14 patched
+  "ghcr.io/immich-app/immich-server:v3.4.2":
+    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-server-v3.4.2-skp05d165283a88@sha256:4b3be4712a7b26941f48d3ce58336a87c29699a6f152b3581beba99fcc2bdf0b"
+    # critical/high fixable: 2/191 upstream, 0/77 patched
   "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.postgres-14-vectorchord0.4.3-pgvectors0.2.0-skp268690f7b98b@sha256:e0a887b2272fe8573d3e93d1d05a6ce2ec2d08ec321f83b25d6ed2d08febfec1"
     # critical/high fixable: 20/142 upstream, 4/56 patched
@@ -143,8 +146,8 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:mariadb-12.3.3-skpc813d8082e34@sha256:91c0666cb05b916bfefe50f8d66af2492c6e709b9dcfb28118765eb702b12b1c"
     # critical/high fixable: 1/27 upstream, 1/25 patched
   "mrusse08/soularr@sha256:61ee506de5fb1447f3abd4a5a47e2537fad152ddf8c7e0392a36ef00b4f1c3d9":
-    image: "ghcr.io/smilintux/skpatched:mrusse08.soularr-latest-skpc8ca83a3a2c1@sha256:04904012475c17ca9a59e6918437044e9e1fdf5a1fa85d6e86c3bd9dcc1d451b"
-    # critical/high fixable: 17/845 upstream, 0/2 patched
+    image: "ghcr.io/smilintux/skpatched:mrusse08.soularr-latest-skp2d7a0507990e@sha256:f08ea15340eeda9ea3d1fde84d8233e39d1a6b51930afce39f809c3bc45d6361"
+    # critical/high fixable: 17/847 upstream, 0/2 patched
   "netbirdio/dashboard:v2.98.0@sha256:3e8a714e2966f96201b817657cf5b6e4304b947b88341fe99639214fb440ea9c":
     image: "ghcr.io/smilintux/skpatched:netbirdio.dashboard-v2.98.0-skp560da7b81f0b@sha256:e8a13bf399a68a909e820cbc675bb5ac64ab33977cfd3af29ae07132f9a91958"
     # critical/high fixable: 0/17 upstream, 0/0 patched
@@ -185,8 +188,8 @@ skpatch_patched_images:
     image: "ghcr.io/smilintux/skpatched:prompve.prometheus-pve-exporter-3.11.0-skpba76b9d233f8@sha256:2bb755a61b69a8089cd1f8f5e6dc966199cf7d0db86a805f4b7068a0023b6646"
     # critical/high fixable: 0/19 upstream, 0/5 patched
   "python:3.13.18-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c":
-    image: "ghcr.io/smilintux/skpatched:python-3.13.18-bookworm-skp88da73ad98e5@sha256:1a8f3196015570c377ce46710e0e00a76928f235df49163fd48ae1c6c32d7182"
-    # critical/high fixable: 3/409 upstream, 0/5 patched
+    image: "ghcr.io/smilintux/skpatched:python-3.13.18-bookworm-skp4cb11f41c792@sha256:980baac48427b8e60004d7bd31fd68d22f94e7f44710d21d083039a07329ba72"
+    # critical/high fixable: 3/415 upstream, 0/5 patched
   "python:3.13.18-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72":
     image: "ghcr.io/smilintux/skpatched:python-3.13.18-slim-bookworm-skp168d5bcce07c@sha256:3c5e1356211a37bc5b5a80bf43219c3cdc7e51eea86004d11ee758e2b01f484a"
     # critical/high fixable: 0/21 upstream, 0/5 patched
