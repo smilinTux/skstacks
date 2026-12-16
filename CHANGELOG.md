@@ -3,6 +3,17 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
+## Unreleased
+
+### skvector: update with stop-first, not start-first
+
+- `update_config.order` for the Qdrant service is now `stop-first`. skvector runs one replica on shared
+  storage; with `start-first` the new task starts while the old one still holds the collection WAL, panics
+  (exit 101, `Failed to load local shard ... Wal error`), and swarm then stops the old task and retries,
+  leaving the service at `UpdateStatus: paused`. Seen on an instance on every restart that changed the task
+  spec. Updates now take a short planned outage instead of a crash and retry.
+- **Instance action**: none. The next skvector deploy applies it (no task restart for this alone).
+
 ## skstacks-v2.26.47 - 2026-12-11
 
 ### starter: Authentik 2026.11.0 for new starter estates
