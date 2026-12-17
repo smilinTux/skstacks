@@ -7,6 +7,8 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 COMPOSE = REPO / "v1/ansible/optional/skhub/src/config/skhub/skhub.yml.j2"
 BASE = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
+FPM_DEFAULT = "nextcloud:35.0.2-fpm@sha256:a04e3bb8df30769a5edbb01434893d3873a11e6e42a53b984c06e27944a014c2"
+NGINX_DEFAULT = "nginx:1.29.3-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de"
 
 
 def render(source, **over):
@@ -38,3 +40,11 @@ def test_fpm_web_has_the_complete_apache_traefik_label_set():
     apache = yaml.safe_load(render(COMPOSE.read_text()))["services"]["nextcloud"]["deploy"]["labels"]
     fpm = yaml.safe_load(render(COMPOSE.read_text(), PHP_MODE="fpm"))["services"]["web"]["deploy"]["labels"]
     assert set(fpm) == set(apache)
+
+
+def test_fpm_images_are_version_matched_and_digest_pinned():
+    services = yaml.safe_load(render(COMPOSE.read_text(), PHP_MODE="fpm"))["services"]
+    assert services["nextcloud"]["image"] == FPM_DEFAULT
+    assert services["cron"]["image"] == FPM_DEFAULT
+    assert services["notify_push"]["image"] == FPM_DEFAULT
+    assert services["web"]["image"] == NGINX_DEFAULT
