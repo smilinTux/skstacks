@@ -5,6 +5,15 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skhub: make Nextcloud and cron memory limits configurable
+
+- The Nextcloud and cron service memory limits and reservations can now be set
+  with `NEXTCLOUD_MEMORY_LIMIT`, `NEXTCLOUD_MEMORY_RESERVATION`,
+  `CRON_MEMORY_LIMIT` and `CRON_MEMORY_RESERVATION`. Defaults preserve the
+  existing compose render.
+- **Instance action**: none. Set the new values in the instance vault only if
+  the current memory allocations need adjustment.
+
 ### skvector: update with stop-first, not start-first
 
 - `update_config.order` for the Qdrant service is now `stop-first`. skvector runs one replica on shared
