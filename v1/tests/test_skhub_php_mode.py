@@ -19,7 +19,7 @@ def render(source, **over):
 
 
 def test_apache_mode_is_byte_identical_to_pre_feature_template():
-    old = subprocess.check_output(["git", "show", "HEAD:v1/ansible/optional/skhub/src/config/skhub/skhub.yml.j2"], cwd=REPO, text=True)
+    old = subprocess.check_output(["git", "show", "38b11871:v1/ansible/optional/skhub/src/config/skhub/skhub.yml.j2"], cwd=REPO, text=True)
     assert render(COMPOSE.read_text()) == render(old)
 
 
@@ -48,3 +48,10 @@ def test_fpm_images_are_version_matched_and_digest_pinned():
     assert services["cron"]["image"] == FPM_DEFAULT
     assert services["notify_push"]["image"] == FPM_DEFAULT
     assert services["web"]["image"] == NGINX_DEFAULT
+
+
+def test_apache_mpm_override_is_absent_by_default_and_opt_in():
+    default = yaml.safe_load(render(COMPOSE.read_text()))["services"]["nextcloud"]["volumes"]
+    tuned = yaml.safe_load(render(COMPOSE.read_text(), APACHE_MPM_MAX_REQUEST_WORKERS=120))["services"]["nextcloud"]["volumes"]
+    assert not any("apache-mpm.conf" in mount for mount in default)
+    assert any("apache-mpm.conf:/etc/apache2/conf-enabled/zz-skhub-mpm.conf:ro" in mount for mount in tuned)

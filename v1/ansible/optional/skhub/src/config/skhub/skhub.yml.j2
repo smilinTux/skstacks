@@ -197,6 +197,9 @@ services:
       - /var/data/config/skhub-{{ env }}/php-timeouts.ini:/usr/local/etc/php/conf.d/zz-timeouts-custom.ini:ro
 {% if _php_mode == 'apache' %}
       - /var/data/config/skhub-{{ env }}/apache-timeout.conf:/etc/apache2/conf-enabled/timeout-custom.conf:ro
+{% if skhub.APACHE_MPM_SERVER_LIMIT is defined or skhub.APACHE_MPM_MAX_REQUEST_WORKERS is defined or skhub.APACHE_MPM_MAX_CONNECTIONS_PER_CHILD is defined %}
+      - /var/data/config/skhub-{{ env }}/apache-mpm.conf:/etc/apache2/conf-enabled/zz-skhub-mpm.conf:ro
+{% endif %}
 {% endif %}
 {% if _php_mode == 'fpm' %}
       - /var/data/config/skhub-{{ env }}/zz-skhub-pool.conf:/usr/local/etc/php-fpm.d/zz-skhub-pool.conf:ro
@@ -214,8 +217,7 @@ services:
           propagation: {{ m.propagation }}
 {% endif %}
 {% endfor %}
-
-{% if _php_mode == 'fpm' %}
+{%- if _php_mode == 'fpm' %}
   web:
     image: {{ skhub.NGINX_IMAGE | default('nginx:1.29.3-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de') }}
     networks:
