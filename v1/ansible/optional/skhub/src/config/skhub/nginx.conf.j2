@@ -1,0 +1,30 @@
+worker_processes auto;
+events { worker_connections 1024; }
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    types { text/javascript mjs; }
+    server {
+        listen 80;
+        root /var/www/html;
+        index index.php index.html;
+        client_max_body_size 0;
+        client_body_timeout 7200s;
+        fastcgi_read_timeout 7200s;
+        fastcgi_buffers 64 4K;
+        location = /.well-known/carddav { return 301 /remote.php/dav/; }
+        location = /.well-known/caldav { return 301 /remote.php/dav/; }
+        location ^~ /.well-known { return 301 /index.php$request_uri; }
+        location ~ \.php(?:$|/) {
+            fastcgi_split_path_info ^(.+?\.php)(/.*)$;
+            try_files $fastcgi_script_name =404;
+            include fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            fastcgi_param PATH_INFO $fastcgi_path_info;
+            fastcgi_param modHeadersAvailable true;
+            fastcgi_param front_controller_active true;
+            fastcgi_pass nextcloud:9000;
+        }
+        location / { try_files $uri $uri/ /index.php$request_uri; }
+    }
+}

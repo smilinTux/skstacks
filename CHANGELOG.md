@@ -14,6 +14,11 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. Set the new values in the instance vault only if
   the current memory allocations need adjustment.
 
+### skhub: add optional PHP-FPM web mode
+
+- Add the initial opt-in FPM compose path, nginx and pool configuration templates, and operator guidance.
+- **Instance action**: none unless opting in. `PHP_MODE` remains `apache` by default.
+
 ### skvector: update with stop-first, not start-first
 
 - `update_config.order` for the Qdrant service is now `stop-first`. skvector runs one replica on shared

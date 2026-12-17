@@ -41,6 +41,48 @@ skhub:
 
 ## Nextcloud image
 
+### Optional PHP-FPM mode and performance tuning
+
+`PHP_MODE` defaults to `apache`. FPM requires the official `-fpm` image and a
+separate web server with access to the same `/var/www/html` tree. It adds a
+container and shared read-only webroot mounts, so it is a measured option, not
+a promised speedup. Reports vary by workload and configuration. PHP-FPM can
+improve concurrency when Apache prefork workers otherwise tie up memory, but
+PROPFIND latency can instead be dominated by storage, database queries, or the
+PHP work itself.
+
+References: [Nextcloud server tuning](https://docs.nextcloud.com/server/stable/admin_manual/installation/server_tuning.html),
+[PHP-FPM pool guidance](https://docs.nextcloud.com/server/stable/admin_manual/installation/source_installation.html#php-fpm-configuration),
+[Nextcloud nginx configuration](https://docs.nextcloud.com/server/stable/admin_manual/installation/nginx.html),
+[Nextcloud caching](https://docs.nextcloud.com/server/stable/admin_manual/configuration_server/caching_configuration.html),
+[official Docker image FPM instructions](https://github.com/nextcloud/docker/blob/master/README.md#using-the-fpm-image).
+
+The upstream nginx example must be adapted to the deployment: match unlimited
+uploads (`client_max_body_size 0`) and the existing 7200 second timeout, keep
+the `.well-known` DAV redirects, and serve `.mjs` as JavaScript. The web server
+and PHP container need the same code and custom apps. Keep notify_push on the
+application network and preserve `/push` routing; Talk HPB uses its own
+`/standalone-signaling` route. Both require end-to-end checks after changing
+the frontend.
+
+The FPM pool should use `pm = dynamic`; set `pm.max_children` from the PHP
+container memory budget divided by measured peak worker RSS, then choose
+`pm.start_servers`, `pm.min_spare_servers` and `pm.max_spare_servers` to fit
+traffic. `pm.max_requests` can recycle workers. `clear_env = no` is needed when
+the application expects environment variables. OPcache caches compiled PHP;
+size `memory_consumption` and `interned_strings_buffer` against actual use and
+choose `revalidate_freq` with awareness that larger values delay code changes.
+JIT is not recommended for production by Nextcloud's tuning guidance.
+
+For either mode, APCu is the local cache, Redis is the distributed cache and
+transactional file-locking backend, and OPcache is important for PHP bytecode.
+In Apache mode, tune prefork `MaxRequestWorkers` to available memory and worker
+RSS so Apache does not exhaust its container limit. Compare modes with the
+same authenticated WebDAV request and load. For example, loop a PROPFIND with
+curl and record `-w '%{time_starttransfer}'`; compare a median over repeated
+requests after warm-up, along with CPU, memory, and error rates. Roll back by
+setting `PHP_MODE: apache` and redeploying.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `NEXTCLOUD_IMAGE` | `nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2` | Image for `nextcloud`, `cron` and `notify_push` (they share `/var/www/html`, so always the same image). Pin a digest (`nextcloud:<ver>@sha256:...`). Nextcloud upgrades are one-way and one major at a time (the deploy refuses a skipped major or a downgrade before touching the stack, see "Upgrading Nextcloud"): once an instance runs a newer Nextcloud, keep this set, because deploying an older image makes the entrypoint refuse to start (downgrade) and the service crash-loops. |

@@ -1,0 +1,9 @@
+; FPM pool limits should be sized against the service memory limit and measured worker RSS.
+[www]
+pm = {{ skhub.FPM_PM | default('dynamic') }}
+pm.max_children = {{ skhub.FPM_MAX_CHILDREN | default(8) }}
+pm.start_servers = {{ skhub.FPM_START_SERVERS | default(2) }}
+pm.min_spare_servers = {{ skhub.FPM_MIN_SPARE_SERVERS | default(1) }}
+pm.max_spare_servers = {{ skhub.FPM_MAX_SPARE_SERVERS | default(4) }}
+pm.max_requests = {{ skhub.FPM_MAX_REQUESTS | default(500) }}
+clear_env = no

@@ -159,7 +159,9 @@ services:
       - /var/data/skhub-{{ env }}/app-hooks/before-starting:/docker-entrypoint-hooks.d/before-starting
       - /var/data/config/skhub-{{ env }}/php-opcache.ini:/usr/local/etc/php/conf.d/zz-opcache-custom.ini:ro
       - /var/data/config/skhub-{{ env }}/php-timeouts.ini:/usr/local/etc/php/conf.d/zz-timeouts-custom.ini:ro
+{% if _php_mode == 'apache' %}
       - /var/data/config/skhub-{{ env }}/apache-timeout.conf:/etc/apache2/conf-enabled/timeout-custom.conf:ro
+{% endif %}
 {% if _php_mode == 'fpm' %}
       - /var/data/config/skhub-{{ env }}/zz-skhub-pool.conf:/usr/local/etc/php-fpm.d/zz-skhub-pool.conf:ro
 {% endif %}
@@ -179,7 +181,7 @@ services:
 
 {% if _php_mode == 'fpm' %}
   web:
-    image: {{ skhub.NGINX_IMAGE | default('nginx:1.29.3-alpine@sha256:9f54...') }}
+    image: {{ skhub.NGINX_IMAGE | default('nginx:1.29.3-alpine@sha256:a32dc17e8c8bc57f81cfc97492bee06c278fde068132d5488b502d57e7ceb7bf') }}
     networks:
       - skhub-{{ env }}
       - cloud-public-{{ env }}
@@ -441,7 +443,7 @@ services:
       start_period: 120s
 
   cron:
-    image: {{ skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
+    image: {{ skhub.NEXTCLOUD_FPM_IMAGE | default('nextcloud:35.0.2-fpm@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') if _php_mode == 'fpm' else skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
 {% if _internal_ingress_ip %}
     extra_hosts:
 {% for _h in _internal_hosts %}
@@ -510,7 +512,7 @@ services:
   # up within about a second (Nextcloud admin manual, Background jobs, "Webhook
   # workers"). cron.php keeps running every 5 minutes for everything else.
   webhook-worker:
-    image: {{ skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
+    image: {{ skhub.NEXTCLOUD_FPM_IMAGE | default('nextcloud:35.0.2-fpm@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') if _php_mode == 'fpm' else skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
 {% if _internal_ingress_ip %}
     extra_hosts:
 {% for _h in _internal_hosts %}
@@ -571,7 +573,7 @@ services:
       - redis
 
   notify_push:
-    image: {{ skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
+    image: {{ skhub.NEXTCLOUD_FPM_IMAGE | default('nextcloud:35.0.2-fpm@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') if _php_mode == 'fpm' else skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
     user: www-data
     entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push /var/www/html/config/config.php
     env_file: /var/data/config/skhub-{{ env }}/notify_push.env
