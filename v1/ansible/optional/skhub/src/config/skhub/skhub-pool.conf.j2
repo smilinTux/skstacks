@@ -3,11 +3,14 @@
 {% set _php_mem_mb = skhub.FPM_MEMORY_LIMIT_MB | default(2048) | int %}
 {% set _worker_mem_mb = skhub.FPM_WORKER_MEMORY_MB | default(160) | int %}
 {% set _php_children = skhub.FPM_MAX_CHILDREN | default([1, ((_php_mem_mb - 512) // _worker_mem_mb)] | max) | int %}
+{% set _php_min_spare = [[1, skhub.FPM_MIN_SPARE_SERVERS | default(1) | int] | max, _php_children] | min %}
+{% set _php_max_spare = [[_php_min_spare, skhub.FPM_MAX_SPARE_SERVERS | default(4) | int] | max, _php_children] | min %}
+{% set _php_start = [[_php_min_spare, skhub.FPM_START_SERVERS | default(2) | int] | max, _php_max_spare] | min %}
 [www]
 pm = {{ skhub.FPM_PM | default('dynamic') }}
 pm.max_children = {{ _php_children }}
-pm.start_servers = {{ [skhub.FPM_START_SERVERS | default(2) | int, _php_children] | min }}
-pm.min_spare_servers = {{ [skhub.FPM_MIN_SPARE_SERVERS | default(1) | int, _php_children] | min }}
-pm.max_spare_servers = {{ [skhub.FPM_MAX_SPARE_SERVERS | default(4) | int, _php_children] | min }}
+pm.start_servers = {{ _php_start }}
+pm.min_spare_servers = {{ _php_min_spare }}
+pm.max_spare_servers = {{ _php_max_spare }}
 pm.max_requests = {{ skhub.FPM_MAX_REQUESTS | default(500) }}
 clear_env = no
