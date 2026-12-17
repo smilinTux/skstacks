@@ -32,3 +32,9 @@ def test_fpm_uses_fpm_image_and_routes_from_web_service():
                for m in doc["services"]["nextcloud"]["volumes"])
     assert any("nginx.conf" in m and m.endswith(":ro")
                for m in doc["services"]["web"]["volumes"])
+
+
+def test_fpm_web_has_the_complete_apache_traefik_label_set():
+    apache = yaml.safe_load(render(COMPOSE.read_text()))["services"]["nextcloud"]["deploy"]["labels"]
+    fpm = yaml.safe_load(render(COMPOSE.read_text(), PHP_MODE="fpm"))["services"]["web"]["deploy"]["labels"]
+    assert set(fpm) == set(apache)

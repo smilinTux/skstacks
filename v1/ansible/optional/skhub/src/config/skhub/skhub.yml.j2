@@ -29,6 +29,7 @@
     builds NC_DOMAIN/TALK_HOST from (always skhub[-env].<base domain>). -#}
 {%- set _skhub_default_host = 'skhub' + ('-staging' if env == 'staging' else '-dev' if env == 'dev' else '') + '.' + _base_domain -%}
 {%- set _internal_hosts = [skhub.SKHUB_HOSTNAME | default(_skhub_default_host, true), _skhub_default_host] | unique | list -%}
+<<<<<<< HEAD
 version: "3.7"
 
 services:
@@ -63,7 +64,7 @@ services:
           memory: {{ skhub.NEXTCLOUD_MEMORY_RESERVATION | default('512M') }}
         limits:
           memory: {{ skhub.NEXTCLOUD_MEMORY_LIMIT | default('2G') }}
-{% if _php_mode == 'apache' %}
+{% set _skhub_traefik_labels %}
       labels:
         - "traefik.enable=true"
         - "traefik.swarm.network=cloud-public-{{ env }}"
@@ -127,7 +128,42 @@ services:
         # WebDAV auto-discovery: /.well-known/ca(l|rd)dav -> /remote.php/dav/
         - "traefik.http.middlewares.skhub-dav.replacepathregex.regex=^/.well-known/ca(l|rd)dav"
         - "traefik.http.middlewares.skhub-dav.replacepathregex.replacement=/remote.php/dav/"
+{% endset %}
+version: "3.7"
+
+services:
+  nextcloud:
+    image: {{ (skhub.NEXTCLOUD_FPM_IMAGE | default('nextcloud:35.0.2-fpm@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2')) if _php_mode == 'fpm' else skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
+    env_file: /var/data/config/skhub-{{ env }}/skhub.env
+{% if _internal_ingress_ip %}
+    extra_hosts:
+{% for _h in _internal_hosts %}
+      - "{{ _h }}:{{ _internal_ingress_ip }}"
+{% endfor %}
 {% endif %}
+    networks:
+      - skhub-{{ env }}
+      - cloud-public-{{ env }}
+{% if skhub.storage_backend is defined and skhub.storage_backend == "skstor" %}
+      - skstor-{{ env }}
+{% endif %}
+    depends_on:
+      - db
+      - redis
+    deploy:
+      placement:
+        constraints: {{ _app_constraints | tojson }}
+      replicas: 1
+      restart_policy:
+        condition: any
+        delay: 10s
+      mode: replicated
+      resources:
+        reservations:
+          memory: 512M
+        limits:
+          memory: 2G
+{% if _php_mode == 'apache' %}{{ _skhub_traefik_labels }}{% endif %}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf --max-time 60 http://localhost/status.php || exit 1"]
       interval: 120s
@@ -213,15 +249,7 @@ services:
       resources:
         limits:
           memory: 256M
-      labels:
-        - "traefik.enable=true"
-        - "traefik.swarm.network=cloud-public-{{ env }}"
-        - "traefik.http.routers.skhub-secure.rule=Host(`{{ skhub.SKHUB_HOSTNAME | default('skhub' + ('-staging' if env == 'staging' else '-dev' if env == 'dev' else '') + '.' + _base_domain) }}`)"
-        - "traefik.http.routers.skhub-secure.entrypoints=websecure"
-        - "traefik.http.routers.skhub-secure.tls=true"
-        - "traefik.http.routers.skhub-secure.service=skhub-secure"
-        - "traefik.http.services.skhub-secure.loadbalancer.server.port=80"
-        - "traefik.http.routers.skhub-secure.middlewares=skhub,skhub-dav"
+{{ _skhub_traefik_labels }}
 {% endif %}
 
   db:
