@@ -80,10 +80,20 @@ For either mode, APCu is the local cache, Redis is the distributed cache and
 transactional file-locking backend, and OPcache is important for PHP bytecode.
 In Apache mode, tune prefork `MaxRequestWorkers` to available memory and worker
 RSS so Apache does not exhaust its container limit. Compare modes with the
-same authenticated WebDAV request and load. For example, loop a PROPFIND with
-curl and record `-w '%{time_starttransfer}'`; compare a median over repeated
-requests after warm-up, along with CPU, memory, and error rates. Roll back by
-setting `PHP_MODE: apache` and redeploying.
+same authenticated WebDAV request and load. Keep auth in a local curl config
+file outside the repo, then loop a PROPFIND and record its response start time:
+
+```sh
+for i in $(seq 1 10); do
+  curl --config "$CURL_CONFIG" --silent --output /dev/null \
+    --write-out '%{time_starttransfer}\n' --request PROPFIND \
+    --header 'Depth: 1' \
+    'https://cloud.example.com/remote.php/dav/files/USER/'
+done
+```
+
+Compare a median over repeated requests after warm-up, along with CPU, memory,
+and error rates. Roll back by setting `PHP_MODE: apache` and redeploying.
 
 Community performance reports are mixed: some Nextcloud users report gains
 after moving to FPM, while others report no improvement. These are workload
@@ -93,7 +103,7 @@ and [a report with no improvement](https://www.reddit.com/r/NextCloud/comments/1
 
 | Key | Default | Meaning |
 |---|---|---|
-| `NEXTCLOUD_IMAGE` | `nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2` | Image for `nextcloud`, `cron` and `notify_push` (they share `/var/www/html`, so always the same image). Pin a digest (`nextcloud:<ver>@sha256:...`). Nextcloud upgrades are one-way and one major at a time (the deploy refuses a skipped major or a downgrade before touching the stack, see "Upgrading Nextcloud"): once an instance runs a newer Nextcloud, keep this set, because deploying an older image makes the entrypoint refuse to start (downgrade) and the service crash-loops. |
+| `NEXTCLOUD_IMAGE` | `nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2` | Image shared by `nextcloud`, `cron`, `webhook-worker` and `notify_push` in Apache mode. Pin a digest (`nextcloud:<ver>@sha256:...`). Nextcloud upgrades are one-way and one major at a time (the deploy refuses a skipped major or a downgrade before touching the stack, see "Upgrading Nextcloud"): once an instance runs a newer Nextcloud, keep this set, because deploying an older image makes the entrypoint refuse to start (downgrade) and the service crash-loops. |
 | `NEXTCLOUD_MEMORY_LIMIT` / `NEXTCLOUD_MEMORY_RESERVATION` | `2G` / `512M` | Nextcloud container memory limit and reservation. `CRON_MEMORY_LIMIT` / `CRON_MEMORY_RESERVATION` default to `1G` / `256M` for cron. Override these in the instance vault as needed. |
 | `PHP_MODE` | `apache` | Select `apache` or `fpm`. FPM moves the Traefik routes to nginx and keeps cron, webhook worker and notify_push on the matching FPM image. The web and PHP services share the same code tree. |
 | `NEXTCLOUD_FPM_IMAGE` | `nextcloud:35.0.2-fpm@sha256:a04e3bb8df30769a5edbb01434893d3873a11e6e42a53b984c06e27944a014c2` | Version-matched FPM variant, used for Nextcloud, cron, webhook worker and notify_push when `PHP_MODE: fpm`. Pin a matching `-fpm` tag and digest for upgrades. |
