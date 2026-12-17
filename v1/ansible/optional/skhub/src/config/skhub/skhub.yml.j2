@@ -29,41 +29,6 @@
     builds NC_DOMAIN/TALK_HOST from (always skhub[-env].<base domain>). -#}
 {%- set _skhub_default_host = 'skhub' + ('-staging' if env == 'staging' else '-dev' if env == 'dev' else '') + '.' + _base_domain -%}
 {%- set _internal_hosts = [skhub.SKHUB_HOSTNAME | default(_skhub_default_host, true), _skhub_default_host] | unique | list -%}
-<<<<<<< HEAD
-version: "3.7"
-
-services:
-  nextcloud:
-    image: {{ (skhub.NEXTCLOUD_FPM_IMAGE | default('nextcloud:35.0.2-fpm@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2')) if _php_mode == 'fpm' else skhub.NEXTCLOUD_IMAGE | default('nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2') }}
-    env_file: /var/data/config/skhub-{{ env }}/skhub.env
-{% if _internal_ingress_ip %}
-    extra_hosts:
-{% for _h in _internal_hosts %}
-      - "{{ _h }}:{{ _internal_ingress_ip }}"
-{% endfor %}
-{% endif %}
-    networks:
-      - skhub-{{ env }}
-      - cloud-public-{{ env }}
-{% if skhub.storage_backend is defined and skhub.storage_backend == "skstor" %}
-      - skstor-{{ env }}
-{% endif %}
-    depends_on:
-      - db
-      - redis
-    deploy:
-      placement:
-        constraints: {{ _app_constraints | tojson }}
-      replicas: 1
-      restart_policy:
-        condition: any
-        delay: 10s
-      mode: replicated
-      resources:
-        reservations:
-          memory: {{ skhub.NEXTCLOUD_MEMORY_RESERVATION | default('512M') }}
-        limits:
-          memory: {{ skhub.NEXTCLOUD_MEMORY_LIMIT | default('2G') }}
 {% set _skhub_traefik_labels %}
       labels:
         - "traefik.enable=true"
@@ -160,12 +125,20 @@ services:
       mode: replicated
       resources:
         reservations:
-          memory: 512M
+          memory: {{ skhub.NEXTCLOUD_MEMORY_RESERVATION | default('512M') }}
         limits:
-          memory: 2G
+{% if _php_mode == 'fpm' %}
+          memory: {{ (skhub.FPM_MEMORY_LIMIT_MB | default(2048) | int) }}M
+{% else %}
+          memory: {{ skhub.NEXTCLOUD_MEMORY_LIMIT | default('2G') }}
+{% endif %}
 {% if _php_mode == 'apache' %}{{ _skhub_traefik_labels }}{% endif %}
     healthcheck:
+{% if _php_mode == 'fpm' %}
+      test: ["CMD-SHELL", "php-fpm -t"]
+{% else %}
       test: ["CMD-SHELL", "curl -sf --max-time 60 http://localhost/status.php || exit 1"]
+{% endif %}
       interval: 120s
       timeout: 90s
       retries: 3
@@ -195,11 +168,9 @@ services:
       - /var/data/skhub-{{ env }}/app-hooks/before-starting:/docker-entrypoint-hooks.d/before-starting
       - /var/data/config/skhub-{{ env }}/php-opcache.ini:/usr/local/etc/php/conf.d/zz-opcache-custom.ini:ro
       - /var/data/config/skhub-{{ env }}/php-timeouts.ini:/usr/local/etc/php/conf.d/zz-timeouts-custom.ini:ro
-{% if _php_mode == 'apache' %}
       - /var/data/config/skhub-{{ env }}/apache-timeout.conf:/etc/apache2/conf-enabled/timeout-custom.conf:ro
-{% if skhub.APACHE_MPM_SERVER_LIMIT is defined or skhub.APACHE_MPM_MAX_REQUEST_WORKERS is defined or skhub.APACHE_MPM_MAX_CONNECTIONS_PER_CHILD is defined %}
+{% if _php_mode == 'apache' and (skhub.APACHE_MPM_SERVER_LIMIT is defined or skhub.APACHE_MPM_MAX_REQUEST_WORKERS is defined or skhub.APACHE_MPM_MAX_CONNECTIONS_PER_CHILD is defined) %}
       - /var/data/config/skhub-{{ env }}/apache-mpm.conf:/etc/apache2/conf-enabled/zz-skhub-mpm.conf:ro
-{% endif %}
 {% endif %}
 {% if _php_mode == 'fpm' %}
       - /var/data/config/skhub-{{ env }}/zz-skhub-pool.conf:/usr/local/etc/php-fpm.d/zz-skhub-pool.conf:ro
@@ -608,7 +579,7 @@ services:
     entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push /var/www/html/config/config.php
     env_file: /var/data/config/skhub-{{ env }}/notify_push.env
     environment:
-      - NEXTCLOUD_URL=http://nextcloud
+      - NEXTCLOUD_URL=http://{{ 'web' if _php_mode == 'fpm' else 'nextcloud' }}
     networks:
       - skhub-{{ env }}
       - cloud-public-{{ env }}

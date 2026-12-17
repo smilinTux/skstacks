@@ -609,6 +609,7 @@
       loop:
         - { src: "{{ app }}.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env", mode: "0640" }
         - { src: "{{ app }}.sh.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env", mode: "0640" }
+        - { src: "php-opcache.ini.j2", dest: "/var/data/config/{{ app }}-{{ env }}/php-opcache.ini", mode: "0644" }
         - { src: "whiteboard.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/whiteboard.env", mode: "0640" }
         - { src: "notify_push.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/notify_push.env", mode: "0640" }
         - { src: "collabora.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/collabora.env", mode: "0640" }
@@ -617,8 +618,6 @@
         - { src: "talk-recording-firefox-policies.json.j2", dest: "/var/data/config/{{ app }}-{{ env }}/talk-recording-firefox-policies.json", mode: "0644" }
         - { src: "{{ app }}-db-backup.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}-db-backup.env", mode: "0640" }
         - { src: "clamd.conf.j2", dest: "/var/data/config/{{ app }}-{{ env }}/clamd.conf", mode: "0644" }
-        - { src: "skhub-pool.conf.j2", dest: "/var/data/config/{{ app }}-{{ env }}/zz-skhub-pool.conf", mode: "0644" }
-        - { src: "nginx.conf.j2", dest: "/var/data/config/{{ app }}-{{ env }}/nginx.conf", mode: "0644" }
       tags:
         - templates
 
@@ -701,6 +700,44 @@
         owner: root
         group: root
         mode: '0644'
+      tags:
+        - templates
+        - config
+
+    - name: Template Apache prefork MPM override when configured
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/apache-mpm.conf.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/apache-mpm.conf"
+        owner: root
+        group: root
+        mode: '0644'
+      when:
+        - (skhub.PHP_MODE | default('apache', true) | lower) == 'apache'
+        - skhub.APACHE_MPM_SERVER_LIMIT is defined or skhub.APACHE_MPM_MAX_REQUEST_WORKERS is defined or skhub.APACHE_MPM_MAX_CONNECTIONS_PER_CHILD is defined
+      tags:
+        - templates
+        - config
+
+    - name: Template PHP-FPM pool override
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/skhub-pool.conf.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/zz-skhub-pool.conf"
+        owner: root
+        group: root
+        mode: '0644'
+      when: (skhub.PHP_MODE | default('apache', true) | lower) == 'fpm'
+      tags:
+        - templates
+        - config
+
+    - name: Template PHP-FPM nginx configuration
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/nginx.conf.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/nginx.conf"
+        owner: root
+        group: root
+        mode: '0644'
+      when: (skhub.PHP_MODE | default('apache', true) | lower) == 'fpm'
       tags:
         - templates
         - config

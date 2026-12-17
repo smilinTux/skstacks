@@ -85,10 +85,33 @@ curl and record `-w '%{time_starttransfer}'`; compare a median over repeated
 requests after warm-up, along with CPU, memory, and error rates. Roll back by
 setting `PHP_MODE: apache` and redeploying.
 
+Community performance reports are mixed: some Nextcloud users report gains
+after moving to FPM, while others report no improvement. These are workload
+reports, not controlled results for this stack, so compare the same request
+before and after the switch. See [a Nextcloud FPM migration discussion](https://www.reddit.com/r/NextCloud/comments/1pkpvwv/migrate_nextcould_from_apache_to_phpfpm_container/)
+and [a report with no improvement](https://www.reddit.com/r/NextCloud/comments/1sxa2ca/trying_to_improve_my_transfer_rates/).
+
 | Key | Default | Meaning |
 |---|---|---|
 | `NEXTCLOUD_IMAGE` | `nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2` | Image for `nextcloud`, `cron` and `notify_push` (they share `/var/www/html`, so always the same image). Pin a digest (`nextcloud:<ver>@sha256:...`). Nextcloud upgrades are one-way and one major at a time (the deploy refuses a skipped major or a downgrade before touching the stack, see "Upgrading Nextcloud"): once an instance runs a newer Nextcloud, keep this set, because deploying an older image makes the entrypoint refuse to start (downgrade) and the service crash-loops. |
 | `NEXTCLOUD_MEMORY_LIMIT` / `NEXTCLOUD_MEMORY_RESERVATION` | `2G` / `512M` | Nextcloud container memory limit and reservation. `CRON_MEMORY_LIMIT` / `CRON_MEMORY_RESERVATION` default to `1G` / `256M` for cron. Override these in the instance vault as needed. |
+| `PHP_MODE` | `apache` | Select `apache` or `fpm`. FPM moves the Traefik routes to nginx and keeps cron, webhook worker and notify_push on the matching FPM image. The web and PHP services share the same code tree. |
+| `NEXTCLOUD_FPM_IMAGE` | `nextcloud:35.0.2-fpm@sha256:a04e3bb8df30769a5edbb01434893d3873a11e6e42a53b984c06e27944a014c2` | Version-matched FPM variant, used for Nextcloud, cron, webhook worker and notify_push when `PHP_MODE: fpm`. Pin a matching `-fpm` tag and digest for upgrades. |
+| `NGINX_IMAGE` | `nginx:1.29.3-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de` | Digest-pinned frontend image used only in FPM mode. |
+| `FPM_MEMORY_LIMIT_MB` | `2048` | FPM service memory limit in MiB. The default pool leaves 512 MiB for overhead and divides the rest by `FPM_WORKER_MEMORY_MB` to derive `pm.max_children`. Measure worker RSS and tune accordingly. |
+| `FPM_WORKER_MEMORY_MB` | `160` | Estimated per-child memory used to derive default `pm.max_children`. |
+| `FPM_MAX_CHILDREN` | derived | Explicitly override pool `pm.max_children`. The default is derived from the PHP memory limit and worker estimate. |
+| `FPM_START_SERVERS` | `2` | Initial dynamic FPM children, capped at `pm.max_children`. |
+| `FPM_MIN_SPARE_SERVERS` | `1` | Minimum idle dynamic FPM children, capped at `pm.max_children`. |
+| `FPM_MAX_SPARE_SERVERS` | `4` | Maximum idle dynamic FPM children, capped at `pm.max_children`. |
+| `FPM_MAX_REQUESTS` | `500` | Requests handled per FPM child before it is recycled. |
+| `PHP_OPCACHE_MEMORY_CONSUMPTION` | `256` | OPcache shared memory in MiB, also set in the generated environment file. |
+| `PHP_OPCACHE_INTERNED_STRINGS_BUFFER` | `64` | OPcache interned strings memory in MiB. |
+| `PHP_OPCACHE_REVALIDATE_FREQ` | `2` | Seconds between timestamp checks for PHP code changes. Larger values can delay code/config changes from taking effect. |
+| `PHP_APCU_SHM_SIZE` | `32M` | APCu local cache shared memory. |
+| `APACHE_MPM_SERVER_LIMIT` | `256` | Apache prefork `ServerLimit`, used only when any Apache MPM tuning key is explicitly set. |
+| `APACHE_MPM_MAX_REQUEST_WORKERS` | `150` | Apache prefork `MaxRequestWorkers`, the upstream default. |
+| `APACHE_MPM_MAX_CONNECTIONS_PER_CHILD` | `0` | Apache prefork `MaxConnectionsPerChild`, the upstream default meaning no limit. |
 | `TALK_HPB_IMAGE` | `ghcr.io/nextcloud-releases/aio-talk:latest@sha256:831a08f9772d188e65aee2fb59ef3785d3567a1fe2fb65f0e6fd2c17a16ffc87` (v2.26.3; before: `aio-talk:20260122_105751`, whose `start.sh` ignores `TURN_DOMAIN` and writes no TURN server into `janus.jcfg`, so Janus offered only its container address and calls outside the LAN failed ICE) | Image for `talk-hpb` (with `enable_talk_hpb`). Pin a digest (`ghcr.io/nextcloud-releases/aio-talk:<tag>@sha256:...`). Set it to keep a newer aio-talk (newer signaling server) an instance already runs: unset, the next deploy puts talk-hpb back on the default. With `TALK_TURN_RELAY_IPV4` set, the relay command runs `TALK_HPB_CMD` (default `supervisord -c /supervisord.conf`, the default image's CMD); a newer aio-talk that runs dinit needs `TALK_HPB_CMD` set to its own CMD. |
 | `TALK_HPB_CMD` | follows the image: `[dinit, --system, --container, nats-server, eturnal, janus, signaling]` for the default digest (unset, or `TALK_HPB_IMAGE` pinned to it); `[supervisord, -c, /supervisord.conf]` (the pre-v2.26.3 default) for any other pinned image | A list: the command the TURN relay wrapper execs after rewriting `relay_ipv4_addr` (only with `TALK_TURN_RELAY_IPV4`). Set it to the `TALK_HPB_IMAGE`'s own CMD (`docker image inspect -f '{{json .Config.Cmd}}'`), e.g. `[dinit, --system, --container, nats-server, eturnal, janus, signaling]` for aio-talk images that dropped supervisord. If its first word is not in the image the container exits 127 with a message naming this knob. |
 | `MARIADB_IMAGE` | `mariadb:12.3.3@sha256:d46e102fa8b9b72bfcdeb56f9dd538742092119dc8b11f31fe662605cd234cd9` | Image for `db` and `db-backup`. Tracks the newest MariaDB LTS that Nextcloud supports (12.3; Nextcloud 35 supports 10.11, 11.4, 11.8 and 12.3). Do NOT use a rolling release such as 13.x: Nextcloud does not support it. The env file sets `MARIADB_AUTO_UPGRADE=1`, so an older datadir is upgraded in place on first start (a system-tables backup is written to the datadir first); there is no downgrade. To keep an older major, pin this to a build of it (for example a `mariadb:10.11.x` or `mariadb:11.8.x` reference). |

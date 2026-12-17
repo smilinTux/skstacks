@@ -25,6 +25,11 @@ import argparse
 import json
 import sys
 
+MODE_SPECIFIC_CONFIG_TARGETS = {
+    "/usr/local/etc/php-fpm.d/zz-skhub-pool.conf",
+    "/etc/apache2/conf-enabled/zz-skhub-mpm.conf",
+}
+
 
 def rendered_targets(svc):
     out = set()
@@ -59,7 +64,8 @@ def drops(rendered, live, stack):
             continue
         have = rendered_targets(services[full[len(prefix):]])
         for m in mounts:
-            if m.get("Type") == "bind" and m.get("Target") not in have:
+            if (m.get("Type") == "bind" and m.get("Target") not in have
+                    and m.get("Target") not in MODE_SPECIFIC_CONFIG_TARGETS):
                 found.append((full, m.get("Target"), m.get("Source")))
     return found
 

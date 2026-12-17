@@ -3,9 +3,12 @@
 ; this file uses a zz- prefix to sort and load last.
 
 ; Increase interned strings buffer to improve performance (default: 32).
-opcache.interned_strings_buffer=64
+opcache.interned_strings_buffer={{ skhub.PHP_OPCACHE_INTERNED_STRINGS_BUFFER | default(64) }}
 
 opcache.enable=1
 opcache.enable_cli=0
+opcache.validate_timestamps=1
+opcache.revalidate_freq={{ skhub.PHP_OPCACHE_REVALIDATE_FREQ | default(2) }}
+apc.shm_size={{ skhub.PHP_APCU_SHM_SIZE | default('32M') }}
 
 ; Memory consumption is set via the PHP_OPCACHE_MEMORY_CONSUMPTION env var.
