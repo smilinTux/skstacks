@@ -63,6 +63,7 @@ def test_fpm_memory_and_internal_http_consumers_follow_the_frontend():
     services = yaml.safe_load(render(COMPOSE.read_text(), PHP_MODE="fpm"))["services"]
     assert services["nextcloud"]["deploy"]["resources"]["limits"]["memory"] == "2048M"
     assert services["nextcloud"]["healthcheck"]["test"] == ["CMD-SHELL", "php-fpm -t"]
+    assert services["web"]["healthcheck"]["start_period"] == "1800s"
     assert "NEXTCLOUD_URL=http://web" in services["notify_push"]["environment"]
     for name in ("nextcloud", "cron", "webhook-worker", "notify_push"):
         assert services[name]["image"] == FPM_DEFAULT

@@ -213,6 +213,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+      start_period: {{ skhub.first_install_wait_seconds | default(1800) }}s
     deploy:
       placement:
         constraints: {{ _app_constraints | tojson }}
