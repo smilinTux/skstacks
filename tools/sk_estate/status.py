@@ -33,6 +33,14 @@ def collect(ctx: Context) -> dict:
              {"name": dash, "visibility": "private-sso" if ts_on else "sso", "url": f"https://{dash}/"}]
     hosts += [{"name": a.host, "visibility": a.effective, "url": f"https://{a.host}/"} for a in ctx.apps()]
     services = [{"name": n, "replicas": f"{r}/{w}"} for n, (r, w) in sorted(service_replicas(ctx).items())]
+    backups = {"offsite": False, "local": [f"SSO's nightly database dump in {DUMP_DIR}"], "not_backed_up": NOT_BACKED_UP}
+    b = s.get("backup")
+    if isinstance(b, dict) and b.get("enabled"):  # SE-11: opt-in
+        from . import backup as backup_mod
+        ok = (backup_mod.read_record(ctx.instance).get("last_success") or {}).get("finished_at")
+        backups = {"configured": True, "offsite": b["target"] == "s3", "target": backup_mod.target_label(b), "last_success": ok,
+                   "local": [f"SSO's nightly database dump in {DUMP_DIR}"],
+                   "not_backed_up": "anything outside the instance directory and /var/data, and any database not listed in backup.databases"}
     return {
         "profile": s["profile"],
         "hosts": hosts,
@@ -40,7 +48,7 @@ def collect(ctx: Context) -> dict:
         "login": {"url": f"https://{sso}/", "username": ADMIN_USER, "email": s["sso"]["admin_email"],
                   "password_hint": "run `sk-estate reveal sso-admin-password` in a terminal on this machine",
                   "network": "reach it over Tailscale" if tailnet else "public"},
-        "backups": {"offsite": False, "local": [f"SSO's nightly database dump in {DUMP_DIR}"], "not_backed_up": NOT_BACKED_UP},
+        "backups": backups,
     }
 
 
@@ -51,8 +59,13 @@ def summary_lines(ctx: Context) -> list[str]:
     lines += [f"  {len(d['services'])} service(s)"]
     lg = d["login"]
     lines += ["How to sign in:", f"  {lg['url']} as {lg['username']} ({lg['email']}); password: {lg['password_hint']}"]
-    lines += ["What is backed up:", f"  only {d['backups']['local'][0]}; nothing leaves this machine",
-              "What is not:", f"  {d['backups']['not_backed_up']}"]
+    bk = d["backups"]
+    if bk.get("configured"):
+        lines += ["What is backed up:", f"  the SSO database, the instance directory and /var/data, to {bk['target']} (last: {bk['last_success'] or 'never'})",
+                  "What is not:", f"  {bk['not_backed_up']}"]
+    else:
+        lines += ["What is backed up:", f"  only {bk['local'][0]}; nothing leaves this machine",
+                  "What is not:", f"  {bk['not_backed_up']}"]
     return lines
 
 

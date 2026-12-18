@@ -31,7 +31,7 @@ ALL_IDS = ["swarm.single_node", "services.replicas", "images.pinned", "pins.fram
            "gate.sso_up", "gate.closed", "gate.admin_group", "sso.bootstrap_retired", "public.listed", "private.refused_from_tunnel", "private.ingress_clean",
            "private.reachable_tailnet", "tunnel.healthy", "dns.records", "shield.bouncer_live", "shield.ban_enforced",
            "shield.real_ip", "ports.listening", "firewall.active", "ssh.exposure", "host_apps.bind", "secrets.files",
-           "time.sync", "disk.free", "backups.status"]
+           "time.sync", "disk.free", "backups.status", "backups.last"]
 
 
 @pytest.fixture
@@ -1066,7 +1066,9 @@ def test_json_shape_and_summary(env):
     assert code == 0 and obj["ok"] is True
     assert {"tool", "version", "command", "instance", "ok", "exit_code", "summary", "checks", "steps", "needs_human", "next_action"} <= set(obj)
     assert obj["command"] == "doctor" and obj["steps"] == []
-    assert sum(obj["summary"].values()) == len(obj["checks"]) == len(ALL_IDS)
+    # backups.last has no row on an estate that never configured backups (SE-11: no change for existing estates)
+    assert sum(obj["summary"].values()) == len(obj["checks"]) == len(ALL_IDS) - 1
+    assert "backups.last" not in [c["id"] for c in obj["checks"]]
     assert out.out.strip().startswith("{") and out.out.count("\n{") == 0
     for c in obj["checks"]:
         assert set(c) == {"id", "status", "title", "detail", "next_action", "evidence"}

@@ -57,3 +57,20 @@ dashboard:
   label: traefik                    # one DNS label for the Traefik dashboard
 
 overrides: {}                       # advanced: non-secret role keys merged last, {role: {KEY: value}}
+
+# Backups (optional, off until you add this and run `sk-estate backup --setup`; guide: docs/starter-estate/BACKUP.md).
+# The restic password and any S3 keys are NOT here: `--setup` stores them encrypted in backup.vault.yml.
+# backup:
+#   enabled: true
+#   target: local                   # local | s3
+#   path: /mnt/backup-disk/estate   # target local: an absolute directory, not under /var/data
+#   s3:                             # target s3
+#     endpoint: https://s3.example.com   # empty: AWS
+#     bucket: example-estate-backups
+#     prefix: estate
+#     region: ""
+#   keep: {daily: 7, weekly: 4, monthly: 6}   # retention; all three zero is refused
+#   max_age_hours: 36               # doctor warns when the newest backup is older (fails at three times)
+#   timer: {enabled: false, on_calendar: "*-*-* 03:30:00"}   # true installs a systemd timer
+#   databases: []                   # more Postgres databases: [{name: shop, kind: postgres, service: shop_db, database: shop, user: shop}]
+#   exclude: []                     # extra restic exclude patterns (absolute paths or globs)

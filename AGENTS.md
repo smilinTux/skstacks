@@ -152,6 +152,15 @@ twice.
 
 **If the key may have leaked:** tell the human to revoke it under Keys in the admin console.
 
+### Backups (optional)
+
+`sk-estate backup` is opt-in (guide: [docs/starter-estate/BACKUP.md](./docs/starter-estate/BACKUP.md)). Ask the human
+where backups go (a directory, or an S3 bucket and endpoint) and whether they want the nightly timer. Never ask for
+the S3 keys or the repository password in chat, never put them in a command line, a file you write or a log: the
+human writes the credentials file at hidden prompts as the guide shows, and runs `sk-estate backup --reveal-key`
+themselves to store the password off the machine. You may add the `backup:` section to `estate.yml`, run `--setup`
+with the file they made, `backup`, `backup --check` and `doctor`. Never run `--reveal-key` yourself.
+
 ### Command order
 
 Run them in this order, one at a time, and read each result before the next.

@@ -265,6 +265,17 @@ and says plainly in `doctor` and `status` that nothing leaves the machine. SE-11
 (stretch) adds `sk-estate backup`: database dumps, the instance directory and
 `/var/data` to a restic repository, plus a restore check.
 
+*Built 2026-12-18 (SE-11).* `tools/sk_estate/backup.py` and `backup_settings.py`; guide
+`BACKUP.md`. Decisions: (1) opt-in by a `backup:` section in `estate.yml` (absent: no `backup` key in the
+normalized settings, no `doctor` row, `status` unchanged); (2) the restic password and S3 keys live in
+`backup.vault.yml`, a new file, not in `secrets.vault.yml`, so the secrets file and every role vault of an existing
+estate stay byte-identical, and they reach restic by environment only; (3) a failed dump stops the run before the
+snapshot; (4) the snapshot holds the vault password file (the repository is encrypted), so the one thing to keep
+off the machine is the repository password; (5) restores go into an empty directory, never in place; (6) only
+Postgres has a built-in dump; (7) the timer is declarative, installed or removed by `--setup` from
+`backup.timer.enabled`; (8) `doctor` reads an offline record (`.sk-estate/backup/last.json`), so it never opens
+the repository or asks the network.
+
 ### D13. The Cloudflare door is the default, Tailscale is an add-on (2026-12-17)
 
 Owner decision, 2026-12-17: the easiest setup for a new user is one account. A new starter

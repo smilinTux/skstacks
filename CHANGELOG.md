@@ -99,6 +99,22 @@ Each entry says what an instance must do, if anything.
   spec. Updates now take a short planned outage instead of a crash and retry.
 - **Instance action**: none. The next skvector deploy applies it (no task restart for this alone).
 
+### starter: opt-in backups without ZFS (`sk-estate backup`)
+
+- New `sk-estate backup` (module `tools/sk_estate/backup.py`, settings in `backup_settings.py`): a restic backup of
+  a fresh SSO database dump (and any Postgres database listed in `backup.databases`), the instance directory, `/var/data`
+  and the vault password file, to a local directory or an S3-compatible bucket chosen in `estate.yml`. Modes:
+  `--setup` (stores the restic password and S3 keys encrypted in `backup.vault.yml`, creates the repository, installs
+  or removes an optional systemd timer), `--check` (the restore check: `restic check`, a verified restore of the newest
+  snapshot into a scratch directory, dump checksums; `--full`, `--deep`), `--restore-to DIR` (never over live data),
+  `--status`, `--snapshots`, `--reveal-key`. Retention defaults: 7 daily, 4 weekly, 6 monthly. Guide:
+  `docs/starter-estate/BACKUP.md`.
+- `sk-estate doctor` gains the row `backups.last` (age of the newest backup and of the last restore check), and
+  `backups.status` and `status` name the target, only when `backup:` is configured. Without it, doctor, status and
+  every settings and vault file are exactly as before; the new `backup` command exits 64 and says how to turn it on.
+- **Instance action**: none for an existing estate. To opt in, add a `backup:` section to `estate.yml`, install
+  `restic`, and run `sk-estate backup --setup` (republish the config template for the commented example).
+
 ## skstacks-v2.26.47 - 2026-12-11
 
 ### starter: Authentik 2026.11.0 for new starter estates

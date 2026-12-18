@@ -1031,8 +1031,21 @@ def _parse_time(text: str) -> datetime | None:
         return None
 
 
+def check_backup_last(ctx: Context, o: Opts) -> CheckResult | None:
+    """SE-11: how old the newest `sk-estate backup` is. No row at all unless backups are configured."""
+    from . import backup as backup_mod
+
+    return backup_mod.doctor_row(ctx.settings, ctx.instance, _parse_time(ctx.now()) or datetime.now(timezone.utc))
+
+
 def check_backups(ctx: Context, o: Opts) -> CheckResult:
     now = _parse_time(ctx.now()) or datetime.now(timezone.utc)
+    b = ctx.settings.get("backup")
+    if isinstance(b, dict) and b.get("enabled"):  # configured: backups.last says how recent; this says what is covered
+        from . import backup as backup_mod
+        return _r("backups.status", PASS, "Backups go to " + backup_mod.target_label(b),
+                  "covers the SSO database, the databases in backup.databases, the instance directory and /var/data; "
+                  "not covered: anything outside those, and any database you did not list")
     d = ctx.path(DUMP_DIR)
     newest = 0.0
     if d.is_dir():
@@ -1089,6 +1102,7 @@ CHECKS: dict[str, Callable[[Context, Opts], CheckResult]] = {
     "time.sync": check_time,
     "disk.free": check_disk,
     "backups.status": check_backups,
+    "backups.last": check_backup_last,
 }
 # What `up`'s final `verify` step runs: cheap, nothing is changed, no probe container, nothing outside.
 FAST = ("swarm.single_node", "services.replicas", "images.pinned", "gate.sso_up", "gate.closed")
@@ -1115,7 +1129,9 @@ def run_checks(ctx: Context, ids: list[str] | tuple[str, ...] | None = None, opt
         if ids and cid not in ids:
             continue
         try:
-            out.append(_masked(ctx, CHECKS[cid](ctx, opts)))
+            res = CHECKS[cid](ctx, opts)
+            if res is not None:  # a check may have nothing to say (backups.last when backups are not configured)
+                out.append(_masked(ctx, res))
         except EstateError as exc:
             if exc.code == EXIT_DATA:
                 raise  # a bad app file or settings is exit 65, not a failed check

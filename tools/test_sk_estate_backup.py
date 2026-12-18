@@ -1,0 +1,638 @@
+"""SE-11: `sk-estate backup` (settings, setup, backup, restore check, restore, timer, doctor row, status).
+
+restic itself is real when it is on PATH (a local repository under tmp), and the tests that need it skip
+otherwise. Docker, systemctl and the database dump are fakes; no network, no real Docker, no cloud bucket.
+Every secret value is an obvious fake.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import sk_estate_testkit as kit  # noqa: E402
+from sk_estate import EstateError, backup, backup_settings, cli, doctor, settings as settings_mod, status  # noqa: E402
+from sk_estate.steps.base import Proc, Redactor, Runner  # noqa: E402
+
+HAVE_RESTIC = shutil.which("restic") is not None
+needs_restic = pytest.mark.skipif(not HAVE_RESTIC, reason="restic is not installed")
+
+RESTIC_PW = "test-restic-password-not-real"
+S3_ID = "test-s3-key-id-not-real"
+S3_SECRET = "test-s3-secret-not-real"
+NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=timezone.utc)
+FAKE_DUMP = b"PGDMP\x01fake custom format dump body " * 40
+
+
+def raw_settings(**backup_over) -> dict:
+    b = {"enabled": True, "target": "local", "path": "/tmp/placeholder-repo"}
+    b.update(backup_over)
+    return {"schema": 1, "domain": "example.com", "cluster_name": "estate", "profile": "tunnel", "hostnames": "flat",
+            "acme_email": "admin@example.com", "sso": {"admin_email": "admin@example.com"},
+            "tailscale": {"enabled": False}, "backup": b}
+
+
+class World:
+    """An instance directory, a data directory, a vault password file and a recorded set of commands."""
+
+    def __init__(self, tmp: Path, **backup_over):
+        self.tmp = tmp
+        self.inst = tmp / "estate"
+        self.data = tmp / "data"
+        self.repo = tmp / "repo"
+        self.pw = tmp / "etc" / "estate.vault-pass"
+        self.units = tmp / "units"
+        for d in (self.inst / "apps", self.data / "myapp", self.data / "sksso-prod" / "media", self.pw.parent, self.units):
+            d.mkdir(parents=True, exist_ok=True)
+        kit.install_fake_vault(self.inst / ".sk-estate" / "venv" / "bin")
+        self.pw.write_text("test-vault-pass-not-real\n")
+        os.chmod(self.pw, 0o600)
+        (self.inst / "estate.yml").write_text("# fake\n")
+        (self.inst / "secrets.vault.yml").write_text("$ANSIBLE_VAULT;1.1;AES256\nfake\n")
+        (self.data / "myapp" / "notes.txt").write_text("customer list, do not lose\n")
+        (self.data / "myapp" / "big.bin").write_bytes(os.urandom(200_000))
+        over = {"path": str(self.repo)}
+        over.update(backup_over)
+        raw = raw_settings(**over)
+        raw["vault_password_file"] = str(self.pw)
+        self.settings = settings_mod.parse(raw)
+        self.argv: list[list[str]] = []
+        self.sso_present = True
+        self.dump_fail = False
+        self.systemctl_fail = False
+
+    # the fake docker and systemctl; restic is real
+    def handler(self, argv: list[str]) -> Proc:
+        if argv[0] == "docker":
+            if argv[1] == "ps":
+                return Proc(0, "abc123def456\n" if self.sso_present else "")
+            if argv[1] == "service":
+                return Proc(0 if self.sso_present else 1, "id\n" if self.sso_present else "", "" if self.sso_present else "no such service")
+            if argv[1] == "inspect":
+                return Proc(0, "registry.example/postgres:16@sha256:" + "a" * 64 + "\n")
+            return Proc(0, "")
+        if argv[0] == "systemctl":
+            return Proc(1 if self.systemctl_fail and argv[1] == "enable" else 0, "")
+        return Proc(127, "", "no such command")
+
+    def dump(self, argv: list[str], dest: Path, timeout: int) -> tuple[int, str]:
+        self.argv.append(argv)
+        if self.dump_fail:
+            return 1, f"pg_dump: error: could not connect, password {RESTIC_PW}"
+        dest.write_bytes(FAKE_DUMP)
+        return 0, ""
+
+    def engine(self) -> backup.Engine:
+        redact = Redactor()
+        real = Runner(redact, None)
+        world = self
+
+        class Hybrid:
+            def run(self, argv, **kw):
+                world.argv.append(list(argv))
+                if argv[0] == "restic":
+                    return real.run(argv, **kw)
+                return world.handler(argv)
+
+        return backup.Engine(self.inst, self.settings, runner=Hybrid(), redact=redact, dump_fn=self.dump, now=lambda: NOW,
+                             sleep=lambda s: None, data_dir=str(self.data), unit_dir=str(self.units))
+
+    def setup(self, creds_text: str | None = None, **kw):
+        eng = self.engine()
+        src = None
+        if creds_text is not None:
+            f = self.tmp / "creds.yml"
+            f.write_text(creds_text)
+            os.chmod(f, 0o600)
+            src = str(f)
+        return eng, eng.run_setup(src)
+
+    def restic(self, *args: str) -> Proc:
+        eng = self.engine()
+        eng.load_creds()
+        return eng.restic(list(args))
+
+    def all_args(self) -> str:
+        return "\n".join(" ".join(a) for a in self.argv)
+
+
+@pytest.fixture
+def world(tmp_path):
+    return World(tmp_path)
+
+
+# ---------------------------------------------------------------- settings --
+
+def test_no_backup_section_means_no_backup_key_and_the_same_dump():
+    raw = raw_settings()
+    del raw["backup"]
+    s = settings_mod.parse(raw)
+    assert "backup" not in s
+    assert "backup" not in settings_mod.dump(s)
+
+
+def test_defaults_are_filled_and_documented_values():
+    s = settings_mod.parse(raw_settings())
+    b = s["backup"]
+    assert b["keep"] == {"daily": 7, "weekly": 4, "monthly": 6}
+    assert b["max_age_hours"] == 36
+    assert b["timer"] == {"enabled": False, "on_calendar": "*-*-* 03:30:00"}
+    assert b["databases"] == [] and b["exclude"] == []
+    assert yaml.safe_load(settings_mod.dump(s))["backup"]["target"] == "local"
+
+
+@pytest.mark.parametrize("over,needle", [
+    ({"path": "/var/data/backups"}, "not under /var/data"),
+    ({"path": "relative/dir"}, "an absolute path"),
+    ({"path": "/srv/../etc"}, "real directory"),
+    ({"target": "ftp"}, "local | s3"),
+    ({"target": "s3", "path": ""}, "bucket: required"),
+    ({"keep": {"daily": 0, "weekly": 0, "monthly": 0}}, "all zero would delete every backup"),
+    ({"keep": {"hourly": 3}}, "unknown key"),
+    ({"max_age_hours": 0}, "max_age_hours"),
+    ({"timer": {"on_calendar": "daily; rm -rf /"}}, "on_calendar"),
+    ({"surprise": 1}, "unknown key"),
+    ({"databases": [{"name": "sso", "kind": "postgres", "service": "x"}]}, "reserved"),
+    ({"databases": [{"name": "a", "kind": "mysql", "service": "x"}]}, "postgres"),
+    ({"databases": [{"name": "a", "kind": "postgres", "service": "x y"}]}, "service"),
+    ({"databases": [{"name": "a", "kind": "postgres", "service": "x"}, {"name": "a", "kind": "postgres", "service": "y"}]}, "used twice"),
+    ({"s3": {"bucket": "Bad_Bucket"}}, "bucket"),
+])
+def test_invalid_backup_sections_are_refused(over, needle):
+    errs = settings_mod.validate(raw_settings(**over))
+    assert any(needle in e for e in errs), errs
+
+
+def test_repository_strings():
+    s3 = settings_mod.parse(raw_settings(target="s3", s3={"endpoint": "https://s3.example.com", "bucket": "example-bucket", "prefix": "estate"}))
+    assert backup_settings.repository(s3["backup"]) == "s3:https://s3.example.com/example-bucket/estate"
+    aws = settings_mod.parse(raw_settings(target="s3", s3={"bucket": "example-bucket"}))
+    assert backup_settings.repository(aws["backup"]) == "s3:s3.amazonaws.com/example-bucket"
+
+
+def test_engine_refuses_when_not_configured(tmp_path):
+    raw = raw_settings()
+    del raw["backup"]
+    with pytest.raises(EstateError) as e:
+        backup.Engine(tmp_path, settings_mod.parse(raw))
+    assert e.value.code == 64
+
+
+# ------------------------------------------------------------------- setup --
+
+@needs_restic
+def test_setup_creates_vault_and_repository_and_generates_a_password(world):
+    eng, res = world.setup()
+    assert res.extra["generated_password"] is True
+    creds = kit.decrypt(world.inst / backup.VAULT_FILE)
+    assert len(creds["restic_password"]) >= 32 and creds["s3_access_key_id"] == ""
+    assert (world.repo / "config").exists()
+    assert oct((world.inst / backup.VAULT_FILE).stat().st_mode & 0o777) == "0o600"
+    assert not (world.units / "sk-estate-backup.timer").exists()  # the timer is opt-in
+    assert "reveal-key" in res.next_action
+    out = "\n".join(res.lines)
+    assert creds["restic_password"] not in out
+
+
+@needs_restic
+def test_setup_is_idempotent_and_keeps_the_password(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    first = kit.decrypt(world.inst / backup.VAULT_FILE)
+    _, res = world.setup()
+    assert not any(s["changed"] for s in res.steps)
+    assert kit.decrypt(world.inst / backup.VAULT_FILE) == first and first["restic_password"] == RESTIC_PW
+
+
+@needs_restic
+def test_setup_refuses_to_swap_the_repository_password(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    with pytest.raises(EstateError) as e:
+        world.setup("restic_password: test-other-password-not-real\n")
+    assert e.value.code == 65 and "test-other" not in str(e.value) and RESTIC_PW not in str(e.value)
+
+
+def test_credentials_file_must_be_root_only_and_known_keys(tmp_path):
+    f = tmp_path / "c.yml"
+    f.write_text("restic_password: test-credential-not-real\n")
+    os.chmod(f, 0o644)
+    with pytest.raises(EstateError, match="readable by others"):
+        backup.read_credentials(str(f))
+    os.chmod(f, 0o600)
+    assert backup.read_credentials(str(f)) == {"restic_password": "test-credential-not-real"}
+    f.write_text("restic_pasword: test-typo-secret-not-real\n")
+    with pytest.raises(EstateError) as e:
+        backup.read_credentials(str(f))
+    assert "test-typo-secret-not-real" not in str(e.value)
+
+
+def test_s3_setup_names_the_missing_keys_not_the_values(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup.shutil, "which", lambda name: "/usr/bin/restic")  # fails before restic runs; no binary needed
+    w = World(tmp_path, target="s3", path="", s3={"endpoint": "https://s3.example.com", "bucket": "example-bucket"})
+    with pytest.raises(EstateError) as e:
+        w.setup(f"restic_password: {RESTIC_PW}\n")
+    assert "s3_access_key_id" in str(e.value) and RESTIC_PW not in str(e.value)
+
+
+def test_local_path_inside_the_backed_up_tree_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup.shutil, "which", lambda name: "/usr/bin/restic")  # fails before restic runs; no binary needed
+    w = World(tmp_path)
+    w.settings["backup"]["path"] = str(w.data / "repo")
+    with pytest.raises(EstateError, match="is inside"):
+        w.setup()
+
+
+@needs_restic
+def test_s3_credentials_reach_restic_by_environment_only(tmp_path):
+    w = World(tmp_path, target="s3", path="", s3={"endpoint": "https://s3.example.com", "bucket": "example-bucket", "region": "us-east-1"})
+    eng = w.engine()
+    eng.setup_called = False
+    # no network: only look at how restic would be called
+    creds = {"restic_password": RESTIC_PW, "s3_access_key_id": S3_ID, "s3_secret_access_key": S3_SECRET}
+    w.inst.joinpath(backup.VAULT_FILE).write_text("")
+    eng.creds = creds
+    env = eng.env()
+    assert env["RESTIC_REPOSITORY"] == "s3:https://s3.example.com/example-bucket"
+    assert env["RESTIC_PASSWORD"] == RESTIC_PW and env["AWS_ACCESS_KEY_ID"] == S3_ID
+    assert env["AWS_SECRET_ACCESS_KEY"] == S3_SECRET and env["AWS_DEFAULT_REGION"] == "us-east-1"
+
+
+def test_operator_environment_does_not_leak_into_restic(tmp_path, monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-operator-key-not-real")
+    monkeypatch.setenv("RESTIC_REPOSITORY", "/somewhere/else")
+    monkeypatch.setenv("SK_ESTATE_CLOUDFLARE_API_TOKEN", "test-token-not-real")
+    w = World(tmp_path)
+    eng = w.engine()
+    eng.creds = {"restic_password": RESTIC_PW}
+    env = eng.env()
+    assert env["RESTIC_REPOSITORY"] == str(w.repo)
+    assert "AWS_ACCESS_KEY_ID" not in env and "SK_ESTATE_CLOUDFLARE_API_TOKEN" not in env
+
+
+# ------------------------------------------------------------------- timer --
+
+def _timer_world(tmp, **over):
+    return World(tmp, timer={"enabled": True, "on_calendar": "*-*-* 02:15:00"}, **over)
+
+
+@needs_restic
+def test_timer_is_installed_only_when_opted_in_and_holds_no_secret(tmp_path):
+    w = _timer_world(tmp_path)
+    eng, res = w.setup(f"restic_password: {RESTIC_PW}\n")
+    svc = (w.units / "sk-estate-backup.service").read_text()
+    tim = (w.units / "sk-estate-backup.timer").read_text()
+    assert f"backup --instance {w.inst}" in svc and "OnCalendar=*-*-* 02:15:00" in tim and "Persistent=true" in tim
+    assert RESTIC_PW not in svc + tim and "restic_password" not in svc + tim
+    assert ["systemctl", "enable", "--now", "sk-estate-backup.timer"] in w.argv
+    assert any(s["id"] == "timer" and s["changed"] for s in res.steps)
+    _, again = w.setup()
+    assert not any(s["changed"] for s in again.steps)
+
+
+@needs_restic
+def test_turning_the_timer_off_removes_our_units(tmp_path):
+    w = _timer_world(tmp_path)
+    w.setup(f"restic_password: {RESTIC_PW}\n")
+    w.settings["backup"]["timer"]["enabled"] = False
+    _, res = w.setup()
+    assert not (w.units / "sk-estate-backup.timer").exists() and not (w.units / "sk-estate-backup.service").exists()
+    assert ["systemctl", "disable", "--now", "sk-estate-backup.timer"] in w.argv
+    assert "removed" in [s for s in res.steps if s["id"] == "timer"][0]["detail"]
+
+
+def test_unit_refuses_a_path_systemd_would_misread(tmp_path):
+    w = World(tmp_path / "with space", timer={"enabled": True})
+    with pytest.raises(EstateError, match="systemd unit"):
+        w.engine().unit_texts()
+
+
+# ------------------------------------------------------------------ backup --
+
+@needs_restic
+def test_backup_snapshots_dump_instance_and_data_and_cleans_up(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    eng = world.engine()
+    res = eng.run_backup()
+    snap = res.extra["snapshot"]
+    assert len(snap) == 8
+    assert not (world.inst / backup.STAGING_REL).exists()  # the plaintext dump does not stay on disk
+    rec = backup.read_record(world.inst)
+    assert rec["last_success"]["snapshot"] == snap and rec["last_success"]["dumps"] == ["sso"]
+    assert rec["last_attempt"]["ok"] is True
+    listing = world.restic("ls", "latest", "--tag", "sk-estate").out
+    assert str(world.data / "myapp" / "notes.txt") in listing
+    assert str(world.inst / "estate.yml") in listing and str(world.pw) in listing
+    assert "dumps/sso.pgdump" in listing and "manifest.json" in listing
+    assert "/framework" not in listing and "/venv/" not in listing  # rebuilt from the pin
+
+
+@needs_restic
+def test_no_secret_is_ever_on_a_command_line_or_in_the_output(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    res = world.engine().run_backup()
+    world.engine().run_check()
+    blob = world.all_args() + "\n".join(res.lines) + json.dumps(res.extra)
+    assert RESTIC_PW not in blob and "test-vault-pass-not-real" not in blob
+    assert RESTIC_PW not in (world.inst / backup.RECORD_REL).read_text()
+
+
+@needs_restic
+def test_a_failed_dump_stops_the_run_before_any_snapshot(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.dump_fail = True
+    with pytest.raises(EstateError) as e:
+        world.engine().run_backup()
+    assert "dump of sso failed" in str(e.value) and RESTIC_PW not in str(e.value)  # the fake dump's stderr quotes it
+    assert not (world.inst / backup.STAGING_REL).exists()
+    rec = backup.read_record(world.inst)
+    assert rec["last_attempt"]["ok"] is False and "last_success" not in rec
+    assert world.restic("snapshots", "--json").out.strip() in ("null", "[]")
+
+
+@needs_restic
+def test_an_estate_without_sso_yet_skips_the_builtin_dump(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.sso_present = False
+    res = world.engine().run_backup()
+    assert "skipped dump of sso" in "\n".join(res.lines)
+    assert backup.read_record(world.inst)["last_success"]["dumps"] == []
+
+
+@needs_restic
+def test_a_listed_database_whose_container_is_gone_fails_the_run(world):
+    world.settings["backup"]["databases"] = [{"name": "shop", "kind": "postgres", "service": "shop_db", "database": "shop", "user": "shop"}]
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    eng = world.engine()
+    orig = eng.container_of
+    eng.container_of = lambda svc: None if svc == "shop_db" else orig(svc)
+    with pytest.raises(EstateError, match="no running container for service shop_db"):
+        eng.run_backup()
+
+
+@needs_restic
+def test_listed_database_is_dumped_with_the_users_database_and_no_password_argument(world):
+    world.settings["backup"]["databases"] = [{"name": "shop", "kind": "postgres", "service": "shop_db", "database": "shop", "user": "shopuser"}]
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    shop = [a for a in world.argv if a[:2] == ["docker", "exec"] and "shopuser" in a][0]
+    assert shop[-2:] == ["shopuser", "shop"] and shop[4] == "sh" or "pg_dump" in " ".join(shop)
+    assert set(backup.read_record(world.inst)["last_success"]["dumps"]) == {"sso", "shop"}
+
+
+@needs_restic
+def test_retention_flags_follow_the_settings(world):
+    world.settings["backup"]["keep"] = {"daily": 3, "weekly": 0, "monthly": 2}
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    forget = [a for a in world.argv if a[:2] == ["restic", "forget"]][0]
+    assert "--keep-daily" in forget and forget[forget.index("--keep-daily") + 1] == "3"
+    assert "--keep-monthly" in forget and "--keep-weekly" not in forget and "--prune" in forget
+
+
+@needs_restic
+def test_backup_without_setup_says_what_to_run(world):
+    with pytest.raises(EstateError) as e:
+        world.engine().run_backup()
+    assert e.value.code == 64 and "--setup" in (e.value.next_action or "")
+
+
+# ----------------------------------------------------------- restore check --
+
+@needs_restic
+def test_restore_check_passes_on_a_good_backup_and_cleans_its_scratch(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    res = world.engine().run_check()
+    assert res.ok, res.lines
+    ids = {c["id"]: c["status"] for c in res.checks}
+    assert ids["backup.restore"] == "pass" and ids["backup.dumps"] == "pass" and ids["backup.vault_password"] == "pass"
+    assert not any(p.name.startswith(backup.SCRATCH_PREFIX) for p in (world.inst / backup.DIR_REL).iterdir())
+    assert backup.read_record(world.inst)["last_check"]["ok"] is True
+
+
+@needs_restic
+def test_full_check_detects_a_damaged_repository(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    packs = [p for p in (world.repo / "data").rglob("*") if p.is_file()]
+    victim = max(packs, key=lambda p: p.stat().st_size)
+    victim.chmod(0o600)  # restic writes its files read-only
+    raw = bytearray(victim.read_bytes())
+    for i in range(0, len(raw), 997):
+        raw[i] ^= 0xFF
+    victim.write_bytes(bytes(raw))
+    res = world.engine().run_check(full=True)
+    assert not res.ok and res.exit_code == 1
+    assert backup.read_record(world.inst)["last_check"]["ok"] is False
+
+
+@needs_restic
+def test_check_with_no_snapshot_is_a_clear_failure(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    with pytest.raises(EstateError, match="no sk-estate snapshot"):
+        world.engine().run_check()
+
+
+@needs_restic
+def test_deep_check_loads_the_dump_into_a_throwaway_database(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    base_handler = world.handler
+
+    def handler(argv):
+        if argv[:2] == ["docker", "exec"] and "psql" in argv:
+            return Proc(0, "42\n")
+        if argv[:2] == ["docker", "run"]:
+            assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+            return Proc(0, "cid\n")
+        return base_handler(argv)
+
+    world.handler = handler
+    res = world.engine().run_check(deep=True)
+    assert res.ok, res.lines
+    deep = [c for c in res.checks if c["id"] == "backup.deep.sso"][0]
+    assert deep["status"] == "pass" and "42 tables" in deep["detail"]
+    assert any(a[:3] == ["docker", "rm", "-f"] for a in world.argv)  # the throwaway is always removed
+
+
+# ----------------------------------------------------------------- restore --
+
+@needs_restic
+def test_wipe_a_volume_restore_it_and_the_data_is_back(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    want = (world.data / "myapp" / "notes.txt").read_bytes()
+    big = (world.data / "myapp" / "big.bin").read_bytes()
+    shutil.rmtree(world.data / "myapp")  # the volume is gone
+    out = world.tmp / "restored"
+    res = world.engine().run_restore(str(out), None, [])
+    got = out / str(world.data).lstrip("/") / "myapp"
+    assert (got / "notes.txt").read_bytes() == want and (got / "big.bin").read_bytes() == big
+    assert not (world.data / "myapp").exists()  # nothing live was touched
+    assert (out / str(world.inst).lstrip("/") / backup.STAGING_REL / "dumps" / "sso.pgdump").read_bytes() == FAKE_DUMP
+    assert "Nothing live was touched" in "\n".join(res.lines)
+
+
+@needs_restic
+def test_restore_only_one_path(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    out = world.tmp / "restored"
+    world.engine().run_restore(str(out), None, [str(world.data / "myapp" / "notes.txt")])
+    files = [p for p in out.rglob("*") if p.is_file()]
+    assert [p.name for p in files] == ["notes.txt"]
+
+
+@needs_restic
+@pytest.mark.parametrize("where", ["live_data", "instance", "root", "not_empty"])
+def test_restore_never_lands_on_live_data_or_a_full_directory(world, where):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    target = {"live_data": str(world.data / "myapp"), "instance": str(world.inst / "x"), "root": "/",
+              "not_empty": str(world.repo)}[where]
+    with pytest.raises(EstateError) as e:
+        world.engine().run_restore(target, None, [])
+    assert e.value.code == 64
+
+
+# -------------------------------------------------------- doctor and status --
+
+def _rec(tmp: Path, **kw):
+    rec = {}
+    if "age_h" in kw:
+        rec["last_success"] = {"finished_at": backup.stamp(NOW - timedelta(hours=kw["age_h"])), "snapshot": "abcd1234"}
+    if "partial" in kw:
+        rec["last_success"]["partial"] = True
+    if "check" in kw:
+        rec["last_check"] = {"finished_at": backup.stamp(NOW - timedelta(days=2)), "ok": kw["check"]}
+    if "failed_after" in kw:
+        rec["last_attempt"] = {"at": backup.stamp(NOW - timedelta(hours=kw["failed_after"])), "ok": False}
+    backup.write_record(tmp, rec)
+
+
+def test_doctor_has_no_row_when_backups_are_not_configured(tmp_path):
+    raw = raw_settings()
+    del raw["backup"]
+    assert backup.doctor_row(settings_mod.parse(raw), tmp_path, NOW) is None
+
+
+def test_doctor_row_ages(tmp_path):
+    s = settings_mod.parse(raw_settings(path=str(tmp_path / "repo")))
+    row = lambda: backup.doctor_row(s, tmp_path, NOW)
+    assert row().status == "warn" and "none has finished" in row().title
+    _rec(tmp_path, age_h=5, check=True)
+    r = row()
+    assert r.status == "pass" and "5 h old" in r.detail and "restore check passed 2 day" in r.detail
+    _rec(tmp_path, age_h=5)
+    assert "restore check has never run" in row().detail
+    _rec(tmp_path, age_h=40)
+    assert row().status == "warn"
+    _rec(tmp_path, age_h=200)
+    assert row().status == "fail" and row().next_action
+    _rec(tmp_path, age_h=5, failed_after=1)
+    assert row().status == "warn" and "attempt failed" in row().title
+    _rec(tmp_path, age_h=5, partial=True)
+    assert row().status == "warn" and "could not read" in row().title
+    _rec(tmp_path, age_h=5, check=False)
+    assert row().status == "warn" and "restore check failed" in row().title
+
+
+def test_run_checks_skips_a_check_with_no_row(monkeypatch):
+    monkeypatch.setattr(doctor, "CHECKS", {"backups.last": lambda ctx, o: None})
+    ctx = SimpleNamespace(redact=lambda t: t)
+    assert doctor.run_checks(ctx) == []
+
+
+def test_the_new_doctor_check_is_registered_after_backups_status():
+    ids = list(__import__("sk_estate.doctor", fromlist=["CHECKS"]).CHECKS)
+    assert ids.index("backups.last") == ids.index("backups.status") + 1
+
+
+def test_status_for_a_configured_estate_names_the_target(tmp_path):
+    w = World(tmp_path)
+    backup.write_record(w.inst, {"last_success": {"finished_at": "2026-12-18T01:00:00Z", "snapshot": "abcd1234"}})
+    ctx = SimpleNamespace(settings=w.settings, instance=w.inst, apps=lambda: [])
+    import sk_estate.status as st
+    st.service_replicas = lambda c: {}
+    d = st.collect(ctx)
+    assert d["backups"]["configured"] is True and d["backups"]["last_success"] == "2026-12-18T01:00:00Z"
+    assert str(w.repo) in d["backups"]["target"]
+    assert "to local directory" in "\n".join(st.summary_lines(ctx))
+
+
+def test_status_for_an_unconfigured_estate_is_unchanged(tmp_path):
+    raw = raw_settings()
+    del raw["backup"]
+    ctx = SimpleNamespace(settings=settings_mod.parse(raw), instance=tmp_path, apps=lambda: [])
+    import sk_estate.status as st
+    st.service_replicas = lambda c: {}
+    d = st.collect(ctx)
+    assert d["backups"] == {"offsite": False, "local": [f"SSO's nightly database dump in {st.DUMP_DIR}"], "not_backed_up": st.NOT_BACKED_UP}
+    assert "nothing leaves this machine" in "\n".join(st.summary_lines(ctx))
+
+
+# --------------------------------------------------------------------- cli --
+
+def test_backup_is_a_registered_command_with_exclusive_modes():
+    assert "backup" in cli.COMMANDS
+    p = cli.build_parser()
+    assert p.parse_args(["backup", "--check", "--deep"]).deep is True
+    with pytest.raises(SystemExit) as e:
+        p.parse_args(["backup", "--setup", "--check"])
+    assert e.value.code == 64
+
+
+def test_flags_that_do_not_fit_the_mode_are_refused(tmp_path):
+    w = World(tmp_path)
+    (w.inst / "estate.yml").write_text(settings_mod.dump(w.settings))
+    args = cli.build_parser().parse_args(["backup", "--full", "--instance", str(w.inst)])
+    with pytest.raises(EstateError) as e:
+        backup.run_backup(args)
+    assert e.value.code == 64 and "--full" in str(e.value)
+
+
+def test_reveal_key_only_on_a_terminal_and_never_in_json(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    w.vault_file = w.inst / backup.VAULT_FILE
+    w.engine().vault().encrypt_text(yaml.safe_dump({"restic_password": RESTIC_PW}), w.inst / backup.VAULT_FILE)
+    eng = w.engine()
+    with pytest.raises(EstateError, match="--json"):
+        eng.run_reveal_key(True)
+    monkeypatch.setattr(backup, "stdout_is_tty", lambda: False)
+    with pytest.raises(EstateError, match="not one"):
+        eng.run_reveal_key(False)
+    monkeypatch.setattr(backup, "stdout_is_tty", lambda: True)
+    assert RESTIC_PW in "\n".join(eng.run_reveal_key(False).lines)
+
+
+def test_main_refuses_an_unconfigured_estate_with_exit_64(tmp_path, monkeypatch, capsys):
+    raw = raw_settings()
+    del raw["backup"]
+    raw["vault_password_file"] = str(tmp_path / "pw")
+    inst = tmp_path / "estate"
+    inst.mkdir()
+    (inst / "estate.yml").write_text(settings_mod.dump(settings_mod.parse(raw)))
+    monkeypatch.setattr(cli, "geteuid", lambda: 0)
+    assert cli.main(["backup", "--status", "--instance", str(inst)]) == 64
+    assert "not configured" in capsys.readouterr().err
+
+
+@needs_restic
+def test_an_unreachable_repository_is_a_recorded_failed_attempt(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    shutil.rmtree(world.repo)  # the target went away
+    with pytest.raises(EstateError):
+        world.engine().run_backup()
+    rec = backup.read_record(world.inst)
+    assert rec["last_attempt"]["ok"] is False and rec["last_success"]["snapshot"]
