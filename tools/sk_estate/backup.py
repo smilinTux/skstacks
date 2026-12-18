@@ -39,6 +39,7 @@ import json
 import os
 import secrets as _secrets
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -70,6 +71,8 @@ STAGING_REL = DIR_REL / "staging"
 CACHE_REL = DIR_REL / "cache"
 SCRATCH_PREFIX = "restore-"
 TAG = "sk-estate"
+PARTIAL_TAG = "sk-estate-partial"  # added to a snapshot restic wrote with exit 3 (some files unreadable)
+RESTORECHECK_PREFIX = "sk-estate-restorecheck-"
 DATA_DIR = "/var/data"
 SSO_POSTGRES = "sksso-prod_postgres"
 SSO_DATA_DIRS = ("runtime/sksso-prod/postgres", "runtime/sksso-prod/redis")  # live DB files: restored from the dump
@@ -106,6 +109,10 @@ def device_of(path: str) -> int | None:  # a seam for tests: the filesystem a pa
         return os.stat(path).st_dev
     except OSError:
         return None
+
+
+def is_mount(path: str) -> bool:  # a seam for tests
+    return os.path.ismount(path)
 
 
 def mem_available_mb() -> int | None:  # a seam for tests
@@ -205,8 +212,11 @@ def doctor_row(s: dict, instance: Path, now: datetime) -> CheckResult | None:
         why = "The last backup attempt failed" if failed_since else "The newest backup is older than it should be"
         return CheckResult("backups.last", WARN, why, detail, "run `sk-estate backup` and read its error", ev)
     if ok.get("partial"):
-        return CheckResult("backups.last", WARN, "The newest backup skipped files it could not read",
-                           detail + f" ({ok.get('warnings', 'some')} warning(s))", "run `sk-estate backup` and read the warnings", ev)
+        streak = int(ok.get("partial_streak") or 1)
+        title = ("The last %d backups in a row skipped files they could not read" % streak) if streak >= 3 else \
+            "The newest backup skipped files it could not read"
+        return CheckResult("backups.last", WARN, title, detail + f" ({ok.get('warnings', 'some')} warning(s))",
+                           "run `sk-estate backup` and read the warnings; fix or exclude the file that cannot be read", ev)
     if cdone is not None and not chk.get("ok"):
         return CheckResult("backups.last", WARN, "The newest backup is fresh but the last restore check failed", detail,
                            "run `sk-estate backup --check` and read why", ev)
@@ -352,6 +362,32 @@ class Engine:
         return {"name": db["name"], "kind": "postgres", "file": dest.name, "service": db["service"],
                 "sha256": sha256_file(dest), "bytes": size}
 
+    # -- listed databases' data directories
+    def data_dir_guard(self, require_postgres: bool) -> None:
+        """A listed database's `data_dir` is left out of the snapshot, so a wrong value silently drops data (the whole data
+        root, a whole app volume, the instance directory). Refuse anything but a database's own directory."""
+        root = Path(self.data_dir).resolve()
+        guards = [self.instance.resolve(), Path(self.s["vault_password_file"]).resolve().parent]
+        for d in self.b["databases"]:
+            dd = d.get("data_dir")
+            if not dd:
+                continue
+            where = f"backup.databases {d['name']!r} data_dir {dd}"
+            p = Path(dd).resolve()
+            if root not in p.parents or len(p.relative_to(root).parts) < 2:
+                raise EstateError(f"{where} is not the database's own directory", EXIT_DATA,
+                                  f"use a directory at least two levels under {self.data_dir}, such as {self.data_dir}/shop/postgres; "
+                                  "a whole app volume or the data root would be dropped from the backup")
+            hit = [g for g in guards + [root / x for x in SSO_DATA_DIRS] if p == g or p in g.parents]
+            hit += [g for g in guards if g in p.parents]
+            if hit:
+                raise EstateError(f"{where} would leave {hit[0]} out of the backup", EXIT_DATA,
+                                  "point data_dir at the database's own data directory only")
+            if require_postgres and not any(True for depth in ("", "*/", "*/*/") for _ in p.glob(f"{depth}PG_VERSION")):
+                raise EstateError(f"{where} holds no Postgres data directory (no PG_VERSION within two levels)", EXIT_DATA,
+                                  "set data_dir to the host directory of the database's data volume, "
+                                  "or remove it (the dump is taken either way, but the live files are then copied too)")
+
     # -- sources
     def sources(self) -> tuple[list[str], list[str]]:
         inst = str(self.instance)
@@ -389,6 +425,8 @@ class Engine:
         finally:
             shutil.rmtree(self.staging, ignore_errors=True)
         rec["last_attempt"] = {"at": stamp(started), "ok": True}
+        before = rec.get("last_success") or {}
+        res["partial_streak"] = (int(before.get("partial_streak", 1 if before.get("partial") else 0)) + 1) if res["partial"] else 0
         rec["last_success"] = res
         write_record(self.instance, rec)
         lines.append(f"backup done: snapshot {res['snapshot']} to {target_label(self.b)}")
@@ -396,6 +434,7 @@ class Engine:
                       next_action="run `sk-estate backup --check` now and then to prove the backup can be restored")
 
     def _backup(self, started: datetime, lines: list[str], warnings: list[str]) -> dict:
+        self.data_dir_guard(require_postgres=True)
         shutil.rmtree(self.staging, ignore_errors=True)
         dumps_dir = self.staging / "dumps"
         dumps_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -420,7 +459,8 @@ class Engine:
                     "vault_password_file": self.s["vault_password_file"], "instance": str(self.instance)}
         (self.staging / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         os.chmod(self.staging / "manifest.json", 0o600)
-        args = ["backup", "--json", "--quiet", "--tag", TAG, "--host", self.host, "--exclude-caches"]
+        args = ["backup", "--json", "--quiet", "--tag", TAG, "--host", self.host, "--exclude-caches",
+                "--time", started.astimezone().strftime("%Y-%m-%d %H:%M:%S")]
         for e in excl:
             args += ["--exclude", e]
         p = self.restic(args + paths)
@@ -434,24 +474,53 @@ class Engine:
         partial = p.rc == 3
         if partial:
             warnings.append("some files could not be read; they are not in this snapshot (restic exit 3)")
-        if partial:  # a partial snapshot must not push complete ones out of the keep counts: prune only after a complete run
-            warnings.append("old snapshots were not pruned this run because the snapshot is partial")
-            return {"finished_at": stamp(self.now()), "started_at": stamp(started), "snapshot": snap[:8],
-                    "snapshot_full": snap, "partial": True, "warnings": len(warnings),
-                    "dumps": [d["name"] for d in dumps], "files_new": summary.get("files_new"),
-                    "bytes_added": summary.get("data_added"), "target": self.b["target"]}
+            snap = self._mark_partial(snap, warnings)
+        self._retention(warnings)
+        return {"finished_at": stamp(self.now()), "started_at": stamp(started), "snapshot": snap[:8],
+                "snapshot_full": snap, "partial": partial, "warnings": len(warnings),
+                "dumps": [d["name"] for d in dumps], "files_new": summary.get("files_new"),
+                "bytes_added": summary.get("data_added"), "target": self.b["target"]}
+
+    def _mark_partial(self, snap: str, warnings: list[str]) -> str:
+        """Tag a partial snapshot so retention counts it apart from the complete ones. `restic tag` rewrites the snapshot
+        under a new id (the old one's id is in its `original` field); returns the id to record."""
+        t = self.restic(["tag", "--add", PARTIAL_TAG, snap])
+        if not t.ok:
+            warnings.append(f"the partial snapshot could not be tagged (restic exit {t.rc}); retention counts it with the complete ones")
+            return snap
+        for s_ in self._snapshots():
+            if s_.get("original") == snap and PARTIAL_TAG in (s_.get("tags") or []):
+                return str(s_["id"])
+        return snap
+
+    def _snapshots(self) -> list[dict]:
+        p = self.restic(["snapshots", "--json", "--tag", TAG, "--host", self.host], timeout=600)
+        try:
+            out = json.loads(p.out or "[]") if p.ok else []
+        except ValueError:
+            out = []
+        return out if isinstance(out, list) else []
+
+    def _retention(self, warnings: list[str]) -> None:
+        """Prune by the keep rules. Complete and partial snapshots are separate groups (`--group-by host,paths,tags`), so
+        partial runs, which are routine on live data, never push complete snapshots out and pruning never stops. A partial
+        snapshot older than the newest complete one is redundant and goes at once."""
+        snaps = self._snapshots()
+        complete = [x for x in snaps if PARTIAL_TAG not in (x.get("tags") or [])]
+        newest = max((x.get("time", "") for x in complete), default="")
+        stale = [str(x["id"]) for x in snaps if PARTIAL_TAG in (x.get("tags") or []) and newest and x.get("time", "") < newest]
+        if stale:
+            r = self.restic(["forget", *stale])
+            if not r.ok:
+                warnings.append(f"superseded partial snapshots were not removed (restic exit {r.rc})")
         keep = self.b["keep"]
-        fargs = ["forget", "--tag", TAG, "--host", self.host, "--prune"]
+        fargs = ["forget", "--tag", TAG, "--host", self.host, "--group-by", "host,paths,tags", "--prune"]
         for k in bs.KEEP_KEYS:
             if keep[k] > 0:
                 fargs += [f"--keep-{k}", str(keep[k])]
         f = self.restic(fargs)
         if not f.ok:
             warnings.append(f"old snapshots were not pruned (restic exit {f.rc}); the new snapshot is safe")
-        return {"finished_at": stamp(self.now()), "started_at": stamp(started), "snapshot": snap[:8],
-                "snapshot_full": snap, "partial": partial, "warnings": len(warnings),
-                "dumps": [d["name"] for d in dumps], "files_new": summary.get("files_new"),
-                "bytes_added": summary.get("data_added"), "target": self.b["target"]}
 
     def _tail(self, p) -> str:
         t = self.redact((p.err or p.out or "")).strip().splitlines()
@@ -482,6 +551,8 @@ class Engine:
         self.open_repo()
         started = self.now()
         rows: list[CheckResult] = []
+        if deep:
+            self._sweep_throwaways()
         scratch = self.dir / f"{SCRATCH_PREFIX}{_secrets.token_hex(4)}"
         snap_id = ""
         try:
@@ -566,6 +637,13 @@ class Engine:
             rows += self._deep(good, base)
         return rows
 
+    def _sweep_throwaways(self) -> None:
+        """A killed `--deep` run leaves its throwaway database (restored data in RAM) running: remove any such container."""
+        old = self.runner.run(["docker", "ps", "-aq", "--filter", f"name=^{RESTORECHECK_PREFIX}"], timeout=60)
+        ids = [x for x in (old.out.split() if old.ok else []) if x]
+        if ids:
+            self.runner.run(["docker", "rm", "-f", "-v", *ids], timeout=120)
+
     def _deep(self, names: list[str], base: Path) -> list[CheckResult]:
         """Load each Postgres dump into a throwaway container of the same image (no network; its data lives in a RAM-only,
         size-limited tmpfs; the container is removed with `-v`, so no volume of any image layout outlives it)."""
@@ -592,7 +670,7 @@ class Engine:
         return rows
 
     def _load_dump(self, name: str, image: str, dump: Path) -> CheckResult:
-        cname = f"sk-estate-restorecheck-{_secrets.token_hex(4)}"
+        cname = f"{RESTORECHECK_PREFIX}{_secrets.token_hex(4)}"
         rid = f"backup.deep.{name}"
         try:
             # One tmpfs at /var/lib/postgresql with PGDATA inside it. The 18+ images refuse a mount at .../data; the 17 and
@@ -645,20 +723,15 @@ class Engine:
         if raw.is_symlink():
             raise EstateError(f"--restore-to {target} is a symbolic link", EXIT_USAGE, "give a real directory, not a link to one")
         tgt = raw.resolve()  # follow links in the parents too: a link into the live data must not get past the guards
-        guards = [Path("/"), Path(self.data_dir), self.instance, Path(self.s["vault_password_file"]).parent]
-        for g in guards:
-            g = g.resolve()
-            if tgt == g or (g != Path("/") and g in tgt.parents):
-                raise EstateError(f"--restore-to {target} is inside the live data ({g})", EXIT_USAGE,
-                                  "restore into an empty scratch directory, then copy back what you need (see the docs)")
+        self._restore_guards(target, tgt)
         if tgt.exists() and (not tgt.is_dir() or any(tgt.iterdir())):
             raise EstateError(f"{target} exists and is not an empty directory", EXIT_USAGE, "give a new or empty directory")
         for o in only:
             if not o.startswith("/") or ".." in o.split("/"):
                 raise EstateError(f"--only {o!r} must be an absolute path without ..", EXIT_USAGE)
         snap = self.latest_snapshot(snapshot)
-        tgt.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(tgt, 0o700)
+        ident = self._make_restore_dir(tgt)
+        self._restore_guards(target, tgt, ident)  # again, right before restic: nothing may have been swapped in meanwhile
         args = ["restore", str(snap["id"]), "--target", str(tgt), "--verify"]
         for o in only:
             args += ["--include", o]
@@ -674,6 +747,62 @@ class Engine:
                  "Nothing live was touched. To put data back: stop the services that use it, copy it into place (rsync -a), start them.",
                  "To load a database dump: docker exec -i <container> pg_restore -U <user> -d <database> --clean --if-exists < file.pgdump"]
         return Result("backup", lines=lines, extra={"snapshot": str(snap["id"])[:8], "target": str(tgt)})
+
+    def _restore_guards(self, shown: str, tgt: Path, ident: tuple[int, int] | None = None) -> None:
+        """Refuse a restore target that is, or is inside, live data. Compares paths (links resolved) and the identity
+        (device, inode) of every existing ancestor, so a bind mount or a second mount of the live data is caught too."""
+        guards = [Path(self.data_dir), self.instance, Path(self.s["vault_password_file"]).parent]
+        ids = set()
+        for g in guards:
+            try:
+                st = g.stat()
+                ids.add((st.st_dev, st.st_ino))
+            except OSError:
+                pass
+        for g in [Path("/")] + guards:
+            g = g.resolve()
+            if tgt == g or (g != Path("/") and g in tgt.parents):
+                raise EstateError(f"--restore-to {shown} is inside the live data ({g})", EXIT_USAGE,
+                                  "restore into an empty scratch directory, then copy back what you need (see the docs)")
+        for a in [tgt, *tgt.parents]:
+            try:
+                st = a.stat()
+            except OSError:
+                continue
+            if a != Path("/") and (st.st_dev, st.st_ino) in ids:
+                raise EstateError(f"--restore-to {shown} is inside the live data (it is, or lies under, a second mount of it)", EXIT_USAGE,
+                                  "restore into an empty scratch directory, then copy back what you need (see the docs)")
+        if ident is not None:
+            try:
+                now = os.lstat(tgt)
+            except OSError:
+                now = None
+            if now is None or not stat.S_ISDIR(now.st_mode) or (now.st_dev, now.st_ino) != ident:
+                raise EstateError(f"{shown} changed while it was being prepared", EXIT_FAILED, "nothing was restored; run it again")
+
+    def _make_restore_dir(self, tgt: Path) -> tuple[int, int]:
+        """Create (or take over, when empty) the restore directory without following a link: `mkdir` fails on anything that
+        is already there, the directory is opened O_NOFOLLOW, must be ours and empty, and is chmod-ed through the open fd."""
+        tgt.parent.mkdir(parents=True, exist_ok=True)
+        created = True
+        try:
+            os.mkdir(tgt, 0o700)
+        except FileExistsError:
+            created = False
+        try:
+            fd = os.open(tgt, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            raise EstateError(f"{tgt} is not a plain directory", EXIT_USAGE, "give a new or empty directory") from None
+        try:
+            st = os.fstat(fd)
+            if st.st_uid != os.geteuid():
+                raise EstateError(f"{tgt} is owned by someone else", EXIT_USAGE, "give a new directory")
+            if not created and os.listdir(fd):
+                raise EstateError(f"{tgt} exists and is not an empty directory", EXIT_USAGE, "give a new or empty directory")
+            os.fchmod(fd, 0o700)
+            return (st.st_dev, st.st_ino)
+        finally:
+            os.close(fd)
 
     # ----------------------------------------------------------- the rest ----
     def run_snapshots(self) -> Result:
@@ -734,6 +863,7 @@ class Engine:
                                   "(or `-` to read them from stdin)")
         self.paths_guard()
         self.disk_guard()
+        self.data_dir_guard(require_postgres=False)
         if self.b["target"] == "local" and not Path(self.b["path"]).exists():
             Path(self.b["path"]).mkdir(parents=True, mode=0o700)
         steps = []
@@ -766,18 +896,30 @@ class Engine:
         return Result("backup", steps=steps, lines=lines, next_action=nxt, extra={"generated_password": generated})
 
     def disk_guard(self) -> None:
-        """A local target must not silently be the root disk: an unmounted backup disk leaves an empty directory
-        on `/`, and the next run would fill the machine it protects. `backup.allow_same_disk: true` accepts it."""
-        if self.b["target"] != "local" or self.b["allow_same_disk"]:
+        """A local target must not silently sit on the filesystem of `/`, of /var/data or of the instance: a backup disk that
+        is not mounted leaves an empty directory there, and the next run would fill the machine it protects.
+        `backup.mountpoint` names the mount the path must be under (refused while it is not mounted);
+        `backup.allow_same_disk: true` accepts a path on the same filesystem as the data."""
+        if self.b["target"] != "local":
+            return
+        mp = self.b["mountpoint"]
+        if mp and not is_mount(mp):
+            raise EstateError(f"{mp} (backup.mountpoint) is not mounted, so {self.b['path']} would be a plain directory on another filesystem",
+                              EXIT_DATA, "mount the backup disk, then run again")
+        if self.b["allow_same_disk"]:
             return
         p = Path(self.b["path"])
         while not p.exists() and p != p.parent:
             p = p.parent
-        here, root = device_of(str(p)), device_of("/")
-        if here is not None and here == root:
-            raise EstateError(f"backup.path {self.b['path']} is on the same disk as / (a backup disk that is not mounted looks like this)",
-                              EXIT_DATA, "mount the backup disk first; or, if a copy on this disk is what you want, set "
-                              "`backup.allow_same_disk: true` (it protects against mistakes, not against losing the disk)")
+        here = device_of(str(p))
+        if here is None:
+            return
+        for label, other in (("/", "/"), (self.data_dir, self.data_dir), (str(self.instance), str(self.instance))):
+            if device_of(other) == here:
+                raise EstateError(f"backup.path {self.b['path']} is on the same filesystem as {label} (a backup disk that is not mounted looks like this)",
+                                  EXIT_DATA, "mount the backup disk (and set `backup.mountpoint` to it); or, if a copy on this "
+                                  "filesystem is what you want, set `backup.allow_same_disk: true` (it protects against mistakes, not "
+                                  "against losing the disk)")
 
     def paths_guard(self) -> None:
         if self.b["target"] == "local":
