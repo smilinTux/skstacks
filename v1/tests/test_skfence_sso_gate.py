@@ -421,3 +421,46 @@ def test_sso_mode_without_the_middleware_names_a_missing_one():
     m = mws(DASHBOARD_AUTH_MODE="sso")
     assert "authentik@file" in routers(DASHBOARD_AUTH_MODE="sso")["dashboard"]["middlewares"]
     assert "authentik" not in m
+
+
+# --- DASHBOARD_REDIRECT_FULL_URL (SE-27 F5) ---------------------------------
+
+def _go_replace(regex, replacement, url):
+    """Traefik's redirectRegex: Go regexp ReplaceAllString with ${N} references."""
+    return re.sub(regex, re.sub(r"\$\{(\d+)\}", r"\\\1", replacement), url)
+
+
+@pytest.mark.parametrize("value", [None, False, "", "false", "no"])
+def test_dashboard_redirect_default_is_unchanged(value):
+    knobs = {} if value is None else {"DASHBOARD_REDIRECT_FULL_URL": value}
+    rr = mws(**knobs)["dashboard-redirect"]["redirectRegex"]
+    assert rr == {"regex": "^/dashboard$", "replacement": "/dashboard/", "permanent": True}
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_dashboard_redirect_full_url_matches_what_traefik_matches(env):
+    rr = mws(env, DASHBOARD_REDIRECT_FULL_URL=True)["dashboard-redirect"]["redirectRegex"]
+    assert rr["permanent"] is True
+    # Traefik builds the URL it matches as scheme://host/path: the legacy pattern never matches it
+    for url in ("https://traefik.example.com/dashboard", "http://traefik.example.com/dashboard"):
+        assert not re.search("^/dashboard$", url)
+        assert re.search(rr["regex"], url)
+        assert _go_replace(rr["regex"], rr["replacement"], url) == "https://traefik.example.com/dashboard/"
+    # Traefik's URL carries the query string: it is matched and kept
+    assert _go_replace(rr["regex"], rr["replacement"], "https://traefik.example.com/dashboard?x=1") == \
+        "https://traefik.example.com/dashboard/?x=1"
+    for url in ("https://traefik.example.com/dashboard/", "https://traefik.example.com/dashboardx",
+                "https://traefik.example.com/x/dashboard", "https://traefik.example.com/dashboard/?x=1"):
+        assert not re.search(rr["regex"], url), url
+
+
+def test_dashboard_redirect_routers_are_unchanged_by_the_knob():
+    for env in ENVS:
+        assert routers(env, DASHBOARD_REDIRECT_FULL_URL=True) == routers(env)
+
+
+def test_skfenceha_never_reads_the_redirect_knob():
+    """HA skfenceha is not part of this change: its files are untouched and it ignores the knob."""
+    for env in ENVS:
+        assert ha_mws(env, DASHBOARD_REDIRECT_FULL_URL=True) == ha_mws(env)
+    assert "DASHBOARD_REDIRECT_FULL_URL" not in "".join(f.read_text() for f in HA_CFG.glob("*.j2"))

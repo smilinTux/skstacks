@@ -1,7 +1,7 @@
 # Starter estate: design
 
 Card SE-00 of the starter estate kit: one machine, one command sequence, a door
-(Cloudflare Tunnel and Tailscale), an edge (skfence), a shield (sksec), a gate
+(a Cloudflare Tunnel, with Tailscale as an add-on since D13), an edge (skfence), a shield (sksec), a gate
 (sksso) and the user's own apps. This document fixes the interfaces the build cards
 work against. It was written against `origin/main` at `062b8b20`; every "verified"
 note names the file it was checked in.
@@ -41,6 +41,7 @@ literals in exactly one shared place; see section 8.
 | Sample app | An skapp app file (`apps/hello.yml`, `traefik/whoami` by digest). The existing `skwhoami` role is not usable on the starter (section 2). |
 | Bootstrap path | `sk-estate` calls `ansible-playbook` directly with its own lock. It does not wrap `tools/skstacks-deploy` (needs `sk-lock`, which is not in this repo, and fails closed without a snapshot hook). It reuses `probe.yml` `http_checks` for verification. |
 | Supported hosts | Ubuntu 24.04 LTS and Debian 13, x86_64 and aarch64. Debian 12 is dropped (Python 3.11; the pinned controller needs 3.12). |
+| Default door (2026-12-17, D13) | The Cloudflare door alone: `tunnel` profile, Tailscale off for a new estate unless the answers turn it on, admin pages behind the SSO gate on the tunnel. Tailscale is an optional add-on (private apps, a tailnet-only dashboard, SSH over the tailnet). Existing estates keep their setting. |
 | Backups without ZFS | Not in the core path. SE-11 (stretch) adds `sk-estate backup` with restic; until then `doctor` and `status` say plainly what is not backed up. |
 
 ## 2. Verified facts and corrections
@@ -263,6 +264,59 @@ starter keeps sksso's own nightly Postgres dump (`/var/data/sksso-<env>/database
 and says plainly in `doctor` and `status` that nothing leaves the machine. SE-11
 (stretch) adds `sk-estate backup`: database dumps, the instance directory and
 `/var/data` to a restic repository, plus a restore check.
+
+### D13. The Cloudflare door is the default, Tailscale is an add-on (2026-12-17)
+
+Owner decision, 2026-12-17: the easiest setup for a new user is one account. A new starter
+estate is the `tunnel` profile with `tailscale.enabled: false`; the dashboard is `sso` (behind
+the gate on the tunnel) instead of `private-sso`; nothing is private. Tailscale stays fully
+supported as an add-on and is still required in `tailnet`. A self-hosted control server is
+not a user option.
+
+How it is done without changing any existing estate's Tailscale setting:
+
+- The new default lives in `init` (the answers), not in `estate.yml`. `init` has always
+  written `tailscale.enabled` into `estate.yml` explicitly (`settings.dump` writes every
+  key), so every estate made before this change pins `true` and keeps it. `settings.normalize`
+  still reads a file WITHOUT the key the old way (`true` in tunnel and tailnet), so a
+  hand-made file does not change either. A test re-renders the pre-change golden estate and
+  gets the same `estate.yml` hash, and role vaults that differ in exactly one key (below).
+- A re-run of `init` (with or without `--update`) whose answers do not state
+  `tailscale.enabled` keeps the estate's value. Switching it is explicit: state it in the
+  answers and pass `--update`.
+- Answers that set Tailscale up (a key file, `login: url`, a login server or
+  `ssh.tailnet_only: true`) but do not state `enabled` are refused for a new estate (exit 65)
+  instead of guessed either way, outside the tailnet profile. `SK_ESTATE_TAILSCALE_AUTH_KEY`
+  in the environment counts as setting it up.
+- A `private` or `private-sso` app with no tailnet and no explicit `private_client_cidrs` was
+  already refused by `app_schema.effective_visibility` (nobody would match the rule); it is
+  never opened to the internet. `sk-estate` now adds the fix to that message (turn Tailscale
+  on, or use `sso`). With explicit `private_client_cidrs` the behaviour is unchanged.
+- Preflight's `apps.private_network` flags such an app before `up` (the SE-09a live run
+  showed preflight passing one that `up` then refused). It calls the framework's
+  `effective_visibility` with the same arguments as `up` (`profile == "tailnet"` and the
+  effective `private_client_cidrs`), so the two cannot disagree. `sk-estate app remove NAME`
+  deletes the app file (any plain file name, so an invalid file that blocks `up` can go too);
+  the next `up --execute` removes the app as it already did for a deleted file. The app's
+  slot in `secrets.vault.yml` stays unless `--purge-secrets` is given; a kept slot is reused
+  by an app added later under the same name.
+- With Tailscale off the dashboard is `sso` on the tunnel. Two fixes from the live run:
+  doctor's `edge.dashboard_private` probes `/dashboard/` (the routers match only `/api`
+  and `/dashboard/`, so `/` was a false 404), and `/dashboard` without the slash answered
+  418 because Traefik matches a `redirectRegex` against the full URL and skfence's
+  `^/dashboard$` never matched. The starter sets the new skfence knob
+  `DASHBOARD_REDIRECT_FULL_URL: true`; unset keeps skfence's rendering byte-identical
+  (`test_skfence_legacy_render.py`), and skfenceha is not touched. Owner decision,
+  2026-12-18: this ships to every starter estate as a bug fix. An existing starter estate
+  changes in exactly one place at its next `up --execute`: that skfence vault key and the
+  `dashboard-redirect` middleware, so `/dashboard` answers a 301 to `/dashboard/` (and on to
+  SSO) instead of a 418, with the tailnet client match kept. No instance action. The golden
+  test asserts the one-key difference.
+- Every other rule already followed `tailscale.enabled`: `ssh.tailnet_only` requires it, the
+  host firewall renders no tailnet rules, the shield's allow list and the edge's private
+  ranges hold no tailnet range, preflight skips `net.tun` and `tailscale.control` and probes
+  no Tailscale host, and doctor skips `private.reachable_tailnet` (and
+  `private.refused_from_tunnel` when no name is private).
 
 ## 4. Interfaces per card
 
@@ -682,7 +736,7 @@ cluster_name=<cluster_name>
 | `cloudflare.tunnel_source` | `api`, `token` | `api` | tunnel profile only |
 | `cloudflare.account_id` | string | `""` | |
 | `cloudflare.dns_proxied` | bool | `false` | direct only |
-| `tailscale.enabled` | bool | `true` (tunnel, tailnet), `false` (direct) | must be `true` for tailnet |
+| `tailscale.enabled` | bool | a file without the key: `true` (tunnel, tailnet), `false` (direct). `init` always writes it: `false` for a new tunnel or direct estate unless the answers turn Tailscale on (D13), `true` for tailnet | must be `true` for tailnet |
 | `tailscale.login` | `authkey`, `url` | `authkey` | |
 | `tailscale.login_server` | string | `""` | |
 | `tailscale.hostname` | string | `""` | |
@@ -797,11 +851,10 @@ cloudflare:
   acme_token_file: /root/cf-acme   # or env SK_ESTATE_CLOUDFLARE_ACME_TOKEN; DNS edit, one zone
   tunnel_source: api
   tunnel_token_file: ""            # token mode; or env SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN
-tailscale:
-  enabled: true
-  login: authkey
-  auth_key_file: /root/ts-key      # or env SK_ESTATE_TAILSCALE_AUTH_KEY
-  login_server: ""
+# tailscale:                       # optional add-on (D13); left out, Tailscale stays off
+#   enabled: true
+#   login: authkey
+#   auth_key_file: /root/ts-key    # or env SK_ESTATE_TAILSCALE_AUTH_KEY
 ssh: {tailnet_only: false}
 public_address: {ipv4: "", ipv6: ""}
 sample_app: true
@@ -899,7 +952,9 @@ multi-node swarm), `firewall.ufw` (warn when active), `cf.api_token` (active, ha
 scopes the profile needs), `cf.acme_token` (active, can list DNS records in the zone;
 fails when it equals the API token), `cf.zone`,
 `cf.tunnel_access` (tunnel and api), `cf.dns_access`, `dns.conflicts` (planned names
-that already have a record the kit does not own), `tailscale.control`.
+that already have a record the kit does not own), `tailscale.control`, `apps.private_network`
+(a `private` or `private-sso` app without Tailscale or an explicit `private_client_cidrs`
+fails, since `up` refuses it; added with D13).
 Thresholds for `ram.total`, `cpu.count` and `disk.free` come from SE-08's
 measurements (docs/starter-estate/REQUIREMENTS.md): warn below 3.5 GiB RAM, fail below 3 GiB; warn below 4
 CPUs, fail below 2; warn below 20 GiB free, fail below 10 GiB.

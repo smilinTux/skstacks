@@ -14,11 +14,15 @@ cloudflare:
   acme_token_file: /root/cf-acme   # or env SK_ESTATE_CLOUDFLARE_ACME_TOKEN; DNS edit on one zone only
   tunnel_source: api
   tunnel_token_file: ""            # token mode; or env SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN
-tailscale:
-  enabled: true
-  login: authkey
-  auth_key_file: /root/ts-key      # or env SK_ESTATE_TAILSCALE_AUTH_KEY
-  login_server: ""
-ssh: {tailnet_only: false}
+# Tailscale is an optional add-on: the Cloudflare door above is all a new
+# estate needs (admin pages sit behind the login gate on the tunnel). Leave
+# this block out and Tailscale stays off (the tailnet profile turns it on).
+# Uncomment it for private apps and SSH over your tailnet; see
+# docs/starter-estate/TAILSCALE.md.
+# tailscale:
+#   enabled: true
+#   login: authkey                 # authkey | url (you open a link instead)
+#   auth_key_file: /root/ts-key    # or env SK_ESTATE_TAILSCALE_AUTH_KEY
+ssh: {tailnet_only: false}         # true needs the Tailscale block above
 public_address: {ipv4: "", ipv6: ""}
 sample_app: true

@@ -48,6 +48,48 @@ Each entry says what an instance must do, if anything.
 - Add the initial opt-in FPM compose path, nginx and pool configuration templates, and operator guidance.
 - **Instance action**: none unless opting in. `PHP_MODE` remains `apache` by default.
 
+### sk-estate: the Cloudflare door is the default for a new starter estate, Tailscale is optional
+
+- A new estate made by `sk-estate init` gets `tailscale.enabled: false` in the `tunnel` and
+  `direct` profiles unless its answers turn Tailscale on; `tailnet` still turns it on. The
+  default setup needs one account (Cloudflare): the admin pages sit behind the SSO gate on the
+  tunnel. Tailscale is an add-on for `private` apps, a tailnet-only dashboard and SSH over the
+  tailnet. `answers.yml.example` ships with its `tailscale:` block commented out, and the
+  interactive `init` asks about it in `tunnel` (Enter keeps the default).
+- Existing estates keep Tailscale as it is: `init` has always written `tailscale.enabled` into
+  `estate.yml`, a file without the key still reads as before, and a re-run of `init` (also with
+  `--update`) whose answers do not state it keeps the estate's value. `estate.yml` is unchanged.
+- Bug fix for every existing starter estate: at its next `up --execute` it changes in exactly
+  one place, the skfence vault key `DASHBOARD_REDIRECT_FULL_URL: true` and the
+  `dashboard-redirect` middleware it renders, so `/dashboard` (no slash) answers a 301 to
+  `/dashboard/` (which the gate sends on to SSO) instead of a 418. The tailnet client match is
+  kept and skfenceha is untouched. The golden test asserts this one-key difference.
+- Answers that set Tailscale up (`auth_key_file`, `login: url`, `login_server`,
+  `ssh.tailnet_only: true`, or `SK_ESTATE_TAILSCALE_AUTH_KEY` in the environment) without stating `tailscale.enabled` are refused for a new estate
+  (exit 65) instead of guessed.
+- A `private` or `private-sso` app on an estate without a tailnet was already refused; the
+  message now says to turn Tailscale on or use `sso`. The door step names the same fix.
+- Fixes from the live Cloudflare-only run: doctor's `edge.dashboard_private` probes
+  `/dashboard/` instead of `/` (a false failure with Tailscale off); preflight gains
+  `apps.private_network`, which fails a `private` or `private-sso` app that `up` would refuse
+  (it asks the framework's own `effective_visibility`, so an empty, unsafe or catch-all
+  `private_client_cidrs` fails here too); `sk-estate app remove NAME` deletes an app file (the
+  next `up --execute` removes the app, as it already did for a deleted file), also an invalid
+  one that blocks `up`, and `--purge-secrets` deletes the app's stored secrets (without it they
+  stay, and an app added again under the same name gets them back).
+- skfence: new knob `DASHBOARD_REDIRECT_FULL_URL` (default `false`, rendering unchanged). True
+  makes `/dashboard` (with or without a query string) redirect to `https://<host>/dashboard/`
+  (Traefik matches `redirectRegex` against the full URL, so the old `^/dashboard$` never matched
+  and the request answered 418). The starter sets it. skfenceha is unchanged.
+- Docs: the quickstart leads with Cloudflare only and gains "Create your Cloudflare tokens"
+  (the ACME token is listed with Zone Read next to DNS Edit); TAILSCALE.md is the add-on guide;
+  REQUIREMENTS lists the accounts; DESIGN D13 records the decision.
+- **Instance action**: none. An existing starter estate picks up the `/dashboard` redirect fix
+  at its next `up --execute`; other skfence estates are unchanged unless they set the knob. A
+  new estate that wants Tailscale uncomments the `tailscale:` block in its answers file. The
+  published config template must be
+  regenerated from `templates/config-repo/` after merge (`config-template-drift`).
+
 ### skvector: update with stop-first, not start-first
 
 - `update_config.order` for the Qdrant service is now `stop-first`. skvector runs one replica on shared

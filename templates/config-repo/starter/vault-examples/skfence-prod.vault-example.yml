@@ -14,6 +14,7 @@ skfence:
   PRIVATE_CLIENT_CIDRS: []
   DROP_FORWARDED_HEADERS: [X-Forwarded-Host, X-Forwarded-Uri, X-Forwarded-Method, X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server, X-Real-Ip]
   SKAPP_ROUTES_ENABLED: true
+  DASHBOARD_REDIRECT_FULL_URL: true                    # /dashboard redirects to /dashboard/ (not a 418)
   # tunnel profile only:
   # TRUSTED_PROXIES: [<door subnet>]
   # EXTRA_NETWORKS: [{name: cloud-door-prod, subnet: <door subnet>}]

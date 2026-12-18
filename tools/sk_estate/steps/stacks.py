@@ -462,6 +462,10 @@ class Door(RoleStep):
     def apply(self, ctx):
         c = self.content(ctx)
         if self._private_hosts(ctx) and not (c.get("PRIVATE_ADDRESS_V4") or c.get("PRIVATE_ADDRESS_V6")):
+            if not ctx.settings["tailscale"]["enabled"]:
+                raise _fail("private names need a private address for their DNS records, and Tailscale is off",
+                            "set tailscale.enabled: true in estate.yml (or overrides.skdoor.PRIVATE_ADDRESS_V4 for "
+                            "your own private network), then `sk-estate up --execute`; or make the app sso")
             raise _fail("private names need the tailnet address, which is not known yet",
                         "run `sk-estate up --execute --from tailnet`")
         return self.deploy(ctx)

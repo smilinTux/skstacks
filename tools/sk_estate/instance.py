@@ -259,6 +259,8 @@ def render_role_vaults(s: dict, sec: dict, app_hosts: list[dict] | None = None) 
         "PRIVATE_CLIENT_CIDRS": cidrs,
         "DROP_FORWARDED_HEADERS": list(FORWARDED_HEADERS),
         "SKAPP_ROUTES_ENABLED": True,
+        # /dashboard (no slash) redirects to /dashboard/ instead of a 418 (SE-27 F5)
+        "DASHBOARD_REDIRECT_FULL_URL": True,
     }
     sksec: dict = dict(SKSEC_DEFAULTS, ALLOWLIST_CIDRS=PRIVATE_RANGES + (cidrs if ts_on else []))
     if tunnel:
@@ -348,6 +350,22 @@ COVERED = (
 )
 
 
+def _covered(answers: answers_mod.Answers) -> list[tuple[str, ...]]:
+    """The COVERED keys these answers actually decide for an existing estate.
+
+    vault_password_file only when the answers name it. tailscale.enabled only when the answers state it:
+    an unstated value keeps the existing estate's setting, so the new-estate default (off outside the
+    tailnet profile) never switches Tailscale off on an estate that has it."""
+    out = []
+    for p in COVERED:
+        if p == ("vault_password_file",) and "vault_password_file" not in answers.raw:
+            continue
+        if p == ("tailscale", "enabled") and not answers.tailscale_stated:
+            continue
+        out.append(p)
+    return out
+
+
 def _get(d: dict, path: tuple[str, ...]):
     for k in path:
         d = d[k]
@@ -418,10 +436,8 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
         existing = settings_mod.load(est_path)
         ref = framework_ref or existing["framework_ref"]
         clash = []
-        for p in COVERED:
+        for p in _covered(answers):
             want = _get(desired, p)
-            if p == ("vault_password_file",) and "vault_password_file" not in answers.raw:
-                continue
             if _get(existing, p) != want:
                 clash.append(".".join(p))
         if ref != existing["framework_ref"]:
@@ -432,9 +448,7 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
                 "re-run with --update to apply the new answers (secrets are kept), or fix the answers",
             )
         merged = existing
-        for p in COVERED:
-            if p == ("vault_password_file",) and "vault_password_file" not in answers.raw:
-                continue
+        for p in _covered(answers):
             _set(merged, p, _get(desired, p))
         merged["framework_ref"] = ref
         final = merged
@@ -445,6 +459,11 @@ def init_instance(instance: Path, answers: answers_mod.Answers, framework_ref: s
         if not framework_ref:
             raise EstateError("no framework release tag to pin", EXIT_USAGE,
                               "pass --framework-ref skstacks-vX.Y.Z (the running checkout is not at a release tag)")
+        problem = answers_mod.tailscale_unstated_problem(answers)
+        if problem:
+            raise EstateError(problem, EXIT_DATA,
+                              "add tailscale.enabled: true to use Tailscale (private apps, SSH over the tailnet), "
+                              "or remove those keys to use the Cloudflare door alone")
         final = dict(desired)
         final["framework_ref"] = framework_ref
         problems = settings_mod.validate(final)

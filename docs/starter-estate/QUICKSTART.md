@@ -9,8 +9,8 @@ section of [AGENTS.md](../../AGENTS.md) first. It lists what to ask the human an
 must never do.
 
 Status, stated plainly: the kit is new. Its pieces are tested one by one and in a lab
-against stand-ins, but a run from a blank machine against a live Cloudflare zone and a live
-tailnet is not recorded yet. Expect rough edges and read "What the kit does not do" below
+against stand-ins, but a run from a blank machine against a live Cloudflare zone (with or
+without the Tailscale add-on) is not recorded yet. Expect rough edges and read "What the kit does not do" below
 before you trust it with anything you cannot rebuild.
 
 ## Requirements
@@ -55,14 +55,17 @@ The per-service numbers, what the example apps cost and what was not measured ar
 - CrowdSec watching the door (the shield).
 - Authentik as the login gate (the "sso" visibility).
 - A host firewall that closes everything you did not ask to open.
-- A way to reach the machine: Cloudflare Tunnel (no open ports needed), your own
-  Tailscale network (nothing public), or a plain public address.
+- A way in: a Cloudflare Tunnel by default (no open ports needed, the admin pages behind the
+  login). Other setups: your own Tailscale network (nothing public), or a plain public address.
 - A sample app, `hello`, behind the login, and a command to add your own.
 
 It all runs on a single Docker Swarm node. There is no high availability and no off-machine
 backup (see the limits below).
 
 ## What you need
+
+The short version: **a machine, a domain on Cloudflare and two Cloudflare tokens.** That is one
+account. Tailscale is an optional add-on (see the end of this section).
 
 **A machine.**
 
@@ -73,9 +76,9 @@ backup (see the limits below).
 - Size: see "Requirements" above.
 - Free ports 80, 443 and 8082, and outbound HTTPS to Docker Hub, ghcr.io, download.docker.com,
   github.com, pypi.org, files.pythonhosted.org, galaxy.ansible.com (and the download host it redirects to), api.cloudflare.com,
-  Let's Encrypt and, with Tailscale, Tailscale's servers.
+  Let's Encrypt and, with the Tailscale add-on, Tailscale's servers.
 - A correct clock (the tool checks that it is synchronised).
-- With Tailscale, a container (LXC) needs `/dev/net/tun`; a full virtual machine is simpler.
+- With the Tailscale add-on, a container (LXC) needs `/dev/net/tun`; a full virtual machine is simpler.
 - Git, `python3-venv` and `python3-yaml`:
 
   ```
@@ -87,28 +90,66 @@ domain's zone there in all three profiles: Cloudflare is where the certificates 
 and where the estate's DNS records live. Use a domain dedicated to this estate (the login
 cookie covers the whole domain).
 
-**Two Cloudflare API tokens**, created in Cloudflare under My Profile, API Tokens, Create
-Token. Two on purpose: the public-facing edge only ever holds the weaker one.
+**Two Cloudflare API tokens.** How to make them is the next section. Two on purpose: the
+public-facing edge only ever holds the weaker one.
+
+**An email address** for certificate notices, and one for the first login.
+
+**Tailscale: optional.** You do not need it for the default setup. Add it for `private` apps,
+a dashboard reachable only from your tailnet, or SSH over the tailnet; the `tailnet` profile
+always uses it. [TAILSCALE.md](./TAILSCALE.md) says when you want it and walks you from sign-up
+to the key file.
+
+## Create your Cloudflare tokens
+
+Do this once, in the Cloudflare dashboard, signed in to the account that holds your domain. The
+steps follow the dashboard as it looked in December 2026; names of buttons can move.
 
 | Token | Permissions | Limit it to |
 |---|---|---|
 | API token | Account / Cloudflare Tunnel / Edit, Zone / DNS / Edit, Zone / Zone / Read | your account and your one zone |
-| ACME token | Zone / DNS / Edit and nothing else | your one zone |
+| ACME token | Zone / DNS / Edit, Zone / Zone / Read, and nothing else | your one zone |
 
-The two must be different tokens. The first can be left without the Tunnel permission in the
-`direct` and `tailnet` profiles, which do not use a tunnel.
+The two must be different tokens (`preflight` refuses the same token twice). The first can be
+left without the Tunnel permission in the `direct` and `tailnet` profiles, which do not use a
+tunnel.
 
-**Tailscale, depending on the profile.** An account (or your own headscale server) and an
-auth key, for `tailnet`, and by default for `tunnel` too. See the table below.
-No account yet? [TAILSCALE.md](./TAILSCALE.md) walks you from sign-up to the key file.
+**Token 1, the API token (tunnel and DNS):**
 
-**An email address** for certificate notices, and one for the first login.
+1. Sign in at `https://dash.cloudflare.com`.
+2. Open the profile icon (top right), then **My Profile**, **API Tokens**, **Create Token**.
+3. Name it, for example `estate api`.
+4. Under the policies, choose **Start from scratch** (custom), then **Start with a Zone policy**.
+5. Change **All zones** to **Specific zone** and pick your domain, for example `example.com`.
+6. Under **DNS & Zones**, tick **DNS: Edit** and **Zone: Read**.
+7. Select **Add new policy**, then **Add new Account policy**, and change **All accounts** to
+   your account.
+8. Search for `Tunnel` and tick **Cloudflare Tunnel: Edit**.
+9. Pick an expiry. A test can use a week; a real estate needs a longer one, or a reminder to
+   make a new token before it runs out. Leave **Client IP address filtering** empty.
+10. Select **Continue to summary**. It must show exactly two blocks: your domain with DNS Edit
+    and Zone Read, and your account with Cloudflare Tunnel Edit.
+11. Select **Create Token** and copy it. Cloudflare shows it only once. Keep it in your password
+    manager until step 1 below puts it in a file.
+
+**Token 2, the ACME token (DNS only, for certificates):** the same steps, named for example
+`estate acme`, with only the zone policy (DNS Edit and Zone Read on your one domain). No account
+policy and no Tunnel permission. This is the token the public-facing edge holds: if it ever
+leaks, it can change DNS records in one zone and nothing else.
+
+**An AI agent cannot make these tokens for you through Cloudflare's API.** Cloudflare refuses a
+token-creating API call made with a dashboard login (an HTTP 403 challenge). Either you click
+through the steps above, or an agent that can drive your own browser does the clicks while you
+are signed in. Never paste a token into a chat. To check a token works without showing it to
+anyone, `sk-estate preflight` (step 4) asks Cloudflare read-only questions with both.
 
 ## Pick a profile
 
+Most people keep the default, `tunnel`, and do not need Tailscale. The other two are other setups.
+
 | Profile | Who can reach your apps | What you need | Pick it when |
 |---|---|---|---|
-| `tunnel` (default) | Anyone on the internet, through Cloudflare. No port is opened to the world. | Cloudflare zone and tokens. Tailscale optional (on by default; needed for `private` apps and for a private dashboard). | The machine is at home or behind NAT, or you do not want to open ports. |
+| `tunnel` (default) | Anyone on the internet, through Cloudflare. No port is opened to the world. The admin pages sit behind the login. | Cloudflare zone and tokens. Tailscale is an optional add-on (off unless you turn it on; needed for `private` apps, a tailnet-only dashboard and SSH over the tailnet). | The machine is at home or behind NAT, or you do not want to open ports. |
 | `tailnet` | Only devices on your Tailscale network. Nothing is public. | Cloudflare zone and tokens (for certificates and DNS records), a Tailscale auth key. | The estate is for you and your team only. |
 | `direct` | Anyone, straight to the machine's public address. | Cloudflare zone and tokens, a public IP address. Tailscale optional. | The machine has a public address and you accept the exposure. |
 
@@ -118,8 +159,8 @@ Every app gets a visibility. The default is `sso`.
 |---|---|
 | `sso` | People who log in with the gate, and are in the admin group (see the limits). |
 | `public` | Anyone, no login. |
-| `private` | Only devices on your tailnet. |
-| `private-sso` | Tailnet devices that also log in. |
+| `private` | Only devices on your tailnet (needs Tailscale; refused without it). |
+| `private-sso` | Tailnet devices that also log in (needs Tailscale; refused without it). |
 
 Two things to know about profiles. In `tunnel`, a `private` name is never listed on the
 tunnel: it resolves to your tailnet address and nothing else. In `tailnet`, the login page
@@ -168,6 +209,8 @@ read -rs -p "Cloudflare API token: " T; printf %s "$T" > /root/cf-token; unset T
 read -rs -p "Cloudflare ACME token: " T; printf %s "$T" > /root/cf-acme; unset T; echo
 ```
 
+Only with the Tailscale add-on (or the `tailnet` profile):
+
 ```
 read -rs -p "Tailscale auth key: " T; printf %s "$T" > /root/ts-key; unset T; echo
 ```
@@ -178,7 +221,7 @@ When done, leave the root shell:
 exit
 ```
 
-Skip the Tailscale line if you do not use Tailscale. The tool also reads
+Skip the Tailscale line in the default setup. The tool also reads
 `SK_ESTATE_CLOUDFLARE_API_TOKEN`, `SK_ESTATE_CLOUDFLARE_ACME_TOKEN`,
 `SK_ESTATE_CLOUDFLARE_TUNNEL_TOKEN` and `SK_ESTATE_TAILSCALE_AUTH_KEY` from the environment
 as an alternative, but note that `sudo` drops variables by default.
@@ -200,13 +243,13 @@ The keys you will change: `domain` (your zone, for example `example.com`), `clus
 cloudflare:
   api_token_file: /root/cf-token
   acme_token_file: /root/cf-acme
-tailscale:
-  auth_key_file: /root/ts-key
 ```
 
-The example file ships with Tailscale on. If you do not use Tailscale (`tunnel` or `direct`),
-set `enabled: false` under `tailscale:` and delete its `auth_key_file` line. A `*_file` path
-to a file that does not exist exits 65. For `direct`, set `public_address.ipv4` to
+The example file is the Cloudflare door alone: its `tailscale:` block is commented out, and
+without it Tailscale stays off (`init` writes `tailscale.enabled: false` into `estate.yml`). To
+add Tailscale, uncomment that block and see [TAILSCALE.md](./TAILSCALE.md); the `tailnet`
+profile needs it uncommented too, for the key file. A `*_file` path to a file that does not
+exist exits 65. For `direct`, set `public_address.ipv4` to
 your address or `auto`. An inline secret in this file is refused. Leave `sample_app: true`
 to get the `hello` app.
 
@@ -264,7 +307,7 @@ sk-estate up --execute
 
 This is the long step. It runs, and checks after each one, these stages in order: the
 preflight again, the host packages, the tool's Ansible environment, the generated files,
-Docker, Swarm, the data folders, Tailscale, the host firewall, the edge (Traefik), the shield
+Docker, Swarm, the data folders, Tailscale (skipped when it is off), the host firewall, the edge (Traefik), the shield
 (CrowdSec), the gate (Authentik), the first admin, the edge again with the shield on, the
 door (the tunnel and DNS records), your apps and a final check.
 
@@ -276,7 +319,7 @@ Things to know while it runs:
 
 - **It is resumable.** If it stops or you stop it, run the same command again. Finished
   stages are skipped.
-- **Tailscale login.** With `tailscale.login: authkey` it joins by itself. In `url` mode it
+- **Tailscale login (add-on only).** With `tailscale.login: authkey` it joins by itself. In `url` mode it
   stops with exit 75 and prints a link: open it in a browser, approve the machine, then run
   `sk-estate up --execute` again.
 - **The firewall and your SSH session.** The firewall stage refuses to run if the rules
@@ -298,7 +341,9 @@ secrets with the right permissions. Exit 0 means no check failed. Warnings are a
 read them. `backups.status` always reports: a warning, or a failure when the nightly dump is
 missing or stale (see the limits). In `direct` expect three warnings: backups, the
 ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
-from the internet unless `ssh.tailnet_only` is set).
+from the internet unless `ssh.tailnet_only` is set). Without Tailscale,
+`private.reachable_tailnet` and `private.refused_from_tunnel` report `skip` (no name is
+private), which is expected.
 
 `sso.bootstrap_retired` asks the local SSO API (127.0.0.1, pinned, certificate always verified,
 never `-k`) whether the bootstrap token object still exists. By default it trusts the system CA
@@ -356,6 +401,20 @@ sk-estate up --execute
 
 `app add` only writes the file. `up --execute` deploys it, creates its DNS record and adds
 it to the tunnel. It skips everything already done, so this is quick.
+
+**Remove an app.** This deletes `apps/notes.yml` and nothing else:
+
+```
+sk-estate app remove notes
+sk-estate up --execute
+```
+
+The `up --execute` that follows removes the app's stack, its route and its DNS record. Its
+stored secrets stay in the vault, and an app you add later under the same name gets them back.
+To delete them too, add `--purge-secrets` (`sk-estate app remove notes --purge-secrets`); it also
+works after the file is already gone. A `private` or `private-sso` app on an estate without
+Tailscale is refused by `preflight` and `up` (exit 65): turn Tailscale on
+([TAILSCALE.md](./TAILSCALE.md)), change the app to `sso`, or remove it this way.
 
 **Secrets for your app.** The app file can list the names of secrets it needs. Open it with
 `sudo nano /srv/estate/apps/notes.yml` and add:
@@ -418,7 +477,7 @@ own process and keeps running.
 
 There is no command that uninstalls Docker, Tailscale or the firewall rules, or that deletes
 `/var/data`. To wipe a machine completely, reinstall it. Revoke the Cloudflare tokens and
-the Tailscale key when you are done.
+the Tailscale key (if you used one) when you are done.
 
 ## When a step fails
 
@@ -507,8 +566,13 @@ Read these before you rely on it.
 - **`private` trusts the whole tailnet,** including devices shared into it from other
   tailnets and anything another node forwards. Restrict who may reach this machine's ports 80
   and 443 with your tailnet's access rules, and do not share this node out.
-- **SSH.** In `direct`, SSH is open to the world unless you set `ssh.tailnet_only: true`
-  (needs Tailscale; do it only while connected over the tailnet).
+- **SSH.** The host firewall accepts SSH on every interface. In `direct`, SSH is open to the
+  world unless you set `ssh.tailnet_only: true` (needs Tailscale; do it only while connected
+  over the tailnet). In the default `tunnel` profile without Tailscale, `ssh.tailnet_only` is
+  not available: reach the machine over SSH from your own network or its console only. At home
+  behind a router, do not forward port 22 to it. On a VPS with a public IP, allow port 22 only
+  from your own address in the provider's firewall (often called a security group), or turn
+  SSH off there and use the provider's web console.
 - **An app with `secret_env: true`** has its secret in its service definition, readable with
   `docker service inspect`.
 - **The ACME token is readable by the edge's socket proxy.** That is why it can edit DNS in
@@ -524,8 +588,8 @@ Read these before you rely on it.
 
 ## Not yet proven
 
-- A full run from a blank machine against a live Cloudflare zone and a live tailnet. The lab
-  runs are offline, with a self-hosted Tailscale control server.
+- A full run from a blank machine against a live Cloudflare zone, with and without the
+  Tailscale add-on. The lab runs are offline, with stand-ins for Cloudflare and Tailscale.
 - `sk-estate down` followed by `up` again, and resuming an `up` that was killed midway.
 - Behaviour across Docker upgrades. A reboot of the whole machine is recorded in the lab: all
   services came back at full replicas and `doctor` passed, apart from the checks that need a

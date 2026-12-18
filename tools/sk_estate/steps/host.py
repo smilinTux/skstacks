@@ -37,7 +37,7 @@ def real_preflight(ctx: Context) -> list:
 
     pctx = preflight_mod.Context(settings=ctx.settings, host=preflight_mod.HostFacts(), load_secrets=load_secrets,
                                  cf_factory=preflight_mod.CloudflareRO,
-                                 load_apps=lambda: preflight_mod.load_apps_dir(ctx.instance))
+                                 load_apps=lambda: preflight_mod.load_apps_dir(ctx.instance), load_schema=ctx.schema)
     return preflight_mod.run_checks(pctx)
 
 

@@ -119,6 +119,85 @@ def test_app_add_applies_the_estates_visibility_rules(tmp_path, monkeypatch, cap
     assert code == 0 and obj["app"]["effective"] == "private-sso"
 
 
+def _cloudflare_only(tmp_path, monkeypatch, capsys):
+    """A new estate made with the default answers (no tailscale block): the Cloudflare door alone."""
+    e = dk.install(tmp_path, monkeypatch, capsys, tailscale={})
+    p = e.inst / "estate.yml"
+    d = yaml.safe_load(p.read_text())
+    d.pop("private_client_cidrs", None)  # the testkit sets a stand-in range; a real new estate has none
+    p.write_text(yaml.safe_dump(d, sort_keys=False))
+    assert d["tailscale"]["enabled"] is False
+    return e
+
+
+@pytest.mark.parametrize("vis", ["private", "private-sso"])
+def test_a_private_app_without_a_tailnet_is_refused_with_the_fix_and_nothing_is_written(tmp_path, monkeypatch, capsys, vis):
+    e = _cloudflare_only(tmp_path, monkeypatch, capsys)
+    code, obj, _ = e.main("app", "add", "vault", "--image", IMG, "--port", "80", "--visibility", vis)
+    assert code == 65 and not (e.inst / "apps" / "vault.yml").exists()
+    assert "tailscale.enabled: true" in obj["error"] and "visibility sso" in obj["error"]
+    # the default visibility still works and stays behind the gate, never public
+    code, obj, _ = e.main("app", "add", "blog", "--image", IMG, "--port", "80")
+    assert code == 0 and obj["app"]["visibility"] == "sso" == obj["app"]["effective"]
+
+
+def test_a_hand_written_private_app_without_a_tailnet_stops_list_and_up(tmp_path, monkeypatch, capsys):
+    e = _cloudflare_only(tmp_path, monkeypatch, capsys)
+    e.app("vault", visibility="private")
+    code, obj, _ = e.main("app", "list")
+    assert code == 65 and any("tailscale.enabled: true" in p for p in obj["problems"])
+    code, obj, _ = e.main("up")
+    assert code == 65 and "tailscale.enabled: true" in obj["error"]
+
+
+def test_app_remove_deletes_only_the_file_and_names_the_next_command(env):
+    assert env.main("app", "add", "notes", "--image", IMG, "--port", "80")[0] == 0
+    before = {p.name for p in (env.inst / "apps").iterdir()}
+    code, obj, _ = env.main("app", "remove", "notes")
+    assert code == 0 and obj["app"] == {"name": "notes", "file": "apps/notes.yml", "removed": True,
+                                         "secrets_purged": False}
+    assert "up --execute" in obj["next_action"]
+    assert {p.name for p in (env.inst / "apps").iterdir()} == before - {"notes.yml"}
+    code, obj, _ = env.main("app", "list")
+    assert code == 0 and "notes" not in [a["name"] for a in obj["apps"]]
+
+
+@pytest.mark.parametrize("name,code", [("nonesuch", 65), ("Notes", 65), ("../estate", 64), ("a..b", 64), (".hidden", 64),
+                                       ("a/b", 64), ("", 64), ("x" * 129, 64)])
+def test_app_remove_refuses_an_unknown_or_bad_name_and_touches_nothing(env, name, code):
+    tree = lambda: {k: v for k, v in kit.tree(env.inst).items() if k != ".sk-estate/lock"}  # noqa: E731
+    before = tree()
+    got, obj, _ = env.main("app", "remove", name)
+    assert got == code and tree() == before
+
+
+def test_app_remove_takes_out_an_invalid_file_that_blocks_up(env):
+    (env.inst / "apps" / "My_App.yml").write_text("schema: 1\nname: My_App\nport: 80\n")
+    assert env.main("app", "list")[0] == 65
+    code, obj, _ = env.main("app", "remove", "My_App")
+    assert code == 0 and not (env.inst / "apps" / "My_App.yml").exists()
+    assert env.main("app", "list")[0] == 0
+
+
+def test_app_remove_refuses_a_symlinked_app_file(env, tmp_path):
+    target = tmp_path / "elsewhere.yml"
+    target.write_text("keep me\n")
+    (env.inst / "apps" / "link.yml").symlink_to(target)
+    assert env.main("app", "remove", "link")[0] == 65
+    assert target.read_text() == "keep me\n" and (env.inst / "apps" / "link.yml").is_symlink()
+
+
+def test_app_remove_unblocks_up_after_a_private_app_without_a_tailnet(tmp_path, monkeypatch, capsys):
+    e = _cloudflare_only(tmp_path, monkeypatch, capsys)
+    e.app("vault", visibility="private")
+    assert e.main("up")[0] == 65
+    assert e.main("app", "remove", "vault")[0] == 0
+    # the same gate `up` runs before it touches the host (up.run_up: ctx.apps()) now passes
+    from sk_estate.steps.base import load_apps
+    assert [a.name for a in load_apps(e.context())] == ["hello"]
+    assert e.main("app", "list")[0] == 0
+
+
 def test_app_add_waits_for_a_running_up(env):
     lock = env.inst / ".sk-estate" / "lock"
     lock.parent.mkdir(exist_ok=True)
@@ -434,3 +513,38 @@ def test_loading_apps_refuses_an_existing_file_that_takes_the_login_label(env):
         load_apps(ctx)
     assert "mylogin.example.com" in str(exc.value) and "login host" in str(exc.value)
     assert settings_mod.sso_host(ctx.settings) == "mylogin.example.com"
+
+
+def test_app_remove_keeps_the_secrets_unless_asked(env, monkeypatch):
+    env.app("notes", secrets=["DB_PASSWORD"])
+    feed(monkeypatch, "test-app-secret-not-real\n")
+    assert env.main("app", "secret", "set", "notes", "DB_PASSWORD")[0] == 0
+    code, obj, _ = env.main("app", "remove", "notes")
+    assert code == 0 and obj["app"]["secrets_purged"] is False
+    assert stored(env)["skapp"]["notes"]["DB_PASSWORD"] == "test-app-secret-not-real"
+
+
+def test_app_remove_purge_secrets_deletes_only_that_apps_slot(env, monkeypatch):
+    env.app("notes", secrets=["DB_PASSWORD"])
+    feed(monkeypatch, "test-app-secret-not-real\n")
+    assert env.main("app", "secret", "set", "notes", "DB_PASSWORD")[0] == 0
+    before = stored(env)
+    code, obj, out = env.main("app", "remove", "notes", "--purge-secrets")
+    assert code == 0 and obj["app"] == {"name": "notes", "file": "apps/notes.yml", "removed": True,
+                                         "secrets_purged": True}
+    after = stored(env)
+    assert "notes" not in after["skapp"]
+    before["skapp"].pop("notes")
+    assert after == before  # every other key, the other apps' slots included, is kept
+    assert "test-app-secret-not-real" not in out.out + out.err
+
+
+def test_app_remove_purge_secrets_still_works_after_the_file_is_gone(env, monkeypatch):
+    env.app("notes", secrets=["DB_PASSWORD"])
+    feed(monkeypatch, "test-app-secret-not-real\n")
+    assert env.main("app", "secret", "set", "notes", "DB_PASSWORD")[0] == 0
+    assert env.main("app", "remove", "notes")[0] == 0
+    code, obj, _ = env.main("app", "remove", "notes", "--purge-secrets")
+    assert code == 0 and obj["app"]["removed"] is False and obj["app"]["secrets_purged"] is True
+    assert "notes" not in stored(env)["skapp"]
+    assert env.main("app", "remove", "notes", "--purge-secrets")[0] == 65  # nothing left to remove

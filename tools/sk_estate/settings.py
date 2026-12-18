@@ -304,6 +304,30 @@ def effective_private_client_cidrs(s: dict) -> list[str]:
     return list(TAILNET_CIDRS) if s["tailscale"]["enabled"] else []
 
 
+PRIVATE_APP_FIX = ("Tailscale is off in estate.yml: set tailscale.enabled: true and run `sk-estate up --execute` "
+                   "to serve private apps on your tailnet (docs/starter-estate/TAILSCALE.md), or use visibility sso, "
+                   "which keeps the app behind the login gate on the Cloudflare door")
+
+
+def no_private_network(s: dict) -> bool:
+    """True when nobody can count as private: Tailscale off and no explicit private_client_cidrs."""
+    return not s["tailscale"]["enabled"] and s.get("private_client_cidrs") is None
+
+
+PRIVATE_VISIBILITIES = ("private", "private-sso")
+
+
+def private_app_hint(s: dict, err: str | None, visibility: object = None) -> str | None:
+    """app_schema's refusal of an app, with the estate-level fix added when the cause is no tailnet.
+
+    Without Tailscale and without an explicit private_client_cidrs list nobody counts as private, so the
+    framework refuses `private` and `private-sso` (never opens them to the internet). The cause is read from
+    the estate and the requested visibility, never from the framework's wording."""
+    if err and visibility in PRIVATE_VISIBILITIES and no_private_network(s):
+        return err + "; " + PRIVATE_APP_FIX
+    return err
+
+
 def fqdn(s: dict, label: str) -> str:
     """Host name for a one-label service name under the hostnames scheme (D1)."""
     if s["hostnames"] == "flat":

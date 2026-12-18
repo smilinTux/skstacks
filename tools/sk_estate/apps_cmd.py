@@ -1,4 +1,4 @@
-"""`sk-estate app add | list | secret set` (DESIGN 4.5, 4.7).
+"""`sk-estate app add | list | remove | secret set` (DESIGN 4.5, 4.7).
 
 The app file schema and the visibility rules are the framework's own
 (`v1/ansible/optional/skapp/app_schema.py`, loaded by file path); nothing here copies them.
@@ -38,9 +38,11 @@ def run_app(args: argparse.Namespace) -> Result:
         return _add(args)
     if sub == "list":
         return _list(args)
+    if sub == "remove":
+        return _remove(args)
     if sub == "secret" and getattr(args, "secret_command", None) == "set":
         return _secret_set(args)
-    raise EstateError("usage: sk-estate app {add NAME | list | secret set NAME VAR}", EXIT_USAGE,
+    raise EstateError("usage: sk-estate app {add NAME | list | remove NAME | secret set NAME VAR}", EXIT_USAGE,
                       "run `sk-estate app --help`")
 
 
@@ -51,8 +53,10 @@ def _host_of(ctx: Context, data: dict) -> str:
 
 def _effective(ctx: Context, data: dict) -> tuple[str | None, str | None]:
     s = ctx.settings
-    return ctx.schema().effective_visibility(data.get("visibility", "sso"), s["profile"] == "tailnet",
-                                             settings_mod.effective_private_client_cidrs(s))
+    vis = data.get("visibility", "sso")
+    eff, err = ctx.schema().effective_visibility(vis, s["profile"] == "tailnet",
+                                                 settings_mod.effective_private_client_cidrs(s))
+    return eff, settings_mod.private_app_hint(s, err, vis)
 
 
 # ------------------------------------------------------------------- add ----
@@ -148,6 +152,56 @@ def _list(args: argparse.Namespace) -> Result:
     return Result("app", EXIT_DATA if problems else EXIT_OK, lines=lines,
                   next_action="fix the app file(s) named above" if problems else None,
                   extra={"apps": rows, "problems": problems})
+
+
+# ---------------------------------------------------------------- remove ----
+
+# Any file name an apps/*.yml can have, so an invalid file (say apps/My_App.yml) can be removed too; never a path.
+APP_FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
+
+
+def _remove(args: argparse.Namespace) -> Result:
+    """Delete apps/NAME.yml and nothing else. `up --execute` already removes an app whose file is gone
+    (its stack, route and DNS record, see steps.stacks.Apps); this adds no removal logic of its own.
+    --purge-secrets also deletes the app's slot in secrets.vault.yml (the same edit `app secret set` makes);
+    without it the slot stays, and an app added later under the same name gets those values again."""
+    from .up import Lock
+
+    ctx = _ctx(args)
+    name = args.name or ""
+    if not APP_FILE_NAME.fullmatch(name) or ".." in name:
+        raise EstateError(f"{name!r} is not an app name", EXIT_USAGE, "run `sk-estate app list` for the names")
+    f = ctx.instance / "apps" / f"{name}.yml"
+    purge = bool(getattr(args, "purge_secrets", False))
+    with Lock(ctx.instance, exclusive=True):
+        if f.is_symlink():
+            raise EstateError(f"apps/{name}.yml is a symlink; not removed", EXIT_DATA, "remove the link by hand")
+        has_file = f.is_file()
+        purged = False
+        if purge:
+            path = ctx.instance / instance_mod.SECRETS_FILE
+            vault = ctx.vault()
+            plain = vault.view_text(path)
+            sec = yaml.safe_load(plain) or {}
+            apps = sec.get("skapp") or {}
+            if name in apps:
+                del apps[name]
+                header = "".join(ln + "\n" for ln in plain.splitlines() if ln.startswith("#"))
+                vault.encrypt_text(instance_mod.dump_yaml(sec, header), path)
+                purged = True
+        if not has_file and not purged:
+            raise EstateError(f"no app {name} (apps/{name}.yml)", EXIT_DATA, "run `sk-estate app list` for the names")
+        if has_file:
+            f.unlink()
+    nxt = "run `sk-estate up --execute` to remove its stack, its route and its DNS record"
+    lines = [f"removed apps/{name}.yml" if has_file else f"apps/{name}.yml was already gone"]
+    lines.append("its stored secrets were deleted from secrets.vault.yml" if purged else
+                 "its stored secrets stay in secrets.vault.yml (an app added again as "
+                 f"{name} gets them back; `--purge-secrets` deletes them)")
+    lines.append(f"next: {nxt}")
+    return Result("app", EXIT_OK, next_action=nxt, lines=lines,
+                  extra={"app": {"name": name, "file": f"apps/{name}.yml", "removed": has_file,
+                                 "secrets_purged": purged}})
 
 
 # ---------------------------------------------------------- secret set ----

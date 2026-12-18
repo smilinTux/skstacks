@@ -1,9 +1,42 @@
-# Tailscale for your estate: from no account to an auth key file
+# Tailscale for your estate (optional add-on)
 
-This guide takes you from "I have no Tailscale account" to a file on your machine that holds an
-auth key, ready for `sk-estate`. It takes about ten minutes. You need it for the `tailnet`
-profile, and for `tunnel` unless you turn Tailscale off. If you use your own headscale server,
-read "Your own headscale server" at the end instead.
+**You do not need Tailscale to run a starter estate.** The default setup is the Cloudflare door
+alone: your apps and the admin pages (the login page and the Traefik dashboard) are reached
+through the Cloudflare tunnel, and everything except the login page sits behind the login gate.
+One account, Cloudflare, is enough. See [QUICKSTART.md](./QUICKSTART.md).
+
+## When you want it
+
+Add Tailscale when you want one of these:
+
+- **Private apps.** An app with visibility `private` or `private-sso` answers only to devices on
+  your tailnet, and its name is never listed on the Cloudflare tunnel. Without Tailscale such an
+  app is refused (adding it, and `up`, stop with exit 65 and say why); use `sso` instead,
+  which puts the app behind the login gate.
+- **A tailnet-only dashboard.** With Tailscale on, the Traefik dashboard answers only on your
+  tailnet, and still behind the login.
+- **SSH over the tailnet.** `ssh.tailnet_only: true` closes SSH everywhere except on the
+  tailnet. It needs Tailscale.
+- **The `tailnet` profile**, where nothing is public at all. Tailscale is always on there.
+
+If none of these matter to you, skip this page.
+
+## Turn it on
+
+- **New estate:** in your answers file, uncomment the `tailscale:` block
+  (`templates/config-repo/starter/answers.yml.example` shows it), keep `enabled: true`, and point
+  `auth_key_file` at the key file from step 4 below, before you run `init`. If the answers set
+  up Tailscale (a key file, `login: url` or `ssh.tailnet_only: true`) but leave out
+  `enabled`, `init` stops with exit 65 and asks you to choose: it does not guess.
+- **Estate you already built with the Cloudflare door alone:** add the same block to your answers
+  file, then run `sk-estate init --answers /root/answers.yml --update` (it stores the key in the
+  vault and writes `tailscale.enabled: true` into `estate.yml`), then `sk-estate up --execute`.
+
+Estates built before the Cloudflare door became the default keep Tailscale on: their Tailscale
+setting does not change.
+
+The rest of this guide takes you from "I have no Tailscale account" to a file on your machine
+that holds an auth key, ready for `sk-estate`. It takes about ten minutes.
 
 If an AI agent is helping you, it cannot do most of this for you. You create the account, sign
 in and make the key. The agent never needs your password and never needs to see the key.
@@ -78,7 +111,8 @@ read -rs -p "Tailscale auth key: " T; printf %s "$T" > /root/ts-key; unset T; ec
 ```
 
 Run it in the root shell with `umask 077` set first, exactly as the quickstart shows. Then
-`tailscale.auth_key_file: /root/ts-key` in your answers file points at it. The tool also
+`auth_key_file: /root/ts-key` in the uncommented `tailscale:` block of your answers file points
+at it. The tool also
 accepts `SK_ESTATE_TAILSCALE_AUTH_KEY` in the environment, but use the file: an `export` line
 lands in your shell history. See
 [QUICKSTART.md](./QUICKSTART.md), step 1.
@@ -140,9 +174,23 @@ quickstart). To remove the machine from your tailnet:
 If you are done with the whole tailnet and made it for the estate, you can delete it in the
 admin console settings.
 
-## Your own headscale server
+## Turning it off
 
-Instead of Tailscale's service you can run headscale. Set `tailscale.login_server` to its
-address, for example `https://headscale.example.com`, and make a pre-auth key on that server
-rather than an auth key in the Tailscale console. The rest of this guide applies, except for
-steps 1 to 3. The details are in `v1/ansible/optional/sktailnet/README.md`.
+To go back to the Cloudflare door alone on an estate that has Tailscale on:
+
+1. Change every `private` or `private-sso` app to `public` or `sso`, or remove it with
+   `sk-estate app remove NAME`. Without Tailscale (and without your own `private_client_cidrs`
+   list) they cannot be enforced, and `preflight` and `up` refuse them (exit 65). If your
+   answers set `ssh.tailnet_only: true`, set it to `false`: it needs Tailscale.
+2. In your answers file, set `enabled: false` in the `tailscale:` block, then run
+   `sk-estate init --answers /root/answers.yml --update`. It writes `tailscale.enabled: false`
+   into `estate.yml`.
+3. Run `sk-estate up --execute`.
+
+This stops the estate using Tailscale. It does not uninstall Tailscale or log the machine out:
+the node stays in your tailnet. To take it out, follow "8. Tearing down" above.
+
+## A self-hosted control server
+
+`tailscale.login_server` exists for the project's own offline lab tests. A self-hosted control
+server is not a supported setup for a starter estate: use Tailscale's own service.

@@ -51,6 +51,11 @@ class Answers:
     secrets: dict[str, str] = field(default_factory=dict)
     sample_app: bool = True
     admin_password_supplied: bool = False
+    # tailscale.enabled was stated in the answers. When it was not, init keeps an existing estate's
+    # value, and a new estate gets new_estate_tailscale_default() (see tailscale_unstated_problem).
+    tailscale_stated: bool = True
+    # what in the answers sets up Tailscale (empty when nothing does), for the unstated case
+    tailscale_intent: list[str] = field(default_factory=list)
 
     def __repr__(self) -> str:  # never show secret values
         return f"Answers(settings={self.settings.get('domain')!r}, secrets={sorted(self.secrets)})"
@@ -154,8 +159,14 @@ def from_mapping(raw: Any, env: dict[str, str] | None = None) -> Answers:
         "ssh": {"tailnet_only": ssh.get("tailnet_only", False)},
         "public_address": {"ipv4": pa.get("ipv4", "") or "", "ipv6": pa.get("ipv6", "") or ""},
     }
-    if ts.get("enabled") is not None:
+    stated = ts.get("enabled") is not None
+    intent = tailscale_intent(raw, env)
+    if stated:
         estate["tailscale"]["enabled"] = ts["enabled"]
+    else:
+        # Not stated: validate the shape as if Tailscale were on when the answers set it up, so an answers file
+        # written before the default changed still parses. init decides the real value (tailscale_unstated_problem).
+        estate["tailscale"]["enabled"] = new_estate_tailscale_default(profile) or bool(intent)
     if raw.get("vault_password_file"):
         estate["vault_password_file"] = raw["vault_password_file"]
     missing = [k for k in ("domain", "cluster_name", "acme_email") if not raw.get(k)]
@@ -185,7 +196,47 @@ def from_mapping(raw: Any, env: dict[str, str] | None = None) -> Answers:
         secrets["sksso_bootstrap_password"] = _read_secret(sso["admin_password_file"], "sso.admin_password_file")
         admin_supplied = True
     return Answers(raw=raw, settings=full, secrets=secrets,
-                   sample_app=raw.get("sample_app", True), admin_password_supplied=admin_supplied)
+                   sample_app=raw.get("sample_app", True), admin_password_supplied=admin_supplied,
+                   tailscale_stated=stated, tailscale_intent=intent)
+
+
+def new_estate_tailscale_default(profile: str) -> bool:
+    """tailscale.enabled for a NEW estate whose answers do not state it: on only in the tailnet profile.
+
+    The Cloudflare door is the default (tunnel profile, admin pages behind the SSO gate), so a new
+    starter estate needs one account. Tailscale is an add-on for private apps and SSH over the tailnet.
+    An estate.yml without the key keeps its old meaning (settings.normalize: on in tunnel and tailnet),
+    and init always writes the key, so no existing estate changes."""
+    return profile == "tailnet"
+
+
+def tailscale_intent(raw: dict, env: dict[str, str] | None = None) -> list[str]:
+    """Answers keys (and the auth key variable) that only make sense with Tailscale on; empty when there are none."""
+    ts = raw.get("tailscale") or {}
+    found = []
+    if ts.get("auth_key_file"):
+        found.append("tailscale.auth_key_file")
+    if (env or {}).get(ENV_SECRETS["tailscale_auth_key"], "").strip():
+        found.append(ENV_SECRETS["tailscale_auth_key"])
+    if ts.get("login") == "url":
+        found.append("tailscale.login: url")
+    if ts.get("login_server"):
+        found.append("tailscale.login_server")
+    if (raw.get("ssh") or {}).get("tailnet_only") is True:
+        found.append("ssh.tailnet_only")
+    return found
+
+
+def tailscale_unstated_problem(a: Answers) -> str | None:
+    """Why a NEW estate cannot be made from these answers as they stand, or None.
+
+    When the answers do not state tailscale.enabled but do set Tailscale up (a key file or the
+    SK_ESTATE_TAILSCALE_AUTH_KEY variable, url login, a login server or ssh.tailnet_only), init does not guess: Tailscale is off by default for a new
+    estate outside the tailnet profile, so the user must say which they want."""
+    if a.tailscale_stated or not a.tailscale_intent or a.settings["profile"] == "tailnet":
+        return None
+    return ("answers file: tailscale.enabled is not set, but " + ", ".join(a.tailscale_intent)
+            + " is; Tailscale is off by default for a new estate outside the tailnet profile")
 
 
 def load(path: Path, env: dict[str, str] | None = None) -> Answers:
@@ -235,6 +286,10 @@ def prompt(input_fn: Callable[[str], str] = input,
     raw["sample_app"] = ask("Add the sample app (yes/no)", "yes").lower().startswith("y")
     if raw["profile"] == "tunnel":
         raw["cloudflare"]["tunnel_source"] = ask("Tunnel source (api, token)", "api")
+        # Enter keeps the default: off for a new estate, unchanged for an existing one
+        ts_on = ask("Add Tailscale for private apps and SSH (yes/no, Enter for no)").lower()
+        if ts_on:
+            raw["tailscale"]["enabled"] = ts_on.startswith("y")
     # build with no secrets first (validates the shape), then ask for the secrets
     answers = from_mapping(raw, env)
     s = answers.settings
