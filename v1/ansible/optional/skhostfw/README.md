@@ -245,6 +245,10 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   the staged file, after the load is confirmed (below). Until then it still holds the last
   confirmed ruleset, so a controller that dies mid-run, or a rollback that fires, can never leave
   rules on disk that load at the next boot without having been confirmed.
+- `--check --diff` still shows the real change. A task renders the same template against the live
+  path in forced check mode (it never writes) and reports changed only when the live file would
+  differ, with that delta. The staging render itself never reports a change or a diff, so a rerun
+  with nothing to change is `ok`, and a first install shows the whole ruleset once.
 - SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
   unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
   one has to come over the tailnet: run the play from a tailnet peer or the console.
@@ -252,8 +256,11 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   (`skhostfw-rollback`, 120 seconds) before it loads the rules. If the timer fires it
   disables the unit and deletes only this table, so the host is reachable again and a reboot
   does not re-lock it. The play then loads the staged rules (`nft -f` on the staging file),
-  reconnects (`meta: reset_connection`), runs a trivial task and stops the timer. Only after that
-  does it check the table, move the staged file onto the live path, enable the unit for boot and
+  reconnects (`meta: reset_connection`), runs a trivial task and stops the timer. Stopping the
+  timer does not stop a rollback service that has already started, so the play then reads
+  `skhostfw-rollback.service` and fails the host unless it is `inactive` (a service that started
+  just before the cancel could delete the table after the checks below). Only after that does it
+  check the table, move the staged file onto the live path, enable the unit for boot and
   reload the unit once from the live file (byte for byte the ruleset just confirmed, so the unit
   reports active as it always has). If the table is missing at the check the rollback fired before
   the host confirmed (the rules cut the connection, or a slow run with many hosts outran the
@@ -266,11 +273,16 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   rules written or loaded that were never confirmed. `-e skhostfw_partial_ok=true` bypasses
   this for experts. The vault and defaults tasks are tagged `always`, so even an allowed
   partial run reads the instance's vault; without the vault only the role defaults apply (SSH
-  on the SSH port, nothing else open). The move onto the live path and the boot-time enable
-  only run when the table check ran and found the table. Two partial runs are still refused
-  with the override: `--tags units` without `config` (the load always comes from the staged file
-  the same run rendered), and `--skip-tags post-deploy` (that tag carries the table check, so a
-  host whose rollback fired early would be left with no firewall and no error).
+  on the SSH port, nothing else open). The load, the table check, its failure, the move and the
+  boot-time enable all carry the `units` tag (and no other), so whatever runs the load also runs
+  the check: skipping `post-deploy` only skips the UFW and `nftables.service` warnings. The move
+  onto the live path and the enable only run when the table check ran and found the table. One
+  partial run stays refused even with the override: one that would load rules without rendering
+  them (`--tags units` without `config`, or `--tags tagged`, `--tags all,config` and the like
+  with `config` skipped). The load only ever comes from the staged file the same run rendered,
+  and the refusal comes before the first change, so the host is left untouched.
+- If a run is interrupted after the cancel but before the move, the host runs the new rules while
+  the live file, and so the next boot, still hold the old confirmed set. A rerun fixes it.
 - A tag list in an instance's `ansible.cfg` counts as a partial run. `skip = ...` or `run = ...`
   under `[tags]` (or `ANSIBLE_SKIP_TAGS`, `ANSIBLE_RUN_TAGS` in the environment) is read as
   `--skip-tags` or `--tags`, so the play will refuse every run until the list is removed or

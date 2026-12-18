@@ -20,19 +20,29 @@ Each entry says what an instance must do, if anything.
   change except this ordering (and a staged file left behind when a run fails). `--tags units`
   on its own is now refused, because the load always comes from the staged file the same play
   rendered.
+- `--check --diff` keeps the ruleset delta: a template task aimed at the live path in forced check
+  mode (it never writes) reports the real change, the staging render reports none, so a rerun with
+  nothing to change is `ok` again.
 - Review fixes from the first role review: the "Note whether this play runs over a remote
   connection" task is tagged `always` (a partial run with `skhostfw_partial_ok` died on an
   undefined variable); the read-only tailnet SSH guards (`hostcheck`, `tailscale status`) carry
   `check_mode: false`, so `--check` with `SSH_ALLOW_FROM: tailnet` is no longer refused; a test
   locks in the tuple form of `ansible_run_tags`; the README says a `[tags]` list in
   `ansible.cfg` makes the play refuse every run.
-- `--skip-tags post-deploy` is now refused even with `skhostfw_partial_ok=true` when the run would
-  load rules: that tag carries the table check, and without it a host whose rollback fired early
-  was left with no firewall and no error.
-- **Instance action**: none. Rerun the play when convenient. Only a run that passes
-  `skhostfw_partial_ok=true` with `--tags units` or `--skip-tags post-deploy` behaves differently
-  (it now stops with a message instead of loading from a file it did not render, or skipping the
-  table check).
+- The table check and its failure carry the `units` tag only (they were `units` and `post-deploy`).
+  `--skip-tags post-deploy` used to skip them while the load still ran, so a host whose rollback
+  fired early was left with no firewall and no error; now whatever loads also checks, for every
+  tag form (`--tags tagged` and `--tags all,config` included). `post-deploy` keeps the UFW and
+  `nftables.service` warnings.
+- A run that would load rules without rendering them (`--tags units` without `config`) is refused
+  before the first task changes anything.
+- After the cancel the play reads `skhostfw-rollback.service` and fails the host unless it is
+  inactive: stopping the timer does not stop a rollback service that had already started, and its
+  table delete could land after the table check, the move and the enable.
+- **Instance action**: none. Rerun the play when convenient. A whole run behaves as before, except
+  that a host whose rollback service started before the cancel now fails instead of passing. Only
+  a run that passes `skhostfw_partial_ok=true` behaves differently: `--tags units` without
+  `config` now stops with a message, and `--tags post-deploy` alone no longer runs the table check.
 
 ### skhub: make Nextcloud and cron memory limits configurable
 

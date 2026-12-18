@@ -453,7 +453,9 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     reconnect, ping, cancel = idx("Reconnect"), idx("Confirm the connection"), idx("Cancel the rollback")
     look, fail, enable = idx("Look for the table"), idx("Fail the host when the rollback fired"), idx("Enable the firewall unit")
     move, align = idx("Move the confirmed ruleset"), idx("Bring the unit state in line")
-    assert reset_failed < arm < load < reconnect < ping < cancel < look < fail < move < enable < align
+    svc, svc_fail = idx("Read whether the rollback service started"), idx("Fail the host when the rollback service has started")
+    assert reset_failed < arm < load < reconnect < ping < cancel < svc < svc_fail < look < fail < move < enable < align
+    assert "skhostfw_remote | bool" in t[svc]["when"] and "skhostfw_remote | bool" in t[svc_fail]["when"]
     # the unit is only enabled for boot after the load is confirmed, and nothing re-applies after a fired rollback
     assert not any(n.startswith("Re-enable") for n in names)
     assert not any("enable --now" in str(x.get("command", "")) for x in t)

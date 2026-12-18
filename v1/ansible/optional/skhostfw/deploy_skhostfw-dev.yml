@@ -66,19 +66,19 @@
         fw: "{{ skhostfw_defaults | combine(skhostfw | default({}), recursive=True) }}"
       tags: [always]
 
-    - name: Refuse to skip post-deploy when the run loads rules (that tag carries the table check)
+    - name: Refuse a run that loads rules without rendering them (the load only comes from this run's staged file)
       assert:
         that:
           - >-
-            'post-deploy' not in ansible_skip_tags
-            or fw.STATE | default('present') != 'present'
-            or 'units' in ansible_skip_tags
-            or ((ansible_run_tags | list) != ['all'] and 'units' not in ansible_run_tags)
+            fw.STATE | default('present') != 'present'
+            or not (['all', 'tagged', 'units'] | select('in', ansible_run_tags | list) | list | length > 0
+                    and ['all', 'tagged', 'units'] | select('in', ansible_skip_tags | list) | list | length == 0)
+            or (['all', 'tagged', 'config'] | select('in', ansible_run_tags | list) | list | length > 0
+                and ['all', 'tagged', 'config'] | select('in', ansible_skip_tags | list) | list | length == 0)
         fail_msg: >-
-          ERROR: --skip-tags post-deploy would skip the check that the table is loaded after
-          the confirmation step, so a host whose rollback fired early would be left with no
-          firewall and no error. skhostfw_partial_ok does not allow this. Rerun without
-          skipping post-deploy.
+          ERROR: this run would load rules (the units step) without rendering them (the config
+          step). skhostfw only ever loads the staged file the same run rendered and checked, so
+          run the config and units steps together. Nothing was changed on the host.
       tags: [always]
 
     - name: Validate the state, the SSH port and the tailnet settings
@@ -309,6 +309,21 @@
         mode: "0600"
         validate: "{{ skhostfw_nft_bin }} -c -f %s"
       register: skhostfw_ruleset
+      changed_when: false
+      diff: false
+      when: fw.STATE == 'present'
+      tags: [config]
+
+    - name: Show what the ruleset changes at the live path (forced check mode, never writes, reports the real delta)
+      template:
+        src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.nft.j2"
+        dest: "{{ skhostfw_rules }}"
+        owner: root
+        group: root
+        mode: "0600"
+      register: skhostfw_ruleset_delta
+      check_mode: true
+      diff: true
       when: fw.STATE == 'present'
       tags: [config]
 
@@ -329,7 +344,7 @@
       when: fw.STATE == 'present'
       tags: [units]
 
-    - name: Refuse to load when this run did not render the staged ruleset
+    - name: Backstop for the pre-task refusal, before any rollback is armed (this run did not render the staged ruleset)
       fail:
         msg: >-
           ERROR: the staged ruleset was not rendered in this run (the config step was skipped),
@@ -380,13 +395,33 @@
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
+    - name: Read whether the rollback service started before the timer was stopped
+      command: systemctl show skhostfw-rollback.service --property=ActiveState --value
+      register: skhostfw_rollback_service
+      changed_when: false
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Fail the host when the rollback service has started (its table delete could land after the check)
+      fail:
+        msg: >-
+          ERROR: the rollback service skhostfw-rollback.service started before this host
+          cancelled the timer (state {{ skhostfw_rollback_service.stdout | default('') | trim }}), so it
+          may delete the table after the checks below. The live rules file was not replaced
+          and the unit was not enabled. Rerun with fewer hosts at a time (--limit, or serial)
+          once the rules are known to be safe.
+      when: >-
+        fw.STATE == 'present' and skhostfw_remote | bool
+        and (skhostfw_rollback_service.stdout | default('') | trim) not in ['', 'inactive']
+      tags: [units]
+
     - name: Look for the table
       command: "{{ skhostfw_nft_bin }} list table inet skhostfw"
       register: skhostfw_table
       changed_when: false
       failed_when: false
       when: fw.STATE == 'present'
-      tags: [units, post-deploy]
+      tags: [units]
 
     - name: Fail the host when the rollback fired before the load was confirmed
       fail:
@@ -399,7 +434,7 @@
           it as {{ skhostfw_rules_staged }}). Rerun with fewer hosts at a time (--limit, or
           serial) once the rules are known to be safe.
       when: fw.STATE == 'present' and skhostfw_table.rc | default(0) | int != 0
-      tags: [units, post-deploy]
+      tags: [units]
 
     - name: Move the confirmed ruleset to the live path (an atomic rename, only after the cancel and the table check)
       command: "mv -f {{ skhostfw_rules_staged }} {{ skhostfw_rules }}"
