@@ -102,6 +102,23 @@ skfence:
   ALIAS_HEADERS_STRATEGY: delete   # keep | delete | reject
 ```
 
+**Error pages (`ERROR_PAGES_DEBUG`, default `off`)**: the `error-pages` service answers
+every 4xx and 5xx the default chains catch, for anonymous visitors. With `off` the page
+carries the status code, a title and a short message, nothing else: no debug panel, no
+hidden markup, and the server makes no Docker API call.
+
+`on` adds a debug panel with request, container and host details (container hostname,
+image, memory and CPU, environment name). It is hidden by CSS only, so anyone who gets
+an error page can read it: turn it on for a troubleshooting window, not on an edge
+reachable from the internet. On skfence, error-pages has no Docker API proxy either way,
+so the cluster sections of the panel stay empty. Any other value fails the play before
+anything is rendered.
+
+```yaml
+skfence:
+  ERROR_PAGES_DEBUG: off   # off | on
+```
+
 **Deploy**:
 
 ```bash

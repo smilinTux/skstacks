@@ -3,6 +3,7 @@
 skfence:
   ACME_ENABLED: true
   CROWDSEC_ENABLED: true
+  ERROR_PAGES_DEBUG: 'on'
   DASHBOARD_HOST: traefik.render.example.test
   EXTRA_DYNAMIC_FILES:
   - src: extra-dynamic/example.yml.j2

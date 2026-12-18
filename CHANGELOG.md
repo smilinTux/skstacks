@@ -5,6 +5,35 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skfence, skfenceha: error pages no longer expose swarm inventory (security fix; the default changes)
+
+- **Security fix.** The error-pages service rendered a debug panel, hidden by CSS only, into every error
+  page it served to anonymous clients (any 4xx or 5xx the default chains catch, and on skfenceha the root
+  domain). On skfenceha the panel listed every node's hostname, role and labels, every service with its
+  exact image, stacks, networks and volumes, the swarm cluster ID and the first 20 characters of the worker
+  and manager join tokens, read through `error-pages-docker-proxy`. That proxy also allowed `SWARM` (the
+  full join tokens) and `CONTAINERS` (env, logs and files of every container on its manager). On skfence the
+  panel held the error-pages container's own details, host metrics and request echo.
+- New knob `skfence.ERROR_PAGES_DEBUG` / `skfenceha.ERROR_PAGES_DEBUG`, default `off`. With `off` the page
+  is the status code, a title and a message only, with no panel markup; the server makes no Docker API call;
+  skfenceha renders no `error-pages-docker-proxy` service and no `error-pages-docker` network. `on` brings
+  the panel back; on skfenceha the proxy then allows GET on `NODES`, `SERVICES` and `NETWORKS` only
+  (`SWARM`, `CONTAINERS`, `VOLUMES`, `EVENTS`, `VERSION`, `PING` off), the server finds its own node from the
+  Swarm template `NODE_ID` instead of a container inspect, and the panel no longer shows join token prefixes,
+  the cluster ID, volumes or network membership. Request fields in the panel are HTML-escaped, and a status
+  that is not 4xx or 5xx is answered as 404. Any other knob value fails the play before anything renders.
+- **This changes default behaviour for existing estates on purpose**: it is a security fix. With the knob
+  unset, the rendered skfence stack is unchanged apart from the error-pages image tag (it follows the
+  source), and the rendered skfenceha stack differs only in the error-pages parts: the proxy service, its
+  network, and error-pages' `SOCKET_PROXY_URL` env and network entry are gone.
+- **Instance action**: none needed. The default is now safe, and the next skfence or skfenceha deploy
+  rebuilds error-pages without the panel; on skfenceha `docker stack deploy --prune` also removes the old
+  `error-pages-docker-proxy` service. The stack's internal `error-pages-docker` network stays behind empty
+  (prune removes services only); remove it if you like with
+  `docker network rm <stack>-<env>_error-pages-docker`. To keep the panel, set `ERROR_PAGES_DEBUG: on`, and
+  only where error pages are not reachable from the internet. An operator who applied a placement-constraint
+  workaround to keep the error-pages proxy or panel from running can drop it after this deploy.
+
 ### skhub: make Nextcloud and cron memory limits configurable
 
 - The Nextcloud and cron service memory limits and reservations can now be set

@@ -121,6 +121,7 @@
             transform: translateY(-2px);
         }
 
+        /* debug-panel */
         .debug-toggle {
             margin-top: 30px;
             padding: 10px 20px;
@@ -237,6 +238,8 @@
             word-break: break-all;
         }
 
+        /* /debug-panel */
+
         .footer {
             margin-top: 40px;
             padding-top: 20px;
@@ -263,10 +266,12 @@
                 font-size: 24px;
             }
 
+            /* debug-panel */
             .debug-label {
                 display: block;
                 margin-bottom: 5px;
             }
+            /* /debug-panel */
         }
     </style>
 </head>
@@ -285,6 +290,7 @@
             <a href="javascript:history.back()" class="btn btn-secondary">Go Back</a>
         </div>
 
+        <!-- debug-panel -->
         <button class="debug-toggle" onclick="toggleDebug()" id="debugToggle">
             🔍 Show Debug Info (Ctrl+D)
         </button>
@@ -370,17 +376,6 @@
                 </div>
             </div>
 
-            <div class="debug-section">
-                <h3>🌐 Network Information</h3>
-                <div class="debug-item">
-                    <span class="debug-label">Network Mode:</span>
-                    <span class="debug-value">{{ network_mode }}</span>
-                </div>
-                <div class="debug-item">
-                    <span class="debug-label">Networks:</span>
-                    <span class="debug-value">{{ networks }}</span>
-                </div>
-            </div>
 
             <div class="debug-section">
                 <h3>⚙️ Environment</h3>
@@ -417,10 +412,6 @@
             <div class="debug-section">
                 <h3>🏗️ Cluster Information</h3>
                 <div class="debug-item">
-                    <span class="debug-label">Swarm Cluster ID:</span>
-                    <span class="debug-value">{{ cluster_swarm_id }}</span>
-                </div>
-                <div class="debug-item">
                     <span class="debug-label">Total Nodes:</span>
                     <span class="debug-value">{{ cluster_nodes_count }}</span>
                 </div>
@@ -435,10 +426,6 @@
                 <div class="debug-item">
                     <span class="debug-label">Total Networks:</span>
                     <span class="debug-value">{{ cluster_networks_count }}</span>
-                </div>
-                <div class="debug-item">
-                    <span class="debug-label">Total Volumes:</span>
-                    <span class="debug-value">{{ cluster_volumes_count }}</span>
                 </div>
                 <div class="debug-item">
                     <span class="debug-label">All Nodes:</span>
@@ -456,10 +443,6 @@
                     <span class="debug-label">All Networks:</span>
                     <span class="debug-value"><pre class="json-preview" style="margin-top: 10px;">{{ cluster_networks_json }}</pre></span>
                 </div>
-                <div class="debug-item">
-                    <span class="debug-label">All Volumes:</span>
-                    <span class="debug-value"><pre class="json-preview" style="margin-top: 10px;">{{ cluster_volumes_json }}</pre></span>
-                </div>
             </div>
 
             <div class="debug-section">
@@ -468,12 +451,17 @@
             </div>
         </div>
 
+        <!-- /debug-panel -->
+
         <div class="footer">
             <p>SKStacks Infrastructure Framework | <a href="https://smilinTux.org" target="_blank">smilinTux.org</a></p>
+            <!-- debug-panel -->
             <p>Press <kbd>Ctrl+D</kbd> to toggle debug information</p>
+            <!-- /debug-panel -->
         </div>
     </div>
 
+    <!-- debug-panel -->
     <script>
         function toggleDebug() {
             const debugInfo = document.getElementById('debugInfo');
@@ -507,6 +495,7 @@
             setTimeout(() => { clickCount = 0; }, 1000);
         });
     </script>
+    <!-- /debug-panel -->
 </body>
 </html>
 

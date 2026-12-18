@@ -77,6 +77,20 @@
           see the skfence README, "Header name aliases".
         quiet: true
 
+    - name: Validate skfence.ERROR_PAGES_DEBUG (off or on)
+      # on renders the error page's debug panel for every visitor who gets an
+      # error page. Default off.
+      vars:
+        _error_pages_debug: "{{ skfence.ERROR_PAGES_DEBUG | default('off', true) | string | lower }}"
+      assert:
+        that:
+          - _error_pages_debug in ['off', 'on', 'false', 'true']
+        fail_msg: >-
+          ERROR: skfence.ERROR_PAGES_DEBUG must be off or on
+          (got {{ _error_pages_debug }}). Default off;
+          see the skfence README, "Error pages".
+        quiet: true
+
     # SSO gate knobs (README, "SSO gate"). Every one defaults to today's
     # rendering; these checks only refuse values that would render a broken
     # or open edge, before anything is written.

@@ -11,9 +11,11 @@ Traefik (skfence, skfenceha) only reads Swarm state, so its proxy is read-only
 list SERVICES, TASKS, NETWORKS, NODES (and CONTAINERS where the docker
 provider runs). Nothing else reaches the Traefik proxy.
 
-The other consumers keep exactly the access they had, each on a proxy of its
-own so Traefik's proxy is never widened for them:
-  - skfenceha error-pages: GET-only dashboard, read-only proxy of its own;
+The other consumers each get a proxy of their own so Traefik's proxy is never
+widened for them:
+  - skfenceha error-pages: no proxy at all by default; with ERROR_PAGES_DEBUG on,
+    a read-only proxy of its own for the debug panel, NODES, SERVICES and NETWORKS
+    only (test_error_pages_debug_off.py covers the knob);
   - skport (Portainer): a management UI, same flags as before, private proxy.
 """
 import pathlib
@@ -38,13 +40,13 @@ def _render(path, app, env, **ctx):
     return yaml.safe_load(out)
 
 
-def _services(which, env):
+def _services(which, env, **knobs):
     if which == "skfence":
         path = CORE / "skfence/src/config/skfence/skfence.yml.j2"
         return _render(path, "skfence", env, skfence={})["services"]
     if which == "skfenceha":
         path = CORE / "skfenceha/src/config/skfenceha/skfenceha.yml.j2"
-        return _render(path, "skfenceha", env, skfenceha={"ACME_ENABLED": False})["services"]
+        return _render(path, "skfenceha", env, skfenceha={"ACME_ENABLED": False, **knobs})["services"]
     path = SKPORT / "skport.yml.j2"
     return _render(path, "skport", env, skport={})["services"]
 
@@ -84,7 +86,7 @@ def test_traefik_proxy_is_read_only_and_minimal(which, expected, env):
 
 @pytest.mark.parametrize("env", ENVS)
 def test_skfenceha_error_pages_has_its_own_read_only_proxy(env):
-    svcs = _services("skfenceha", env)
+    svcs = _services("skfenceha", env, ERROR_PAGES_DEBUG="on")
     ep = svcs["error-pages"]
     # reaches a proxy that is not Traefik's
     url = _env(ep).get("SOCKET_PROXY_URL", "")
@@ -93,7 +95,7 @@ def test_skfenceha_error_pages_has_its_own_read_only_proxy(env):
     proxy = svcs[host]
     e = _env(proxy)
     assert e.get("POST") == "0", e
-    assert _on(e) == {"CONTAINERS", "NODES", "SWARM", "SERVICES", "NETWORKS", "VOLUMES"}, e
+    assert _on(e) == {"NODES", "SERVICES", "NETWORKS"}, e
     # and only the error-pages service shares a network with it
     nets = set(proxy["networks"])
     assert len(nets) == 1
@@ -155,5 +157,6 @@ def test_subnet_override_knobs(env):
     doc = _render(SKPORT / "skport.yml.j2", "skport", env, skport={"DOCKER_API_SUBNET": "172.16.99.0/28"})
     assert doc["networks"]["docker-api"]["ipam"]["config"][0]["subnet"] == "172.16.99.0/28"
     ha = _render(CORE / "skfenceha/src/config/skfenceha/skfenceha.yml.j2", "skfenceha", env,
-                 skfenceha={"ACME_ENABLED": False, "ERROR_PAGES_DOCKER_SUBNET": "172.16.99.16/28"})
+                 skfenceha={"ACME_ENABLED": False, "ERROR_PAGES_DEBUG": "on",
+                            "ERROR_PAGES_DOCKER_SUBNET": "172.16.99.16/28"})
     assert ha["networks"]["error-pages-docker"]["ipam"]["config"][0]["subnet"] == "172.16.99.16/28"
