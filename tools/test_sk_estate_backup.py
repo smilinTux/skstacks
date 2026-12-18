@@ -716,6 +716,7 @@ def test_restic_times_are_compared_as_instants_not_strings():
 
 def test_the_newest_snapshot_is_chosen_by_instant(tmp_path):
     w = World(tmp_path)
+    w.clock = NOW + timedelta(days=3)  # both are in the past
     eng = w.engine()
     snaps = [{"id": "1" * 64, "time": "2026-12-19T01:00:00Z"}, {"id": "2" * 64, "time": "2026-12-18T23:00:00-05:00"}]
     eng.restic = lambda args, timeout=0: Proc(0, json.dumps(snaps))
@@ -745,24 +746,151 @@ def test_a_snapshot_from_a_clock_that_ran_ahead_does_not_make_the_next_partial_s
     assert not [w for w in res.extra["warnings"] if "removed the snapshot" in w]
 
 
-@needs_restic
-def test_a_partial_is_stale_only_against_a_complete_snapshot_that_is_not_in_the_future(world, monkeypatch):
-    world.setup(f"restic_password: {RESTIC_PW}\n")
+def _retention_calls(world, monkeypatch, snaps, own):
     eng = world.engine()
-    snaps = [
-        {"id": "a" * 64, "time": "2026-12-18T11:00:00Z", "tags": ["sk-estate", "sk-estate-partial"]},   # superseded by the next one
-        {"id": "b" * 64, "time": "2026-12-18T11:30:00+00:00", "tags": ["sk-estate"]},
-        {"id": "c" * 64, "time": "2026-12-18T11:45:00.123456789+00:00", "tags": ["sk-estate", "sk-estate-partial"]},  # after b: kept
-        {"id": "d" * 64, "time": "2026-12-25T00:00:00Z", "tags": ["sk-estate"]},  # a week in the future: supersedes nothing
-        {"id": "e" * 64, "time": "2026-12-18T11:10:00Z", "tags": ["sk-estate", "sk-estate-partial"]},  # this run's snapshot, older than b (a skewed clock)
-        {"id": "f" * 64, "time": "2026-12-18T10:00:00-05:00", "tags": ["sk-estate", "sk-estate-partial"]},  # 15:00Z, after now: kept
-    ]
-    monkeypatch.setattr(eng, "_snapshots", lambda: snaps)
+    seq = iter([snaps, [x for x in snaps]])  # listed before and after the (fake) forget
+    monkeypatch.setattr(eng, "_snapshots", lambda: next(seq, snaps))
     calls = []
     eng.restic = lambda args, timeout=0: (calls.append(args), Proc(0, ""))[1]
-    eng._retention([], "e" * 64)
-    first = [c for c in calls if c[0] == "forget" and "--tag" not in c][0]
-    assert first[1:] == ["a" * 64]  # c is newer than the newest complete past snapshot (b), d is in the future, e is this run's
+    warnings: list[str] = []
+    reason = eng._retention(warnings, own * 64)
+    return calls, reason, warnings
+
+
+def test_a_superseded_partial_goes_and_a_newer_one_stays(world, monkeypatch):
+    snaps = [
+        {"id": "a" * 64, "time": "2026-12-18T11:00:00Z", "tags": ["sk-estate", "sk-estate-partial"]},   # older than b: superseded
+        {"id": "b" * 64, "time": "2026-12-18T11:30:00+00:00", "tags": ["sk-estate"]},
+        {"id": "c" * 64, "time": "2026-12-18T11:45:00.123456789+00:00", "tags": ["sk-estate", "sk-estate-partial"]},  # this run's
+    ]
+    calls, reason, warnings = _retention_calls(world, monkeypatch, snaps, "c")
+    assert reason == "" and [c for c in calls if c[0] == "forget" and "--tag" not in c] == [["forget", "a" * 64]]
+    assert any("--prune" in c for c in calls)
+
+
+def test_a_wrong_clock_stops_every_forget(world, monkeypatch):
+    base = [{"id": "a" * 64, "time": "2026-12-18T11:00:00Z", "tags": ["sk-estate", "sk-estate-partial"]},
+            {"id": "b" * 64, "time": "2026-12-18T11:30:00Z", "tags": ["sk-estate"]}]
+    own = {"id": "c" * 64, "time": "2026-12-18T11:45:00Z", "tags": ["sk-estate", "sk-estate-partial"]}
+    # a snapshot dated a week ahead
+    calls, reason, warnings = _retention_calls(world, monkeypatch, base + [own, {"id": "d" * 64, "time": "2026-12-25T00:00:00Z", "tags": ["sk-estate"]}], "c")
+    assert "after now" in reason and not [c for c in calls if c[0] == "forget"] and warnings
+    # one dated 4 minutes ahead is inside the tolerance, 6 minutes is not
+    near = {"id": "d" * 64, "time": "2026-12-18T12:04:00Z", "tags": ["sk-estate"]}
+    calls, reason, _ = _retention_calls(world, monkeypatch, base + [own, near], "c")
+    assert "not the newest" in reason  # inside the tolerance, but newer than this run's snapshot
+    far = dict(near, time="2026-12-18T12:06:00Z")
+    calls, reason, _ = _retention_calls(world, monkeypatch, base + [own, far], "c")
+    assert "after now" in reason
+    # this run's own snapshot is older than another one: the clock went backwards
+    older_own = dict(own, time="2026-12-18T11:10:00Z")
+    calls, reason, _ = _retention_calls(world, monkeypatch, [base[0], base[1], older_own], "c")
+    assert "not the newest" in reason and not [c for c in calls if c[0] == "forget"]
+
+
+def test_a_run_whose_own_snapshot_is_gone_after_retention_fails(world, monkeypatch):
+    own = {"id": "c" * 64, "time": "2026-12-18T11:45:00Z", "tags": ["sk-estate"]}
+    eng = world.engine()
+    lists = iter([[own], []])  # present before pruning, gone after
+    monkeypatch.setattr(eng, "_snapshots", lambda: next(lists))
+    eng.restic = lambda args, timeout=0: Proc(0, "")
+    with pytest.raises(EstateError) as e:
+        eng._retention([], "c" * 64)
+    assert e.value.code == 1 and "removed the snapshot this run wrote" in str(e.value)
+
+
+def test_a_run_that_cannot_find_its_own_snapshot_fails(world, monkeypatch):
+    eng = world.engine()
+    monkeypatch.setattr(eng, "_snapshots", lambda: [])
+    eng.restic = lambda args, timeout=0: Proc(0, "")
+    with pytest.raises(EstateError):
+        eng._retention([], "c" * 64)
+
+
+@needs_restic
+def test_a_clock_a_year_behind_neither_loses_the_new_snapshot_nor_looks_healthy(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    for k in range(6):  # six monthly snapshots (the default keeps six)
+        world.clock = NOW - timedelta(days=400) + timedelta(days=30 * k)
+        world.engine().run_backup()
+    assert len(_snaps(world)) == 6
+    for night in range(2):  # and it repeats every night until the clock is fixed
+        world.clock = NOW - timedelta(days=800) + timedelta(days=night)
+        res = world.engine().run_backup()
+        snaps = _snaps(world)
+        rec = backup.read_record(world.inst)["last_success"]
+        assert rec["snapshot_full"] in [x["id"] for x in snaps]  # the recorded snapshot exists
+        assert len(snaps) == 7 + night  # nothing was forgotten, old or new
+        assert "after now" in rec["retention_skipped"] and any("not pruned" in w for w in res.extra["warnings"])
+        row = backup.doctor_row(world.settings, world.inst, world.clock)
+        assert row.status == "warn" and "clock looks wrong" in row.title and "after now" in row.detail
+
+
+@needs_restic
+def test_the_clock_corrected_prunes_again(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.clock = NOW + timedelta(days=200)
+    world.engine().run_backup()
+    world.clock = NOW
+    world.engine().run_backup()
+    assert "retention_skipped" in backup.read_record(world.inst)["last_success"]
+    world.clock = NOW + timedelta(days=201)  # once the clock has caught up, nothing is dated after now
+    world.engine().run_backup()
+    assert "retention_skipped" not in backup.read_record(world.inst)["last_success"]
+
+
+@needs_restic
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a mode 000 file")
+def test_the_snapshot_this_run_wrote_survives_retention_in_a_real_repository(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.clock = NOW
+    world.engine().run_backup()  # a complete snapshot at NOW
+    locked = world.data / "myapp" / "locked.bin"
+    locked.write_text("x")
+    os.chmod(locked, 0)
+    try:
+        world.clock = NOW - timedelta(hours=2)  # a partial snapshot dated before it
+        world.engine().run_backup()
+    finally:
+        os.chmod(locked, 0o600)
+    own = backup.read_record(world.inst)["last_success"]["snapshot_full"]
+    world.clock = NOW + timedelta(hours=1)
+    reason = world.engine()._retention([], own)  # the stale-partial rule would remove `own`: it is older than the complete one
+    assert reason and own in [x["id"] for x in _snaps(world)] and len(_snaps(world)) == 2
+
+
+@needs_restic
+def test_check_and_restore_default_to_the_last_successful_backup_not_a_future_dated_one(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.clock = NOW + timedelta(days=200)  # the clock ran ahead for one run
+    world.engine().run_backup()
+    world.clock = NOW  # and was corrected
+    (world.data / "myapp" / "after-the-fix.txt").write_text("written after the clock was fixed\n")
+    world.engine().run_backup()
+    want = backup.read_record(world.inst)["last_success"]["snapshot_full"]
+    res = world.engine().run_check()
+    snap_row = [c for c in res.checks if c["id"] == "backup.snapshot"][0]
+    assert want[:8] in snap_row["detail"] and "the last successful backup" in snap_row["detail"]
+    out = world.tmp / "restored"
+    r = world.engine().run_restore(str(out), None, [])
+    assert (out / str(world.data).lstrip("/") / "myapp" / "after-the-fix.txt").is_file()
+    assert want[:8] in r.lines[0] and "the last successful backup" in r.lines[0]
+
+
+@needs_restic
+def test_without_a_record_the_newest_snapshot_not_dated_in_the_future_is_chosen(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.clock = NOW + timedelta(days=200)
+    world.engine().run_backup()
+    world.clock = NOW
+    (world.data / "myapp" / "after-the-fix.txt").write_text("x\n")
+    world.engine().run_backup()
+    want = backup.read_record(world.inst)["last_success"]["snapshot_full"]
+    (world.inst / backup.RECORD_REL).unlink()  # e.g. the offline record was lost
+    snap = world.engine().latest_snapshot()
+    assert snap["id"] == want and "dated in the future were ignored" in snap["_why"]
+    world.clock = NOW - timedelta(days=400)  # every snapshot is dated after now
+    assert "all are dated in the future" in world.engine().latest_snapshot()["_why"]
 
 
 @needs_restic
@@ -867,7 +995,7 @@ def test_the_env_directory_and_the_runtime_layout_are_refused_too(world):
     live = _shop_pg(world)
     _refused_data_dir(world, str(world.data / APP), "Postgres data is in")
     rt = world.data / "runtime" / "shop-prod"  # postgres/ and redis/ side by side, as the framework's own roles lay them out
-    (rt / "postgres").mkdir(parents=True)
+    (rt / "postgres" / "base").mkdir(parents=True)
     (rt / "postgres" / "PG_VERSION").write_text("16\n")
     (rt / "redis").mkdir()
     (rt / "redis" / "dump.rdb").write_bytes(b"redis")
@@ -894,7 +1022,7 @@ def test_a_data_dir_that_does_not_exist_is_refused(world):
 def test_a_postgres_directory_far_below_is_refused_and_named(world):
     d = world.data / APP / "shop" / "postgres"
     deep = d / "a" / "b" / "c" / "d"
-    deep.mkdir(parents=True)
+    (deep / "base").mkdir(parents=True)
     (deep / "PG_VERSION").write_text("16\n")
     _refused_data_dir(world, str(d), "the Postgres data is in")
 
@@ -945,6 +1073,48 @@ def test_a_data_dir_that_is_not_where_the_service_keeps_its_data_is_refused(worl
                                   if argv[:3] == ["docker", "service", "inspect"] and "Mounts" in " ".join(argv) else base_handler(argv))
     world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(live))]
     assert world.engine().run_backup().extra["snapshot"]
+
+
+@needs_restic
+def test_a_stray_pg_version_file_does_not_make_a_directory_a_database(world):
+    _shop_pg(world)
+    uploads = world.data / APP / "shop" / "uploads"
+    (uploads / "PG_VERSION").write_text("an upload that happens to be called this\n")
+    _refused_data_dir(world, str(uploads), "no PG_VERSION")
+
+
+@needs_restic
+def test_a_data_dir_inside_any_of_the_services_postgres_mounts_is_accepted(world):
+    live = _shop_pg(world)
+    other = world.data / APP / "shop" / "uploads"
+    base_handler = world.handler
+    mounts = [{"Type": "bind", "Source": str(other), "Target": "/var/lib/postgresql"},  # first match is not the database
+              {"Type": "bind", "Source": str(live), "Target": "/var/lib/postgresql/data"}]
+    world.handler = lambda argv: (Proc(0, json.dumps(mounts)) if argv[:3] == ["docker", "service", "inspect"] and "Mounts" in " ".join(argv)
+                                  else base_handler(argv))
+    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(live))]
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    assert world.engine().run_backup().extra["snapshot"]
+
+
+@needs_restic
+def test_the_data_dir_is_checked_again_after_the_dumps(world):
+    live = _shop_pg(world, "pgdata", uploads=False)
+    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(live))]
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    real = world.dump
+
+    def dump_then_a_sibling_appears(argv, dest, timeout):
+        rc = real(argv, dest, timeout)
+        if "shopuser" in argv:  # during the long dump of the listed database
+            (live / "late-uploads").mkdir()
+        return rc
+
+    world.dump = dump_then_a_sibling_appears
+    with pytest.raises(EstateError) as e:
+        world.engine().run_backup()
+    assert e.value.code == 65 and backup.read_record(world.inst)["last_attempt"]["ok"] is False
+    assert "last_success" not in backup.read_record(world.inst)
 
 
 @needs_restic

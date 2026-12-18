@@ -44,7 +44,7 @@ import stat
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -77,6 +77,7 @@ RESTORECHECK_PREFIX = "sk-estate-restorecheck-"
 DATA_DIR = "/var/data"
 SSO_POSTGRES = "sksso-prod_postgres"
 SSO_DATA_DIRS = ("runtime/sksso-prod/postgres", "runtime/sksso-prod/redis")  # live DB files: restored from the dump
+CLOCK_TOLERANCE = timedelta(minutes=5)  # how far ahead of now a snapshot may be dated before the clock is distrusted
 UNIT_NAME = "sk-estate-backup"
 UNIT_DIR = "/etc/systemd/system"
 DUMP_TIMEOUT = 3600
@@ -129,13 +130,18 @@ def snap_time(snap: dict) -> datetime:
     return parse_rtime(snap.get("time")) or _EPOCH
 
 
+def _is_pgdata(d: Path) -> bool:
+    """PG_VERSION beside the directories a real data directory has (a stray PG_VERSION file is not enough)."""
+    return (d / "PG_VERSION").is_file() and ((d / "base").is_dir() or (d / "global").is_dir())
+
+
 def postgres_dir_in(path: Path) -> Path | None:
     """The Postgres data directory that `path` IS: PG_VERSION directly in it, or reached through directories that each hold
     exactly one entry (`pgdata/`, or the 18+ images' `<major>/docker/`). Anything else (an app volume with several
     directories, a data root) is not a database's own directory. Raises PermissionError when it cannot be read."""
     cur = path
     for _ in range(4):
-        if (cur / "PG_VERSION").is_file():
+        if _is_pgdata(cur):
             return cur
         entries = list(cur.iterdir())
         if len(entries) != 1 or entries[0].is_symlink() or not entries[0].is_dir():
@@ -149,7 +155,8 @@ def find_postgres_below(path: Path, depth: int = 4) -> Path | None:
     try:
         for pat in ("*/" * d + "PG_VERSION" for d in range(1, depth + 1)):
             for hit in sorted(path.glob(pat)):
-                return hit.parent
+                if _is_pgdata(hit.parent):
+                    return hit.parent
     except OSError:
         pass
     return None
@@ -255,6 +262,9 @@ def doctor_row(s: dict, instance: Path, now: datetime) -> CheckResult | None:
     if age > limit or failed_since:
         why = "The last backup attempt failed" if failed_since else "The newest backup is older than it should be"
         return CheckResult("backups.last", WARN, why, detail, "run `sk-estate backup` and read its error", ev)
+    if ok.get("retention_skipped"):
+        return CheckResult("backups.last", WARN, "Old backups are not being pruned: the clock looks wrong",
+                           detail + f" ({ok['retention_skipped']})", "set the clock right (`timedatectl`), then run `sk-estate backup`", ev)
     if ok.get("partial"):
         streak = int(ok.get("partial_streak") or 1)
         title = ("The last %d backups in a row skipped files they could not read" % streak) if streak >= 3 else \
@@ -407,19 +417,18 @@ class Engine:
                 "sha256": sha256_file(dest), "bytes": size}
 
     # -- listed databases' data directories
-    def mount_source(self, service: str) -> Path | None:
-        """The host directory bind-mounted at the Postgres data path of a Swarm service, from `docker service inspect`
-        (None when unknown: the service is gone, or the data is a named volume)."""
+    def mount_sources(self, service: str) -> list[Path]:
+        """Every host directory bind-mounted at a Postgres data path of a Swarm service, from `docker service inspect`
+        (empty when unknown: the service is gone, or the data is a named volume)."""
         p = self.runner.run(["docker", "service", "inspect", service, "--format", "{{json .Spec.TaskTemplate.ContainerSpec.Mounts}}"],
                             timeout=60)
         try:
             mounts = json.loads(p.out) if p.ok else None
         except ValueError:
-            return None
-        for m in mounts or []:
-            if isinstance(m, dict) and m.get("Type") == "bind" and m.get("Target") in ("/var/lib/postgresql/data", "/var/lib/postgresql"):
-                return Path(str(m.get("Source", ""))) if m.get("Source") else None
-        return None
+            return []
+        return [Path(str(m["Source"])) for m in mounts or []
+                if isinstance(m, dict) and m.get("Type") == "bind" and m.get("Source")
+                and m.get("Target") in ("/var/lib/postgresql/data", "/var/lib/postgresql")]
 
     def data_dir_guard(self, require_postgres: bool) -> None:
         """A listed database's `data_dir` is left out of the snapshot, so a wrong value silently drops data. Accepted only when
@@ -466,12 +475,10 @@ class Engine:
                 raise EstateError(f"{where} holds no Postgres data directory (no PG_VERSION)", EXIT_DATA,
                                   "set data_dir to the host directory of the database's data volume, "
                                   "or remove it (the dump is taken either way, but the live files are then copied too)")
-            src = self.mount_source(d["service"])
-            if src is not None:
-                sp = src.resolve()
-                if not (p == sp or sp in p.parents):
-                    raise EstateError(f"{where} is not where service {d['service']} keeps its data ({src})", EXIT_DATA,
-                                      f"use data_dir: {src}")
+            srcs = self.mount_sources(d["service"])
+            if srcs and not any(p == q.resolve() or q.resolve() in p.parents for q in srcs):  # inside ANY Postgres bind mount
+                raise EstateError(f"{where} is not where service {d['service']} keeps its data ({srcs[0]})", EXIT_DATA,
+                                  f"use data_dir: {srcs[0]}")
 
     # -- sources
     def sources(self) -> tuple[list[str], list[str]]:
@@ -533,6 +540,7 @@ class Engine:
                 continue
             dumps.append(d)
             lines.append(f"dumped {d['name']}: {d['bytes']} bytes")
+        self.data_dir_guard(require_postgres=True)  # again: a sibling that appeared during a long dump must not be excluded unseen
         paths, excl = self.sources()
         for d in self.b["databases"]:
             if not d.get("data_dir"):
@@ -560,11 +568,12 @@ class Engine:
         if partial:
             warnings.append("some files could not be read; they are not in this snapshot (restic exit 3)")
             snap = self._mark_partial(snap, warnings)
-        self._retention(warnings, snap)
+        skipped = self._retention(warnings, snap)
         return {"finished_at": stamp(self.now()), "started_at": stamp(started), "snapshot": snap[:8],
                 "snapshot_full": snap, "partial": partial, "warnings": len(warnings),
                 "dumps": [d["name"] for d in dumps], "files_new": summary.get("files_new"),
-                "bytes_added": summary.get("data_added"), "target": self.b["target"]}
+                "bytes_added": summary.get("data_added"), "target": self.b["target"],
+                **({"retention_skipped": skipped} if skipped else {})}
 
     def _mark_partial(self, snap: str, warnings: list[str]) -> str:
         """Tag a partial snapshot so retention counts it apart from the complete ones. `restic tag` rewrites the snapshot
@@ -586,14 +595,33 @@ class Engine:
             out = []
         return out if isinstance(out, list) else []
 
-    def _retention(self, warnings: list[str], new_id: str) -> None:
-        """Prune by the keep rules. Complete and partial snapshots are separate groups (`--group-by host,paths,tags`), so
-        partial runs, which are routine on live data, never push complete snapshots out and pruning never stops. A partial
-        snapshot older than the newest complete one is redundant and goes at once."""
+    def _retention(self, warnings: list[str], new_id: str) -> str:
+        """Prune by the keep rules and return "" , or the reason nothing was pruned. Complete and partial snapshots are
+        separate groups (`--group-by host,paths,tags`), so partial runs, which are routine on live data, never push complete
+        snapshots out and pruning never stops. A partial snapshot older than the newest complete one is redundant and goes.
+
+        A wrong clock makes every date untrustworthy: when any snapshot is dated after now (beyond a few minutes) or this
+        run's own snapshot is not the newest, NOTHING is forgotten (the keep rules would drop the new snapshot, or the good
+        old ones) and the run says so. After pruning, the run's own snapshot must still exist, or the run fails."""
         snaps = self._snapshots()
         now = self.now()
+        own = next((x for x in snaps if str(x.get("id")) == new_id), None)
+        if own is None:
+            raise EstateError("restic lists no snapshot with the id of the one this run wrote", EXIT_FAILED,
+                              "check the repository with `sk-estate backup --snapshots`")
+        ahead = [x for x in snaps if snap_time(x) > now + CLOCK_TOLERANCE]
+        behind = [x for x in snaps if snap_time(x) > snap_time(own)]
+        reason = ""
+        if ahead:
+            reason = (f"a snapshot is dated {snap_time(ahead[0]).strftime('%Y-%m-%d %H:%M')}Z, after now: the clock is wrong "
+                      "or was wrong")
+        elif behind:
+            reason = "this run's snapshot is not the newest one: the clock went backwards"
+        if reason:
+            warnings.append(f"old snapshots were not pruned: {reason}; set the clock right, then run the backup again")
+            return reason
         complete = [x for x in snaps if PARTIAL_TAG not in (x.get("tags") or [])]
-        past = [snap_time(x) for x in complete if snap_time(x) <= now]  # a snapshot from a clock that ran ahead supersedes nothing
+        past = [snap_time(x) for x in complete if snap_time(x) <= now]
         newest = max(past, default=None)
         stale = [str(x["id"]) for x in snaps if PARTIAL_TAG in (x.get("tags") or []) and newest is not None
                  and snap_time(x) < newest and str(x["id"]) != new_id]  # never the snapshot this run just wrote
@@ -610,7 +638,9 @@ class Engine:
         if not f.ok:
             warnings.append(f"old snapshots were not pruned (restic exit {f.rc}); the new snapshot is safe")
         elif new_id not in {str(x.get("id")) for x in self._snapshots()}:
-            warnings.append("retention removed the snapshot this run wrote (is the clock wrong?); check `sk-estate backup --snapshots`")
+            raise EstateError("retention removed the snapshot this run wrote", EXIT_FAILED,
+                              "check the clock and `sk-estate backup --snapshots`; the run is recorded as failed")
+        return ""
 
     def _tail(self, p) -> str:
         t = self.redact((p.err or p.out or "")).strip().splitlines()
@@ -618,6 +648,9 @@ class Engine:
 
     # --------------------------------------------------------------- check ----
     def latest_snapshot(self, snapshot: str | None = None) -> dict:
+        """The snapshot to check or restore, with `_why` saying how it was chosen: the one given, else the last successful
+        backup this tool recorded (if the repository still has it), else the newest dated no later than now. A snapshot
+        dated in the future (a clock that ran ahead) is never picked just for being the newest."""
         p = self.restic(["snapshots", "--json", "--tag", TAG, "--host", self.host], timeout=600)
         if not p.ok:
             raise self.repo_error(p, "cannot list snapshots")
@@ -630,10 +663,20 @@ class Engine:
             if len(hit) != 1:
                 raise EstateError(f"snapshot {snapshot!r} " + ("matches several" if hit else "is not in the repository"), EXIT_USAGE,
                                   "list them with `sk-estate backup --snapshots`")
-            return hit[0]
+            return dict(hit[0], _why="the snapshot you named")
         if not snaps:
             raise EstateError("the repository holds no sk-estate snapshot", EXIT_FAILED, "run `sk-estate backup` first")
-        return max(snaps, key=snap_time)
+        want = (read_record(self.instance).get("last_success") or {}).get("snapshot_full")
+        for s_ in snaps:
+            if want and str(s_.get("id")) == want:
+                return dict(s_, _why="the last successful backup")
+        now = self.now()
+        past = [s_ for s_ in snaps if snap_time(s_) <= now + CLOCK_TOLERANCE]
+        if past:
+            ahead = len(snaps) - len(past)
+            return dict(max(past, key=snap_time), _why="the newest snapshot dated no later than now"
+                        + (f" ({ahead} dated in the future were ignored: the clock is or was wrong)" if ahead else ""))
+        return dict(max(snaps, key=snap_time), _why="the newest snapshot (all are dated in the future: the clock is wrong)")
 
     def run_check(self, full: bool = False, deep: bool = False) -> Result:
         self.need_restic()
@@ -649,7 +692,8 @@ class Engine:
             rows.append(self._check_repo(full))
             snap = self.latest_snapshot()
             snap_id = str(snap["id"])
-            rows.append(CheckResult("backup.snapshot", PASS, "A snapshot exists", f"{snap_id[:8]} from {snap.get('time', '?')[:19]}Z"))
+            rows.append(CheckResult("backup.snapshot", PASS, "A snapshot exists",
+                                    f"{snap_id[:8]} from {snap.get('time', '?')[:19]}Z, chosen as {snap.get('_why', 'the newest')}"))
             if rows[0].status != FAIL:
                 scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
                 rows += self._check_restore(snap_id, scratch, full, deep)
@@ -830,7 +874,8 @@ class Engine:
             raise EstateError(f"restore failed (restic exit {p.rc})" + self._tail(p), EXIT_FAILED,
                               "the target directory was left as it is; remove it before trying again")
         inst = tgt / str(self.instance).lstrip("/")
-        lines = [f"restored snapshot {str(snap['id'])[:8]} into {tgt} and verified every file",
+        lines = [f"using snapshot {str(snap['id'])[:8]} from {str(snap.get('time', '?'))[:19]}Z: {snap.get('_why', '')}",
+                 f"restored snapshot {str(snap['id'])[:8]} into {tgt} and verified every file",
                  f"  instance directory: {inst}",
                  f"  /var/data:          {tgt / self.data_dir.lstrip('/')}",
                  f"  database dumps:     {inst / STAGING_REL / 'dumps'}",
