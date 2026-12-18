@@ -5,6 +5,15 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skhub: make Nextcloud and cron memory limits configurable
+
+- The Nextcloud and cron service memory limits and reservations can now be set
+  with `NEXTCLOUD_MEMORY_LIMIT`, `NEXTCLOUD_MEMORY_RESERVATION`,
+  `CRON_MEMORY_LIMIT` and `CRON_MEMORY_RESERVATION`. Defaults preserve the
+  existing compose render.
+- **Instance action**: none. Set the new values in the instance vault only if
+  the current memory allocations need adjustment.
+
 ### skhostfw: render the rules to a staging file, move it live only after the confirmed load
 
 - The play used to render the new ruleset straight to `/etc/skhostfw/skhostfw.nft`, before the
@@ -49,15 +58,6 @@ Each entry says what an instance must do, if anything.
   that a host whose rollback service started before the cancel now fails instead of passing. Only
   a run that passes `skhostfw_partial_ok=true` behaves differently: `--tags units` without
   `config` now stops with a message, and `--tags post-deploy` alone no longer runs the table check.
-
-### skhub: make Nextcloud and cron memory limits configurable
-
-- The Nextcloud and cron service memory limits and reservations can now be set
-  with `NEXTCLOUD_MEMORY_LIMIT`, `NEXTCLOUD_MEMORY_RESERVATION`,
-  `CRON_MEMORY_LIMIT` and `CRON_MEMORY_RESERVATION`. Defaults preserve the
-  existing compose render.
-- **Instance action**: none. Set the new values in the instance vault only if
-  the current memory allocations need adjustment.
 
 ### skhub: add optional PHP-FPM web mode
 
