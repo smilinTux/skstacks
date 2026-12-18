@@ -30,9 +30,14 @@ Be honest with yourself about these:
   keeps its data elsewhere: move that data under `/var/data/<name>/` or back it up yourself. (A container
   app's volumes already live under `/var/data/<name>/`.)
 - The live data files of a database you listed. A listed database comes back from its dump only. Give each
-  entry its `data_dir` (the host directory of its data volume, under `/var/data`) so those files are left
-  out of the snapshot: copied while the database writes, they are torn and useless, and they double the size.
-  A run warns when a listed database has no `data_dir`.
+  entry its `data_dir`: the database's own data directory on the host, at least two levels under `/var/data`
+  (for example `/var/data/shop/postgres`, the directory that holds `PG_VERSION`, or the one above it that
+  holds `18/docker/PG_VERSION`). Those files are left out of the snapshot: copied while the database writes,
+  they are torn and useless, and they double the size. Everything in `data_dir` is left out, so it must not be
+  a whole app volume (the app's uploads would vanish from the backup) and must not hold anything but the
+  database. The tool refuses a `data_dir` that is `/var/data`, an app volume, the instance directory or has
+  a wildcard, and a run refuses one that holds no `PG_VERSION` within two levels (a failed attempt, nothing
+  snapshotted). A run warns when a listed database has no `data_dir`.
 - Databases you did not list. Only Postgres has a built-in dump; for another database, have the app write
   a dump file under `/var/data/<name>/` on a schedule and it is picked up as a file.
 - A database file that is not Postgres (SQLite and similar) is copied while the app may be writing it. Stop
@@ -46,9 +51,13 @@ Be honest with yourself about these:
 1. A target. Pick one:
    - **A local directory** (`target: local`): an external disk, a mounted network share. A directory on the
      same disk as `/var/data` protects you from a mistake (a deleted volume, a bad upgrade), not from losing
-     the disk. `doctor` says so when it sees the same disk. A path on the same disk as `/` is refused
-     (`--setup` and every run) unless you set `allow_same_disk: true`: an external disk that is not mounted
-     looks exactly like that, and the backup would silently fill the machine it protects.
+     the disk. `doctor` says so when it sees the same filesystem. A path on the same filesystem as `/`,
+     `/var/data` or the instance directory is refused (`--setup` and every run) unless you set
+     `allow_same_disk: true`: an external disk that is not mounted looks exactly like that, and the backup
+     would silently fill the machine it protects. Also set `mountpoint: /mnt/backup-disk`: the path must be
+     under it and the run refuses while it is not mounted. (The check compares filesystems, so a second
+     partition of the same disk, or a ZFS dataset or btrfs subvolume of it, counts as a different one;
+     `mountpoint` is the sure way to name the disk you mean.)
    - **An S3 bucket** (`target: s3`): create a bucket and an access key that may read and write only that
      bucket. A bucket is off the machine, so it can survive losing the machine (only the local-directory
      path and the restore check are proven in the lab; see "Limits").
@@ -77,7 +86,8 @@ or, for a directory:
 backup:
   enabled: true
   target: local
-  path: /mnt/backup-disk/estate    # a mounted disk; on the root disk you must also set allow_same_disk: true
+  path: /mnt/backup-disk/estate    # a mounted disk; on the root filesystem you must set allow_same_disk: true
+  mountpoint: /mnt/backup-disk     # refuse to run while this is not mounted
 ```
 
 Store the credentials. They go in a root-only file for one command, never on a command line. For S3, type
@@ -152,6 +162,7 @@ the running database uses, loads the dump with `pg_restore` and counts the table
 network, its data lives in a RAM-only filesystem capped at `backup.deep_tmpfs_mb` (default 1024 MB; the row
 is skipped when the machine has less than twice that free), and it is removed with its volumes when the
 check ends. A database larger than the cap fails the row and says so: raise `deep_tmpfs_mb` if you have the memory.
+A killed `--deep` run can leave its throwaway container running; the next `--check --deep` removes it first.
 Exit 0 means every row passed; 1 means one failed and the output says which. Run `--check` after setup, after
 any change to the target, and about once a month.
 
@@ -222,8 +233,11 @@ On a new machine with the same name for the instance directory:
   of a run and are removed afterwards. The repository itself is encrypted; the S3 provider sees only ciphertext.
 - A file that changes while it is read can be inconsistent in the snapshot. That is why databases are dumped
   and why a SQLite file needs a quiet moment. Files restic cannot read are listed as warnings and the run is
-  marked partial (`doctor` warns). A partial run does not prune old snapshots, so a stretch of partial runs
-  cannot push good snapshots out of the retention counts; fix the unreadable file.
+  marked partial (`doctor` warns, and says so when it is the last three or more runs in a row). Partial
+  snapshots are tagged and counted apart from complete ones, so a stretch of partial runs cannot push complete
+  snapshots out of the retention counts, and pruning never stops; a partial snapshot older than the newest
+  complete one is removed. Fix or exclude the file that cannot be read (a file that vanishes while it is read,
+  such as a temporary file, can be excluded with `backup.exclude`).
 - The systemd timer runs `sk-estate backup` as root with a random delay of up to 30 minutes and
   `Persistent=true`, so a missed run happens at the next boot.
 - Only Postgres is dumped by the tool. MySQL and others: have the app write a dump file under `/var/data`.
@@ -237,8 +251,8 @@ On a new machine with the same name for the instance directory:
 |---|---|
 | 0 | done; `--check`: every row passed |
 | 1 | a dump, the snapshot or a check row failed; the output names it |
-| 64 | backups not configured in `estate.yml`, a flag that does not fit the mode, a restore target inside live data or a symbolic link |
-| 65 | bad credentials file or vault, a changed repository password, a `backup:` section that is invalid, a local target on the disk of `/` |
+| 64 | backups not configured in `estate.yml`, a flag that does not fit the mode, a restore target inside live data (a second mount of it counts) or a symbolic link |
+| 65 | bad credentials file or vault, a changed repository password, a `backup:` section that is invalid, a local target on the same filesystem as `/`, `/var/data` or the instance (or its `mountpoint` not mounted), a `data_dir` that is wrong |
 | 69 | restic is not installed |
 | 75 | another sk-estate run holds a lock (try again) |
 | 77 / 78 | not root / no instance, as for every command |

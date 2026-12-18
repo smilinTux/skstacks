@@ -410,8 +410,11 @@ With no mode flag it takes a backup: a fresh `pg_dump` of the SSO database and o
 `backup.databases`, then one restic snapshot of the instance directory (without `framework/` and the controller
 venv), `/var/data` (without the SSO's live database directories and each listed database's `data_dir`) and the
 vault password file, then it prunes old
-snapshots (`backup.keep`, default 7 daily, 4 weekly, 6 monthly; a partial snapshot prunes nothing). It stops before
-the snapshot when a dump fails, and refuses a local target on the disk of `/` unless `backup.allow_same_disk` is true.
+snapshots (`backup.keep`, default 7 daily, 4 weekly, 6 monthly; partial snapshots are tagged and counted apart, so they never
+push complete ones out). It stops before the snapshot when a dump fails, refuses a `backup.databases[].data_dir`
+that is not a database's own directory (at least two levels under `/var/data`, holding `PG_VERSION`), and refuses a
+local target on the same filesystem as `/`, `/var/data` or the instance unless `backup.allow_same_disk` is true
+(`backup.mountpoint` makes it refuse while the disk is not mounted).
 
 The target is `backup:` in `estate.yml`, a local `path` or an S3-compatible `s3` bucket; an estate without that
 section is unchanged and `backup` exits 64. The restic password and the S3 keys live in `backup.vault.yml` in the
@@ -422,7 +425,8 @@ in every output. `--setup` stores them (from a root-only `--credentials-file`, o
 snapshot into a scratch directory with `--verify`, dump checksums against the manifest; `--full` reads and
 restores everything, `--deep` loads each dump into a throwaway Postgres container with no network, its data in a
 RAM-only filesystem capped at `backup.deep_tmpfs_mb`, removed with its volumes). `--restore-to` restores into an
-empty directory, never over live data (a symbolic link as the target, or a path through one into live data, is refused). `--reveal-key` prints the repository password on a terminal only (exit 64
+empty directory, never over live data (a symbolic link as the target, a path through one into live data, or a second
+mount of the live data is refused). `--reveal-key` prints the repository password on a terminal only (exit 64
 with `--json` or off a terminal). `--status` is offline. The modes are mutually exclusive.
 
 `doctor` gains the row `backups.last` (the age of the newest backup and of the last restore check) only when

@@ -64,7 +64,8 @@ overrides: {}                       # advanced: non-secret role keys merged last
 #   enabled: true
 #   target: local                   # local | s3
 #   path: /mnt/backup-disk/estate   # target local: an absolute directory, not under /var/data
-#   allow_same_disk: false          # true accepts a path on the disk of / (protects against mistakes, not a dead disk)
+#   mountpoint: /mnt/backup-disk    # the mount path must be under; the run refuses while it is not mounted
+#   allow_same_disk: false          # true accepts a path on the filesystem of / (protects against mistakes, not a dead disk)
 #   s3:                             # target s3
 #     endpoint: https://s3.example.com   # empty: AWS
 #     bucket: example-estate-backups
@@ -75,5 +76,5 @@ overrides: {}                       # advanced: non-secret role keys merged last
 #   deep_tmpfs_mb: 1024             # RAM the `backup --check --deep` throwaway database may use
 #   timer: {enabled: false, on_calendar: "*-*-* 03:30:00"}   # true installs a systemd timer
 #   databases: []                   # more Postgres databases: [{name: shop, kind: postgres, service: shop_db, database: shop, user: shop, data_dir: /var/data/shop/postgres}]
-#                                   # data_dir: the database's data directory on the host; it stays out of the snapshot (the dump replaces it)
+#                                   # data_dir: the database's own data directory (two levels under /var/data, holds PG_VERSION); it stays out of the snapshot
 #   exclude: []                     # extra restic exclude patterns (absolute paths or globs)
