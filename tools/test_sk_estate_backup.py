@@ -859,7 +859,7 @@ def test_a_data_dir_that_would_drop_more_than_the_database_is_refused(world, wha
 def test_the_starters_whole_app_volume_is_refused_and_names_the_postgres_directory(world):
     """/var/data/skapp-<env>/<name>: postgres/ next to uploads/. The depth is right, the directory is not."""
     live = _shop_pg(world, "pgdata")
-    _refused_data_dir(world, str(live.parent), f"data_dir: {live / 'pgdata'}")
+    _refused_data_dir(world, str(live.parent), f"the Postgres data is in {live / 'pgdata'}")
 
 
 @needs_restic
@@ -873,7 +873,8 @@ def test_the_env_directory_and_the_runtime_layout_are_refused_too(world):
     (rt / "redis" / "dump.rdb").write_bytes(b"redis")
     with pytest.raises(EstateError) as e:
         world.engine_with(data_dir=str(rt)).run_backup()
-    assert e.value.code == 65 and f"data_dir: {rt / 'postgres'}" in str(e.value)
+    assert e.value.code == 65 and f"the Postgres data is in {rt / 'postgres'}" in str(e.value)
+    assert f"data_dir: {rt / 'postgres'}" in e.value.next_action  # the path to copy
 
 
 @needs_restic
@@ -892,10 +893,10 @@ def test_a_data_dir_that_does_not_exist_is_refused(world):
 @needs_restic
 def test_a_postgres_directory_far_below_is_refused_and_named(world):
     d = world.data / APP / "shop" / "postgres"
-    deep = d / "a" / "b" / "c" / "d" / "e"
+    deep = d / "a" / "b" / "c" / "d"
     deep.mkdir(parents=True)
     (deep / "PG_VERSION").write_text("16\n")
-    _refused_data_dir(world, str(d), "Postgres data is in")
+    _refused_data_dir(world, str(d), "the Postgres data is in")
 
 
 @needs_restic
