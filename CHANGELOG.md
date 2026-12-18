@@ -46,7 +46,8 @@ Each entry says what an instance must do, if anything.
   `172.16.0.0/16` block. A private client network that overlaps any of them is refused. An operator on a
   `10.x` LAN who moved the Swarm pool (`swarm.default_addr_pool`) can now list that LAN, and the moved
   pool itself, and any network that really exists inside the old `10/8`, is refused. When Docker's
-  ranges cannot be read completely (a manager that is unreachable or exits non-zero, any of the three
+  ranges cannot be read completely (a manager that is unreachable or exits non-zero, a manager that Docker
+  lists (`docker node ls`) but the inventory group does not, any of the three
   base networks missing, a network that cannot be inspected, a count that does not match) the fixed
   list applies exactly as before and the play warns.
   The probe task runs in `--check` mode too (`check_mode: false`; it only reads). `sk-estate` checks the

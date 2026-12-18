@@ -124,7 +124,7 @@ The estate's own settings can tighten what a file asks for, without the file cha
   `192.168.0.0/16` is refused only when one of those really overlaps it. An operator on a `10.x` LAN
   who moved the Swarm pool (`swarm.default_addr_pool`, for example to `172.30.0.0/16`) can list that
   LAN, and the moved pool itself is refused. If the ranges cannot be read completely (a manager is
-  unreachable or exits non-zero, Docker does not answer, a base network is missing, the output is not
+  unreachable or exits non-zero, a manager Docker lists is missing from the inventory group, Docker does not answer, a base network is missing, the output is not
   understood) the old fixed list applies (`10.0.0.0/8` and `172.16.0.0/12`) and the play warns that it
   did. The check runs at `skapp` deploy time: a network with an explicit subnet created later inside a
   listed range is only caught at the next `skapp` deploy.
