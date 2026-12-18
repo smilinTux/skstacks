@@ -454,6 +454,7 @@ def test_deep_check_loads_the_dump_into_a_throwaway_database(world):
             return Proc(0, "42\n")
         if argv[:2] == ["docker", "run"]:
             assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+            assert argv[argv.index("--tmpfs") + 1] == "/var/lib/postgresql"  # the 18+ images refuse a mount at .../data
             return Proc(0, "cid\n")
         return base_handler(argv)
 
@@ -636,3 +637,27 @@ def test_an_unreachable_repository_is_a_recorded_failed_attempt(world):
         world.engine().run_backup()
     rec = backup.read_record(world.inst)
     assert rec["last_attempt"]["ok"] is False and rec["last_success"]["snapshot"]
+
+
+@needs_restic
+def test_deep_check_says_why_when_the_throwaway_database_exits(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    base_handler = world.handler
+
+    def handler(argv):
+        if argv[:2] == ["docker", "run"]:
+            return Proc(0, "cid\n")
+        if argv[:2] == ["docker", "exec"] and "pg_isready" in argv:
+            return Proc(1, "", "container is not running")
+        if argv[:2] == ["docker", "ps"] and any(a.startswith("name=sk-estate-restorecheck") for a in argv):
+            return Proc(0, "")  # it already exited
+        if argv[:2] == ["docker", "logs"]:
+            return Proc(0, "", "Error: in 18+, these Docker images are configured to store database data in a subdirectory")
+        return base_handler(argv)
+
+    world.handler = handler
+    res = world.engine().run_check(deep=True)
+    deep = [c for c in res.checks if c["id"] == "backup.deep.sso"][0]
+    assert not res.ok and deep["status"] == "fail" and "exited at start" in deep["title"] and "18+" in deep["detail"]
+    assert any(a[:3] == ["docker", "rm", "-f"] for a in world.argv)

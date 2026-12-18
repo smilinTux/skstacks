@@ -558,8 +558,9 @@ class Engine:
         cname = f"sk-estate-restorecheck-{_secrets.token_hex(4)}"
         rid = f"backup.deep.{name}"
         try:
-            run = self.runner.run(["docker", "run", "-d", "--rm", "--name", cname, "--network", "none", "--tmpfs",
-                                   "/var/lib/postgresql/data", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", image], timeout=300)
+            # one tmpfs at /var/lib/postgresql: the 18+ images refuse a mount at .../data, older ones keep PGDATA below it
+            run = self.runner.run(["docker", "run", "-d", "--name", cname, "--network", "none", "--tmpfs",
+                                   "/var/lib/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", image], timeout=300)
             if not run.ok:
                 return CheckResult(rid, FAIL, f"{name}: the throwaway database did not start", self._tail(run).lstrip(": "))
             deadline = self.now().timestamp() + WAIT_PG_SECONDS
@@ -568,6 +569,9 @@ class Engine:
                 if self.runner.run(["docker", "exec", cname, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"], timeout=30).ok:
                     ready = True
                     break
+                if not self.runner.run(["docker", "ps", "-q", "--filter", f"name={cname}"], timeout=30).out.strip():
+                    logs = self.runner.run(["docker", "logs", "--tail", "3", cname], timeout=30)  # it exited: say why now
+                    return CheckResult(rid, FAIL, f"{name}: the throwaway database exited at start", self._tail(logs).lstrip(": "))
                 if self.now().timestamp() >= deadline:
                     break
                 self.sleep(2)
