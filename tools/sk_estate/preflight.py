@@ -592,7 +592,9 @@ def check_apps_private(ctx: Context) -> CheckResult:
     bad, problems = [], []
     for a in apps:
         vis = a.get("visibility", "sso")
-        _, err = schema.effective_visibility(vis, s["profile"] == "tailnet", cidrs)
+        # the same call `up` makes (steps.base.load_apps), with the Swarm pool the estate will have
+        _, err = framework_mod.effective_visibility(schema, vis, s["profile"] == "tailnet", cidrs,
+                                                    s["swarm"]["default_addr_pool"])
         if err:
             bad.append(str(a.get("name")))
             problems.append(f"apps/{a.get('name')}.yml: {settings_mod.private_app_hint(s, err, vis)}")

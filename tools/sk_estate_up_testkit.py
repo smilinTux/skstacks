@@ -74,6 +74,11 @@ class FakeWorld(Runner):
     stacks: set = field(default_factory=set)
     nft_loaded: bool = False
     nft_matches_file: bool = True
+    nft_version: str = "nftables v1.0.9 (Old Doris #5)"
+    nft_reload_resets: bool = True                  # the skhostfw play reloads the table from the rule file (drops a hand edit)
+    nft_live_extra: str = ""                        # appended to the live table listing (a hand edit of the firewall)
+    service_inspect_error: str = ""                 # stderr of `docker service inspect <missing>` (default: "no such service")
+    service_inspect_error_until_swarm: bool = False  # the error holds only until the Swarm exists (a daemon not started yet)
     tailnet_login_needed: bool = False
     tailnet_ip: str = "198.51.100.77"
     # --- programmable behaviour
@@ -169,7 +174,9 @@ class FakeWorld(Runner):
         if exe == "ansible-inventory":
             return Proc(0, json.dumps({"_meta": {"hostvars": {}}}))
         if exe == "nft":
-            return Proc(0 if self.nft_loaded else 1, "table inet skhostfw {}\n" if self.nft_loaded else "")
+            if a[1:] == ["--version"]:
+                return Proc(0, self.nft_version + "\n")
+            return Proc(0 if self.nft_loaded else 1, ("table inet skhostfw {}\n" + self.nft_live_extra) if self.nft_loaded else "")
         if exe == "unshare":
             if a[2:] == ["true"]:
                 return {"missing": Proc(127, "", "unshare: not found"), "denied": Proc(1, "", "Operation not permitted")}.get(
@@ -236,7 +243,11 @@ class FakeWorld(Runner):
             return Proc(0, "".join(f"{n} {self.images.get(n, 'registry.example/img:1.2.3@sha256:' + 'b' * 64)}\n"
                                    for n in names if n in self.services))
         if sub == "service" and a[2] == "inspect":
-            return Proc(0 if a[3] in self.services else 1, "[]" if a[3] in self.services else "", "")
+            if a[3] in self.services:
+                return Proc(0, "[]", "")
+            # what the docker CLI prints for a service that does not exist, or what a test sets instead
+            broken = self.service_inspect_error and not (self.service_inspect_error_until_swarm and self.swarm == "active")
+            return Proc(1, "[]", self.service_inspect_error if broken else f"Status: Error: no such service: {a[3]}, Code: 1")
         if sub == "service" and a[2] == "ls":
             return Proc(0, "".join(f"{n} {r}/{w}\n" for n, (r, w) in sorted(self.services.items())))
         if sub == "stack" and a[2] == "ls":
@@ -324,6 +335,8 @@ class FakeWorld(Runner):
                 {"backend_state": "Running", "ipv4": self.tailnet_ip, "ipv6": "", "login_server": ""}))
         if role == "skhostfw":
             self.nft_loaded = True
+            if self.nft_reload_resets:
+                self.nft_live_extra = ""
             self._write("/etc/skhostfw/skhostfw.nft", "table inet skhostfw\n")
         if role == "skfence":
             self.services["skfence-prod_traefik"] = (1, 1)

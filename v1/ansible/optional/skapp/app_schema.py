@@ -27,9 +27,13 @@ Public functions:
   readable lines; an empty list means valid. ``stem`` is the file name without ``.yml``.
 * ``warnings(data) -> list[str]``: things that are allowed but worth saying (no image
   digest, a field that does nothing for ``kind: host``).
-* ``effective_visibility(visibility, tailnet_only, private_cidrs) -> (effective, error)``:
+* ``effective_visibility(visibility, tailnet_only, private_cidrs, docker_nets=None) -> (effective, error)``:
   the visibility the edge actually enforces, decided from the estate's own settings so
-  the app file never changes. Exactly one of the two results is ``None``.
+  the app file never changes. Exactly one of the two results is ``None``. ``docker_nets`` is
+  the list of address ranges Docker really uses on the host (see ``docker_nets_from_probe``
+  and ``planned_docker_nets``); ``None`` means unknown and keeps the fixed 10/8 + 172.16/12 list.
+* ``docker_nets_from_probe(text)`` / ``planned_docker_nets(swarm_pool)``: those ranges, read
+  from what the deploy play collected on the manager, or planned from estate settings.
 
 Secret VALUES never pass through here: the file only names its secrets.
 """
@@ -74,10 +78,50 @@ FRAMEWORK_PORTS = (2375, 2376, 2377, 4789, 7946, 8082, 9100)
 # Names no app may take: they are the framework's own hostnames and roles.
 RESERVED_NAMES = ("sso", "traefik", "www", "capauth")
 
-# Client ranges a private rule may never include: the Swarm and Docker address pools (tunnel
-# visitors reach Traefik from the connector's overlay address), loopback and link-local.
+# Client ranges a private rule may never include, whatever Docker says: loopback and link-local.
+ALWAYS_UNSAFE_CLIENT_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10"))
+
+# When the real Docker ranges are not known (no probe, an unreadable probe, an older caller), the
+# Swarm and Docker address pools are assumed to be where they have always been: all of 10/8 (Swarm's
+# default pool) and 172.16/12 (the framework's overlay block and Docker's bridge pools). Tunnel
+# visitors reach Traefik from the connector's overlay address, so these must never be client ranges.
 UNSAFE_CLIENT_NETS = tuple(ipaddress.ip_network(n) for n in (
-    "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fe80::/10"))
+    "10.0.0.0/8", "172.16.0.0/12")) + ALWAYS_UNSAFE_CLIENT_NETS
+
+# What the framework itself puts on a host (the overlay registry, v1/ansible/shared/networks, lives
+# in this block), Swarm's pool when none is configured, and the 172.17 to 172.31 pools Docker draws
+# bridge networks from when the daemon has no `default-address-pools` of its own (these were
+# refused before as part of 172.16/12, so keeping them is no change). Docker's last built-in pool,
+# 192.168.0.0/16, is NOT assumed: Docker only reaches it after the fifteen 172 blocks are used and it
+# never hands out a range that overlaps a route on the host, so a home LAN on 192.168.x is safe. A
+# real network on 192.168 is still found by the full network read (see docker_nets_from_probe).
+FRAMEWORK_OVERLAY_BLOCK = "172.16.0.0/16"
+SWARM_DEFAULT_POOL = "10.0.0.0/8"
+DOCKER_LOCAL_DEFAULT_POOLS = tuple(f"172.{n}.0.0/16" for n in range(17, 32))
+
+# IPv6 ranges that embed an IPv4 address. Only ::ffff:0:0/96 is a proven bypass: Traefik's ClientIP
+# rule uses Go's net.ParseCIDR and IPNet.Contains, which turn ::ffff:0:0/96 into 0.0.0.0/0 for IPv4
+# clients (and ::ffff:10.0.0.0/104 into 10.0.0.0/8), so such an entry admits every IPv4 client. The
+# other ranges (IPv4-compatible, NAT64, 6to4, Teredo) are not matched as IPv4 by Go; they are refused
+# as a precaution, because they all stand for IPv4 hosts and a typo or a future matcher change must
+# not turn a private app public. List the IPv4 network itself.
+IPV4_EMBEDDING_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "::ffff:0:0/96",       # IPv4-mapped
+    "::ffff:0:0:0/96",     # IPv4-translated (SIIT)
+    "::/96",               # IPv4-compatible (deprecated)
+    "64:ff9b::/96",        # NAT64
+    "64:ff9b:1::/48",      # local-use NAT64
+    "2002::/16",           # 6to4
+    "2001::/32"))          # Teredo
+
+# A private rule admits a client network, so a prefix that is neither private-use space nor narrow
+# is refused: a "private" app must not be open to a large part of the internet. Private-use
+# space (RFC 1918, CGNAT 100.64/10 where Tailscale lives, ULA fc00::/7) is judged by the overlap
+# rules above, not by its size. Public prefixes must be at least /16 (IPv4) or /48 (IPv6).
+PRIVATE_USE_BLOCKS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
+MIN_PUBLIC_PREFIX = {4: 16, 6: 48}
 
 # Defaults (kept next to the rules so the play and the docs have one place to look).
 DEFAULT_RESOURCES = {"cpus": "0.50", "memory": "512M"}
@@ -336,13 +380,51 @@ def warnings(data) -> list:
     return out
 
 
-def effective_visibility(visibility, tailnet_only, private_cidrs):
+def _live_nets(docker_nets):
+    """``docker_nets`` as networks, or ``None`` when it is not a usable list (unknown ranges)."""
+    if docker_nets is None or isinstance(docker_nets, (str, bytes)):
+        return None
+    out = []
+    for raw in docker_nets:
+        try:
+            out.append(ipaddress.ip_network(str(raw), strict=False))
+        except ValueError:
+            return None
+    return out
+
+
+def _unsafe_nets(docker_nets):
+    """The ranges a private rule may not include: the real Docker ranges plus the framework block
+    when they are known, the fixed 10/8 + 172.16/12 list when they are not. Loopback and
+    link-local are always in."""
+    live = _live_nets(docker_nets)
+    if live is None:
+        return UNSAFE_CLIENT_NETS, False
+    return tuple(live) + (ipaddress.ip_network(FRAMEWORK_OVERLAY_BLOCK),) + ALWAYS_UNSAFE_CLIENT_NETS, True
+
+
+def _broad_public_prefix(net) -> str | None:
+    """A reason when ``net`` is public space broader than the floor, else ``None``."""
+    if any(net.version == blk.version and net.subnet_of(blk) for blk in PRIVATE_USE_BLOCKS):
+        return None
+    floor = MIN_PUBLIC_PREFIX[net.version]
+    if net.prefixlen < floor:
+        return f"is a public range broader than /{floor}"
+    return None
+
+
+def effective_visibility(visibility, tailnet_only, private_cidrs, docker_nets=None):
     """The visibility the edge enforces: ``(effective, None)`` or ``(None, error)``.
 
     * ``tailnet_only`` true: ``sso`` becomes ``private-sso``, ``private`` and
       ``private-sso`` stay, ``public`` is refused.
     * no private client CIDRs: ``private`` and ``private-sso`` are refused (no peer could
       ever match the rule).
+    * a client network is refused when it matches every address, overlaps loopback or
+      link-local, overlaps a range Docker or the framework uses, or is public space broader
+      than /16 (IPv4) or /48 (IPv6). ``docker_nets`` lists the Docker ranges (Swarm pool,
+      ingress, docker_gwbridge, bridge, daemon pools); ``None`` means they are unknown and the
+      fixed 10.0.0.0/8 + 172.16.0.0/12 list applies, as before.
     """
     if visibility not in VISIBILITIES:
         return None, "visibility: must be one of " + ", ".join(VISIBILITIES)
@@ -358,6 +440,7 @@ def effective_visibility(visibility, tailnet_only, private_cidrs):
         if not cidrs:
             return None, (f"visibility {visibility} needs skapp.PRIVATE_CLIENT_CIDRS, which is empty "
                           "(this estate has no private network)")
+        unsafe, live = _unsafe_nets(docker_nets)
         for cidr in cidrs:
             try:
                 net = ipaddress.ip_network(str(cidr), strict=False)
@@ -365,12 +448,177 @@ def effective_visibility(visibility, tailnet_only, private_cidrs):
                 return None, f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} is not a network"
             if net.prefixlen == 0:
                 return None, f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} matches every address, a private app would be public"
-            for bad in UNSAFE_CLIENT_NETS:
+            for emb in IPV4_EMBEDDING_NETS:
+                if net.version == 6 and net.overlaps(emb):
+                    return None, (f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} overlaps {emb}, an IPv6 range that embeds IPv4 "
+                                  "addresses (IPv4-mapped, IPv4-compatible, NAT64, 6to4, Teredo). The IPv4-mapped range "
+                                  "::ffff:0:0/96 is matched by the edge as IPv4 (as every IPv4 client) and would make a private "
+                                  "app public; the others are refused as a precaution. List the IPv4 network itself")
+            for bad in unsafe:
                 if net.version == bad.version and net.overlaps(bad):
-                    return None, (f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} overlaps {bad}, where the tunnel "
-                                  "connector, Docker networks and the node itself live: a request from there "
-                                  "would pass the private rule")
+                    where = ("an address range Docker or the framework uses (or, before Docker is installed, will use) "
+                             "on this host: the Swarm pool, Docker's own networks or the framework's overlay block" if live
+                             else "where the tunnel connector, Docker networks and the node itself live")
+                    return None, (f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} overlaps {bad}, {where}: a request from "
+                                  "there would pass the private rule")
+            broad = _broad_public_prefix(net)
+            if broad:
+                return None, (f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} {broad}, a private app would be open to a "
+                              "large part of the internet; list the narrower networks your clients come from")
     return effective, None
+
+
+def planned_docker_nets(swarm_pool="") -> list[str]:
+    """The Docker ranges to assume before Docker has been asked: the framework's overlay block,
+    the Swarm pool (``swarm_pool``, or Swarm's default) and the pools Docker draws bridge
+    networks from when the daemon has none of its own. For sk-estate, which validates app files
+    before it has installed Docker."""
+    return [FRAMEWORK_OVERLAY_BLOCK, swarm_pool or SWARM_DEFAULT_POOL, *DOCKER_LOCAL_DEFAULT_POOLS]
+
+
+PROBE_NETWORK_KEYS = ("network.ingress", "network.docker_gwbridge", "network.bridge")
+
+
+MANAGER_SEPARATOR = "=== manager ==="
+
+
+def docker_nets_from_probe(text) -> list[str] | None:
+    """The Docker ranges named by the probes of every manager, or ``None`` (unknown, the caller keeps
+    the fixed list) when any of them is missing or unreadable.
+
+    Traefik can run on any manager and a local bridge or the daemon's pools exist only on their own
+    node, so the deploy play reads each manager and joins the outputs: an optional header
+    ``managers_expected=N``, then one section per manager, separated by a line ``=== manager ===``.
+    The result is the union of the sections. A section that is empty (a manager that was unreachable
+    or exited non-zero) or unreadable, or a section count that differs from the header, makes the
+    whole text unknown; so does a section whose ``managers_actual`` (the managers Docker lists) is not
+    the number of sections. Without the header and the separator the text is one manager's probe (see
+    ``_probe_nets``). Worker nodes are not read: Traefik never runs on one."""
+    body, expected = [], None
+    for line in str(text or "").splitlines():
+        if line.startswith("managers_expected="):
+            try:
+                expected = int(line.partition("=")[2].strip())
+            except ValueError:
+                return None
+            continue
+        body.append(line)
+    sections, current = [], []
+    for line in body:
+        if line.strip() == MANAGER_SEPARATOR:
+            sections.append("\n".join(current))
+            current = []
+        else:
+            current.append(line)
+    sections.append("\n".join(current))
+    if expected is not None and (expected < 1 or expected != len(sections)):
+        return None
+    if expected is not None:
+        # The count above comes from the list the play looped over. Each section also carries what
+        # Docker itself says (``docker node ls``), so a manager that is missing from the inventory
+        # group (promoted since, or a fallback to one host) makes the probe unknown too.
+        for section in sections:
+            actual = [ln.partition("=")[2].strip() for ln in section.splitlines() if ln.startswith("managers_actual=")]
+            if len(actual) != 1 or not actual[0].isdigit() or int(actual[0]) != len(sections):
+                return None
+    nets: list[str] = []
+    for section in sections:
+        got = _probe_nets(section)
+        if got is None:
+            return None
+        nets += got
+    return list(dict.fromkeys(nets))
+
+
+def _probe_nets(text) -> list[str] | None:
+    """The Docker ranges named by ONE manager's probe, or ``None`` when
+    the probe is missing or unreadable (the caller then keeps the fixed list).
+
+    The probe is ``key=JSON`` lines, and every key below must be present for it to count as
+    known: ``swarm_state`` (a word), ``swarm_pool`` (the Swarm's ``DefaultAddrPool`` list or
+    null), ``daemon_pools`` (``docker info``'s ``DefaultAddressPools``, a list of
+    ``{"Base", "Size"}`` or null), ``network.ingress``, ``network.docker_gwbridge`` and
+    ``network.bridge`` (that network's ``IPAM.Config``, a list of ``{"Subnet"}`` or null), and
+    ``networks_listed`` (how many networks Docker has) with exactly that many ``network_all``
+    lines, the ``IPAM.Config`` of EVERY network on the manager (a per-app network Traefik joined,
+    an overlay of another stack, a compose bridge); a line that says ``unreadable`` makes the
+    whole probe unknown.
+    The result is the Swarm pool (Swarm's default 10.0.0.0/8 when it has no configured pool), the
+    daemon's pools (the 172.17 to 172.31 bridge pools when it has none) and the real subnet of
+    every network. It is read-only data: no value in it is a secret."""
+    lines: dict = {}
+    all_networks: list[str] = []
+    for line in str(text or "").splitlines():
+        key, sep, value = line.partition("=")
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "network_all":
+            all_networks.append(value)
+        else:
+            lines[key] = value
+
+    def parse(value):
+        return None if value in ("", "null", "<nil>", "<no value>") else json.loads(value)
+
+    def load(key):
+        if key not in lines:
+            raise ValueError(key)
+        return parse(lines[key])
+
+    def subnets(cfg) -> list[str]:
+        out = []
+        for entry in cfg or []:
+            if entry.get("Subnet"):
+                out.append(str(entry["Subnet"]))
+        return out
+
+    nets: list[str] = []
+    try:
+        if not lines.get("swarm_state"):
+            return None
+        pool = load("swarm_pool")
+        if isinstance(pool, list) and pool:
+            nets += [str(p) for p in pool]
+        elif pool is None or pool == []:
+            nets.append(SWARM_DEFAULT_POOL)
+        else:
+            return None
+        daemon = load("daemon_pools")
+        if isinstance(daemon, list) and daemon:
+            nets += [str(p["Base"]) for p in daemon]
+        elif daemon is None or daemon == []:
+            nets += list(DOCKER_LOCAL_DEFAULT_POOLS)
+        else:
+            return None
+        for key in PROBE_NETWORK_KEYS:
+            nets += subnets(load(key))      # a missing key raises: the probe did not run to the end
+        listed = int(lines["networks_listed"])
+        if listed < 1 or listed != len(all_networks) or any(v == "unreadable" for v in all_networks):
+            return None
+        for value in all_networks:
+            nets += subnets(parse(value))
+        for raw in nets:
+            ipaddress.ip_network(raw, strict=False)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return list(dict.fromkeys(nets))
+
+
+def _declared_nets(app_subnets, registry_path) -> list[str]:
+    """Networks the framework or the estate declares whether or not Docker has created them yet:
+    every ``skapp.APP_SUBNETS`` value (a per-app edge network Traefik joins, any RFC 1918 /16 to
+    /24) and the subnets in the framework's overlay registry."""
+    out = []
+    if isinstance(app_subnets, dict):
+        for val in app_subnets.values():
+            try:
+                out.append(str(ipaddress.ip_network(str(val), strict=False)))
+            except ValueError:
+                continue
+    if registry_path:
+        out += registry_subnets(registry_path)
+    return out
 
 
 def fqdn(label, env, cloudflared, domain, cluster=None) -> str:
@@ -451,6 +699,9 @@ def main(argv=None) -> int:
     parser.add_argument("app_file")
     parser.add_argument("--tailnet-only", default="false")
     parser.add_argument("--private-cidrs", default="[]", help="JSON list of private client CIDRs")
+    parser.add_argument("--docker-probe", default="",
+                        help="the manager's Docker address ranges as the play reads them (key=JSON lines); "
+                             "empty or unreadable keeps the fixed 10/8 + 172.16/12 list")
     parser.add_argument("--env", default="prod")
     parser.add_argument("--cloudflared", default="false")
     parser.add_argument("--domain", default="")
@@ -486,14 +737,26 @@ def main(argv=None) -> int:
             subnets = None
         errors += subnet_errors(data["name"], subnets, registry_subnets(args.registry) if args.registry else ())
     effective = None
+    extra_warnings: list[str] = []
     if not errors:
-        effective, err = effective_visibility(data.get("visibility", "sso"), _truthy(args.tailnet_only), cidrs)
+        docker_nets = docker_nets_from_probe(args.docker_probe) if args.docker_probe.strip() else None
+        if docker_nets is not None:
+            try:
+                declared = json.loads(args.app_subnets)
+            except ValueError:
+                declared = None
+            docker_nets = list(dict.fromkeys(docker_nets + _declared_nets(declared, args.registry)))
+        effective, err = effective_visibility(data.get("visibility", "sso"), _truthy(args.tailnet_only), cidrs,
+                                              docker_nets)
         if err:
             errors.append(err)
+        elif effective in ("private", "private-sso") and docker_nets is None:
+            extra_warnings.append("could not read Docker's address ranges on this host: the private client networks "
+                                  "were checked against the fixed list (10.0.0.0/8, 172.16.0.0/12) only")
     host = None
     if not errors and args.domain and (_truthy(args.cloudflared) or args.cluster):
         host = fqdn(data.get("hostname", data["name"]), args.env, _truthy(args.cloudflared), args.domain, args.cluster)
-    result = {"ok": not errors, "errors": errors, "warnings": [] if errors else warnings(data),
+    result = {"ok": not errors, "errors": errors, "warnings": [] if errors else warnings(data) + extra_warnings,
               "effective": effective, "fqdn": host}
     print(json.dumps(result))
     return 0 if result["ok"] else 1

@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from . import EXIT_DATA, EXIT_OK, EXIT_USAGE, EstateError
+from . import framework as framework_mod
 from . import instance as instance_mod
 from . import settings as settings_mod
 from .cli import Result
@@ -54,8 +55,9 @@ def _host_of(ctx: Context, data: dict) -> str:
 def _effective(ctx: Context, data: dict) -> tuple[str | None, str | None]:
     s = ctx.settings
     vis = data.get("visibility", "sso")
-    eff, err = ctx.schema().effective_visibility(vis, s["profile"] == "tailnet",
-                                                 settings_mod.effective_private_client_cidrs(s))
+    eff, err = framework_mod.effective_visibility(ctx.schema(), vis, s["profile"] == "tailnet",
+                                                  settings_mod.effective_private_client_cidrs(s),
+                                                  s["swarm"]["default_addr_pool"])
     return eff, settings_mod.private_app_hint(s, err, vis)
 
 

@@ -862,6 +862,17 @@ def test_firewall_active(env):
     assert env.run("firewall.active").status == WARN
 
 
+def test_firewall_active_warns_not_fails_when_only_the_recorded_baseline_is_out_of_date(env, monkeypatch):
+    """After an nft upgrade on a host with no network namespace the table is loaded; only the hash is stale."""
+    from sk_estate.steps import stacks
+    from sk_estate.steps.base import Verdict
+    monkeypatch.setattr(stacks.Firewall, "verify", lambda self, ctx: Verdict(False, "nft changed from v1 to v2", "run up", stale=True))
+    r = env.run("firewall.active")
+    assert r.status == WARN and "baseline is out of date" in r.title
+    monkeypatch.setattr(stacks.Firewall, "verify", lambda self, ctx: Verdict(False, "table missing", "run up"))
+    assert env.run("firewall.active").status == FAIL
+
+
 def test_ssh_exposure(env):
     assert env.run("ssh.exposure").status == PASS
     env.edit_estate(ssh={"tailnet_only": True})

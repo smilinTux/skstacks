@@ -34,6 +34,80 @@ Each entry says what an instance must do, if anything.
   only where error pages are not reachable from the internet. An operator who applied a placement-constraint
   workaround to keep the error-pages proxy or panel from running can drop it after this deploy.
 
+### skapp: private client networks are checked against the live Docker ranges
+
+- `skapp.PRIVATE_CLIENT_CIDRS` was refused against a fixed `10.0.0.0/8` and `172.16.0.0/12` list. The
+  deploy play now reads the real ranges on **every manager** (read-only, Traefik can be scheduled on any
+  of them and a local bridge or the daemon's pools exist only on their own node) and merges them:
+  Swarm's address pool, the daemon's `default-address-pools`, and the subnet of every Docker network on
+  each node (the probe lists them all, not just `ingress`, `docker_gwbridge` and `bridge`, so the
+  per-app networks Traefik joins count). Worker nodes are not read, Traefik never runs on one. The
+  validator adds the `APP_SUBNETS` it was given, the registry's subnets and the framework's
+  `172.16.0.0/16` block. A private client network that overlaps any of them is refused. An operator on a
+  `10.x` LAN who moved the Swarm pool (`swarm.default_addr_pool`) can now list that LAN, and the moved
+  pool itself, and any network that really exists inside the old `10/8`, is refused. When Docker's
+  ranges cannot be read completely (a manager that is unreachable or exits non-zero, a manager that Docker
+  lists (`docker node ls`) but the inventory group does not, any of the three
+  base networks missing, a network that cannot be inspected, a count that does not match) the fixed
+  list applies exactly as before and the play warns.
+  The probe task runs in `--check` mode too (`check_mode: false`; it only reads). `sk-estate` checks the
+  app files against the pool it plans (the default Swarm pool, or `swarm.default_addr_pool`), in `up`,
+  `apps` and the preflight check `apps.private_network`, which all ask the same question.
+- **Newly refused** (all in `private` and `private-sso` apps, at deploy):
+  - An IPv6 entry that embeds IPv4 addresses. `::ffff:0:0/96` (IPv4-mapped) is the real bypass: Traefik
+    matches it as every IPv4 client, so a "private" app became public. The others are not matched as
+    IPv4 by Traefik and are refused as a precaution: `::/96`, `64:ff9b::/96` and `64:ff9b:1::/48`
+    (NAT64), `2002::/16` (6to4), `2001::/32` (Teredo), and any range inside or around them (`2000::/3`
+    among them). List the IPv4 network itself instead. This applies on every estate, with or without the
+    live read.
+  - An entry that overlaps a pool the daemon or Swarm was configured with outside `10/8` and
+    `172.16/12`, or a Docker network that really exists on the manager outside them, or the subnet of
+    another app on the estate (`APP_SUBNETS`, registry).
+  - A very broad public prefix: outside private-use space (RFC 1918, `100.64.0.0/10`, `fc00::/7`) a
+    network must be `/16` or narrower for IPv4 and `/48` or narrower for IPv6.
+  - Nothing is refused for `192.168.0.0/16` as a whole: a range there is refused only when a real
+    network or a configured pool overlaps it. When the daemon has no `default-address-pools` of its own
+    the built-in `172.17.0.0/16` to `172.31.0.0/16` pools are assumed, as the old fixed list did.
+- Newly accepted: a range inside `10.0.0.0/8` when the Swarm pool was moved away from it and no Docker
+  network uses it, and a `172.17.x` to `172.31.x` range when the daemon's pools were moved elsewhere
+  and nothing uses it. The framework's `172.16.0.0/16` block stays refused.
+- Limit: the check runs when `skapp` is deployed. A network with an explicit subnet created later
+  inside a listed range is only caught at the next `skapp` deploy.
+- **Instance action**: none unless an app is `private` or `private-sso` and its `PRIVATE_CLIENT_CIDRS`
+  lists one of the ranges above: then list the narrower networks your clients really come from, the
+  IPv4 network instead of an IPv4-embedding IPv6 range, or move Docker's pools away from the range
+  (`default-address-pools` in the daemon configuration, `swarm.default_addr_pool` for the starter).
+
+### sk-estate up: hardening from the SE-06b review
+
+- CrowdSec's "already installed" signal reads the live edge file and the skfence vault first, and
+  asks Docker only when they have not answered "on". Docker is asked whether the services exist and
+  only a "no such service" answer (or no Swarm manager, or no Docker yet on a blank host) means absent.
+  On a host that shows an estate (the skfence config directory exists, or a step after `render` is
+  recorded as done) any other Docker error (daemon down, permission, timeout) stops the run with the
+  next action, instead of reading as "first install" and turning the shield off. On a host with no
+  sign of an estate a Docker that does not answer is a first install, with a warning: the `docker`
+  step is the one that starts the daemon and this check runs before every step, the preview included.
+  An existing estate whose vault says CrowdSec on never asks Docker. The service signal counts only
+  when both the skfence Traefik and the sksec CrowdSec services exist, so an install interrupted
+  between the edge and the shield keeps first-install semantics.
+- After a full firewall check, `up` keeps a hash of the live nft table, of the rule file and the nft
+  version in `.sk-estate/state.json` (no table text). On a host that cannot make a network namespace
+  (an LXC container) the baseline is recorded right after this run's own successful apply, and a later
+  run compares the live table with it: unchanged is a quiet pass, changed fails the skip check so the
+  next `up --execute` reloads the rule file (a deliberate hand edit of the table is overwritten) and
+  records a new baseline. Whenever a step that was done fails its check and is applied again, `up` now
+  adds the reason to the warnings (and a dry run shows it too), so a repair is never silent. If the nft
+  version differs from the recorded one the hash proves nothing: the same path applies the firewall
+  again and records a new baseline (`doctor` shows that state as a warning, not a failure). A host that
+  never had a full check still gets the warning that equality with the rule file was not checked.
+- The log reader thread no longer prints a traceback to stderr, or writes into the closed log file,
+  when a grandchild keeps the output pipe open after a step timed out or finished.
+- **Newly refused**: a Docker error other than "no such service" while `up` decides CrowdSec's state,
+  on a host that shows an estate and whose vault does not already say CrowdSec is on.
+- **Instance action**: none. Starter estates only (`sk-estate`); no role, play or template changes
+  beyond the skapp probe above.
+
 ### skhub: make Nextcloud and cron memory limits configurable
 
 - The Nextcloud and cron service memory limits and reservations can now be set

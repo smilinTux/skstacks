@@ -118,6 +118,10 @@ def _run_step(step: Step, ctx: Context, state: State) -> dict:
             v = step.verify(ctx)
         if v.ok:
             return _row(step, "skipped", "already done, nothing changed" + (f" ({v.detail})" if v.detail else ""), verified=True)
+        # The step is done in the state but no longer holds: say why, so a repair is never silent
+        # (a hand-edited firewall table that is simply reloaded would otherwise leave no trace).
+        ctx.warn(f"{step.id}: it was done before but no longer holds ({v.detail}); "
+                 + ("it is applied again" if ctx.execute else "an --execute run applies it again"))
     if not ctx.execute:
         pv = step.preview(ctx)
         return _row(step, "planned" if pv.changes else "skipped", pv.detail)

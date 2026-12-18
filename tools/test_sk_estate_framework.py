@@ -87,3 +87,21 @@ def test_a_failed_import_does_not_stay_registered(tmp_path):
     with pytest.raises(EstateError):
         framework.load_app_schema(fake_root(tmp_path, "raise RuntimeError('x')"))
     assert "skstacks_app_schema" not in sys.modules
+
+
+def test_effective_visibility_passes_the_planned_docker_ranges_to_a_current_framework(tmp_path):
+    body = GOOD + '''
+def planned_docker_nets(swarm_pool=""):
+    return ["planned:" + (swarm_pool or "default")]
+def effective_visibility(visibility, tailnet_only, private_cidrs, docker_nets=None):
+    return ((visibility, tailnet_only, tuple(private_cidrs), tuple(docker_nets)), None)
+'''
+    mod = framework.load_app_schema(fake_root(tmp_path, body))
+    assert framework.effective_visibility(mod, "private", False, ["198.51.100.0/24"], "172.30.0.0/16") == (
+        ("private", False, ("198.51.100.0/24",), ("planned:172.30.0.0/16",)), None)
+    assert framework.effective_visibility(mod, "private", True, [], "")[0][3] == ("planned:default",)
+
+
+def test_effective_visibility_keeps_the_old_call_for_a_framework_without_the_live_range_check(tmp_path):
+    mod = framework.load_app_schema(fake_root(tmp_path, GOOD))   # a pinned older release: three arguments only
+    assert framework.effective_visibility(mod, "sso", False, [], "172.30.0.0/16") == ("sso", None)

@@ -1339,3 +1339,308 @@ def test_up_refuses_an_existing_app_that_takes_the_sso_label(env):
     code, obj, out = env.up()
     assert code != 0
     assert "mylogin.example.com" in (out.out + out.err) and "login host" in (out.out + out.err)
+
+
+# ----------------------------- SE-19: crowdsec_on, the firewall hash, the log reader -----------------
+
+DAEMON_DOWN = "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+
+
+DOCKER_ERRORS = [
+    DAEMON_DOWN,
+    "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock",
+    "Error response from daemon: rpc error: code = Unavailable desc = connection error",
+]
+
+
+def _live_estate_asking_docker(env):
+    """An estate that is up, with no state and no live bouncer file, and a vault that says CrowdSec off
+    (as `init --update` leaves it): only Docker can say whether this is a first install."""
+    _lived_in_estate_without_state(env)
+    (env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml").unlink()
+    vault = env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml"
+    data = kit.decrypt(vault)
+    data["skfence"]["CROWDSEC_ENABLED"] = False
+    vault.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\n" + __import__("base64").b64encode(yaml.safe_dump(data).encode()))
+
+
+@pytest.mark.parametrize("said", DOCKER_ERRORS)
+def test_any_docker_error_but_no_such_service_stops_the_run_on_a_host_that_has_an_estate(env, said):
+    _live_estate_asking_docker(env)
+    env.world.services.pop("skfence-prod_traefik")
+    env.world.service_inspect_error = said
+    code, obj, _ = env.up()
+    assert code == 1 and "cannot ask Docker whether skfence-prod_traefik exists" in obj["error"] and "CrowdSec" in obj["error"]
+    assert "docker info" in obj["next_action"]
+    assert not [a for a in env.world.names() if mutating(a)] and env.world.deploy_log == []
+
+
+@pytest.mark.parametrize("said", DOCKER_ERRORS)
+def test_a_docker_that_does_not_answer_on_a_blank_host_is_a_first_install(env, said):
+    """crowdsec_on runs before every step, the Docker step included: it is the one that starts the daemon."""
+    env.world.service_inspect_error, env.world.service_inspect_error_until_swarm = said, True
+    code, obj, _ = env.up()
+    assert code == 0, obj
+    assert fence_deploys(env) == [False, True]
+    assert any("docker did not answer" in w and "first install" in w for w in obj["warnings"])
+
+
+def test_a_dry_run_on_a_blank_host_with_a_stopped_daemon_goes_on(env):
+    env.world.service_inspect_error = DAEMON_DOWN
+    code, obj, _ = env.up(execute=False)
+    assert code == 0 and any(s["status"] == "planned" for s in obj["steps"])
+    assert env.world.deploy_log == []
+
+
+def _ctx_for(env, execute=True):
+    from types import SimpleNamespace
+    from sk_estate import settings as settings_mod
+    ctx = env._factory(SimpleNamespace(instance=str(env.inst), console=False),
+                       settings_mod.load(env.inst / instance.SETTINGS_FILE), State.load(env.inst), execute)
+    ctx.secrets()
+    return ctx
+
+
+def test_an_estate_whose_vault_says_on_does_not_ask_docker_at_all(env):
+    env.up()
+    (env.inst / ".sk-estate" / "state.json").unlink()
+    (env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml").unlink()
+    env.world.services.pop("skfence-prod_traefik")
+    env.world.service_inspect_error = DAEMON_DOWN
+    ctx = _ctx_for(env)
+    env.world.calls.clear()
+    assert ctx.crowdsec_on() is True
+    assert [c for c in env.world.calls if c[0][0] == "docker"] == []
+
+
+def test_a_host_with_no_sign_of_an_estate_and_a_silent_docker_reads_as_a_first_install_with_a_warning(env):
+    env.world.service_inspect_error = DAEMON_DOWN
+    ctx = _ctx_for(env)
+    assert ctx.crowdsec_on() is False
+    assert any("docker did not answer" in w for w in ctx.warnings)
+
+
+@pytest.mark.parametrize("said", [
+    "Status: Error: no such service: skfence-prod_traefik, Code: 1",
+    "Error: No such service: skfence-prod_traefik",
+    'Error response from daemon: This node is not a swarm manager. Use "docker swarm init" or "docker swarm join" to connect this node to swarm and try again.',
+])
+def test_no_such_service_or_no_swarm_yet_is_absent_and_the_first_install_goes_on(env, said):
+    env.world.service_inspect_error = said
+    assert env.up()[0] == 0
+    assert fence_deploys(env) == [False, True]
+
+
+def test_service_exists_unit_cases():
+    from types import SimpleNamespace
+    from sk_estate.steps.base import Proc
+
+    def ask(rc, err="", out=""):
+        ctx = SimpleNamespace(runner=SimpleNamespace(run=lambda argv, **kw: Proc(rc, out, err)), redact=lambda t: t)
+        return Context.service_exists(ctx, "web")
+
+    assert ask(0, out="[]") is True
+    assert ask(1, "Status: Error: no such service: web, Code: 1") is False
+    assert ask(1, "", "Error: No such service: web") is False          # the message may arrive on stdout
+    assert ask(127, "docker: not found") is False                       # a blank host has no Docker yet
+    for rc, err in ((1, DAEMON_DOWN), (124, "docker timed out after 60s"), (1, ""), (126, "permission denied")):
+        with pytest.raises(EstateError, match="cannot ask Docker whether web exists"):
+            ask(rc, err)
+
+
+def _forget_the_shield_only(env):
+    """An install killed after the first edge deploy: the Traefik service exists, the shield never ran."""
+    env.up()
+    env.world.deploy_log.clear()
+    env.world.services.pop("sksec-prod_crowdsec")
+    (env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml").unlink()
+    (env.inst / ".sk-estate" / "state.json").unlink()
+    vault = env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml"
+    data = kit.decrypt(vault)
+    data["skfence"]["CROWDSEC_ENABLED"] = False
+    vault.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\n" + __import__("base64").b64encode(yaml.safe_dump(data).encode()))
+
+
+def test_the_service_signal_needs_the_edge_and_the_shield_so_an_interrupted_first_install_stays_first(env):
+    _forget_the_shield_only(env)
+    assert "skfence-prod_traefik" in env.world.services and "sksec-prod_crowdsec" not in env.world.services
+    assert env.up()[0] == 0
+    assert fence_deploys(env) == [False, True]            # off for the first edge deploy, on after edge.final
+
+
+def test_the_edge_and_the_shield_together_still_keep_crowdsec_on(env):
+    _lived_in_estate_without_state(env)
+    (env.host / "var/data/config/skfence-prod/dynamic/middlewares.yml").unlink()
+    vault = env.inst / "v1/ansible/core/group_vars/prod/skfence-prod_vault.yml"
+    data = kit.decrypt(vault)
+    data["skfence"]["CROWDSEC_ENABLED"] = False
+    vault.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\n" + __import__("base64").b64encode(yaml.safe_dump(data).encode()))
+    assert {"skfence-prod_traefik", "sksec-prod_crowdsec"} <= set(env.world.services)
+    assert env.up()[0] == 0
+    assert fence_deploys(env) and all(fence_deploys(env))
+
+
+def _firewall_fact(env):
+    return env.state()["facts"].get("firewall_table")
+
+
+def test_a_full_firewall_check_records_a_hash_of_the_live_table_and_the_rule_file(env):
+    import hashlib
+    assert env.up()[0] == 0
+    fact = _firewall_fact(env)
+    rule = (env.host / "etc/skhostfw/skhostfw.nft").read_text()
+    assert fact == {"rule": hashlib.sha256(rule.encode()).hexdigest(),
+                    "table": hashlib.sha256(b"table inet skhostfw {}").hexdigest(),
+                    "nft": env.world.nft_version}
+    assert "table inet skhostfw" not in json.dumps(env.state())   # a hash, not the table text
+
+
+def test_without_a_network_namespace_the_recorded_hash_passes_an_unchanged_table_quietly(env):
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 0 and fw["status"] == "skipped"   # done and verified: nothing to redo
+    assert "unchanged since the last full check" in fw["detail"] and "by hash" in fw["detail"]
+    assert "WARNING" not in fw["detail"] and not any("firewall" in w for w in obj["warnings"])
+
+
+def test_without_a_network_namespace_the_recorded_hash_catches_a_changed_table(env):
+    """Verified directly: the verdict is a failure that names the way out (a re-run reloads the file)."""
+    from sk_estate.steps.stacks import Firewall
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    env.world.nft_live_extra = "chain input { policy accept; }\n"      # somebody edited the live firewall
+    verdict = Firewall().verify(_ctx_for(env))
+    assert verdict.ok is False
+    assert "changed since it was last checked" in verdict.detail and "by hash" in verdict.detail
+    assert "--from firewall" in verdict.next_action and "records a new baseline" in verdict.next_action
+
+
+def test_a_changed_table_on_a_host_without_namespaces_is_repaired_and_a_new_baseline_is_recorded(env):
+    """The skip check fails on the hash, the role reloads the rule file, and the table it loaded is the baseline."""
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    env.world.nft_live_extra = "chain input { policy accept; }\n"
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 0 and fw["status"] == "done"
+    assert env.world.nft_live_extra == ""                      # the reload put the rule file back
+    assert _firewall_fact(env)["table"] == __import__("hashlib").sha256(b"table inet skhostfw {}").hexdigest()
+
+
+def test_a_dry_run_on_a_host_without_namespaces_shows_the_changed_firewall_as_planned(env):
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    env.world.nft_live_extra = "chain input { policy accept; }\n"
+    code, obj, _ = env.up(execute=False)
+    assert code == 0 and env.steps(obj)["firewall"]["status"] == "planned"
+    assert env.world.nft_live_extra != ""                      # nothing was touched
+
+
+def test_a_host_that_cannot_make_a_namespace_gets_drift_detection_from_its_own_apply(env):
+    """The LXC case end to end: first run records a baseline, the second skips by hash, a hand edit is undone."""
+    env.world.unshare_mode = "denied"
+    code, obj, _ = env.up()
+    assert code == 0 and _firewall_fact(env)
+    assert any("baseline" in w for w in obj["warnings"])
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 0 and fw["status"] == "skipped" and "by hash" in fw["detail"]
+    env.world.nft_live_extra = "chain input { policy accept; }\n"
+    code, obj, _ = env.up()
+    assert code == 0 and env.steps(obj)["firewall"]["status"] == "done" and env.world.nft_live_extra == ""
+
+
+def test_a_changed_nft_version_reapplies_the_firewall_and_records_a_new_baseline(env):
+    """Low 3: a version change must not leave drift detection off for good."""
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    env.world.nft_version = "nftables v9.9.9 (Test)"
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 0 and fw["status"] == "done"
+    assert any("firewall:" in w and "nft changed from" in w and "v9.9.9" in w for w in obj["warnings"])
+    assert _firewall_fact(env)["nft"] == "nftables v9.9.9 (Test)"              # a new baseline, from this run's apply
+    code, obj, _ = env.up()                                                     # and the next run is quiet again
+    assert code == 0 and env.steps(obj)["firewall"]["status"] == "skipped"
+    assert not any("nft changed" in w for w in obj["warnings"])
+
+
+def test_the_verdict_for_a_changed_nft_version_is_stale_not_wrong(env):
+    from sk_estate.steps.stacks import Firewall
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    env.world.nft_version = "nftables v9.9.9 (Test)"
+    verdict = Firewall().verify(_ctx_for(env))
+    assert verdict.ok is False and verdict.stale is True
+    assert "up --execute" in verdict.next_action and "records a new baseline" in verdict.next_action
+
+
+def test_a_repaired_hand_edit_leaves_a_warning_with_the_reason_and_a_dry_run_shows_it_too(env):
+    """Low 2: the skip check failed, the step reapplied, and the operator must be told tampering was undone."""
+    assert env.up()[0] == 0
+    env.world.unshare_mode = "denied"
+    env.world.nft_live_extra = "chain input { policy accept; }\n"
+    code, obj, _ = env.up(execute=False)
+    assert code == 0 and env.steps(obj)["firewall"]["status"] == "planned"
+    assert any("firewall:" in w and "changed since it was last checked" in w and "an --execute run applies it again" in w
+               for w in obj["warnings"])
+    code, obj, _ = env.up()
+    assert code == 0 and env.steps(obj)["firewall"]["status"] == "done"
+    assert any("firewall:" in w and "changed since it was last checked" in w and "it is applied again" in w
+               for w in obj["warnings"])
+
+
+def test_a_host_that_never_had_a_full_check_records_a_baseline_from_its_own_apply_and_says_so(env):
+    env.world.unshare_mode = "denied"
+    code, obj, _ = env.up()
+    fw = env.steps(obj)["firewall"]
+    assert code == 0 and _firewall_fact(env)
+    assert "not checked" in " ".join(obj["warnings"]) and "baseline" in fw["detail"]
+
+
+def test_a_failed_full_check_drops_the_baseline(env):
+    assert env.up()[0] == 0 and _firewall_fact(env)
+    env.world.nft_matches_file = False
+    code, _obj, _ = env.up()
+    assert code == 1 and _firewall_fact(env) is None
+
+
+@pytest.mark.parametrize("how", ["killed", "exited"])
+def test_a_grandchild_that_keeps_the_pipe_open_past_the_join_prints_no_traceback(tmp_path, monkeypatch, how):
+    import textwrap
+    import threading
+    import time
+    from sk_estate.steps.base import Redactor, Runner
+
+    seen = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: seen.append(args))   # what would reach stderr
+    monkeypatch.setattr(Runner, "JOIN_AFTER_KILL", 0.2)
+    monkeypatch.setattr(Runner, "JOIN_AFTER_EXIT", 0.2)
+    late = "import time;time.sleep(2.5);print('late line from the grandchild',flush=True)"
+    code = textwrap.dedent(f"""
+        import subprocess, sys, time
+        subprocess.Popen([sys.executable, "-c", {late!r}])        # inherits stdout: holds the pipe open
+        print("first line", flush=True)
+        {"time.sleep(60)" if how == "killed" else ""}
+    """)
+    log = tmp_path / "step.log"
+    res = Runner(Redactor()).run([sys.executable, "-c", code], timeout=1 if how == "killed" else 20, log_path=log)
+    assert res.rc == (124 if how == "killed" else 0)
+    assert "first line" in log.read_text()
+    time.sleep(3.2)                                  # the grandchild writes now, long after the reader was given up on
+    assert seen == []                                # no traceback from the reader thread
+    assert "late line" not in log.read_text()        # and nothing reached the file after it was masked and closed
+
+
+def test_private_client_networks_are_checked_against_the_swarm_pool_the_estate_plans(env):
+    env.edit_estate(private_client_cidrs=["10.20.30.0/24"])
+    env.app("notes", visibility="private")
+    code, obj, _ = env.up(execute=False)
+    assert code == 65 and "10.0.0.0/8" in obj["error"] and "apps/notes.yml" in obj["error"]   # Swarm's default pool is all of 10/8
+    env.edit_estate(swarm={"default_addr_pool": "172.30.0.0/16"})                              # moved: a 10.x LAN is fine now
+    assert env.up(execute=False)[0] == 0
+    env.edit_estate(private_client_cidrs=["172.30.4.0/24"])                                    # ... and the moved pool is refused
+    code, obj, _ = env.up(execute=False)
+    assert code == 65 and "172.30.0.0/16" in obj["error"]
