@@ -184,7 +184,14 @@ To go back to the Cloudflare door alone on an estate that has Tailscale on:
    answers set `ssh.tailnet_only: true`, set it to `false`: it needs Tailscale.
 2. In your answers file, set `enabled: false` in the `tailscale:` block, then run
    `sk-estate init --answers /root/answers.yml --update`. It writes `tailscale.enabled: false`
-   into `estate.yml`.
+   into `estate.yml`. A `tailnet`-profile estate must change profile in the same edit: `init`
+   refuses `enabled: false` with `profile: tailnet` (exit 65). Set `profile: tunnel` (which
+   also needs `hostnames: flat`) or `profile: direct`. **This makes the estate reachable from
+   the internet:** in a `tailnet` estate everything, the login page and the dashboard
+   included, answers only on the tailnet. After the switch the login page, the dashboard and
+   every `sso` app are reachable from the internet (behind the login), and any app you made
+   `public` in step 1 is open to anyone with no login. Check each app's visibility before you
+   run step 3.
 3. Run `sk-estate up --execute`.
 
 This stops the estate using Tailscale. It does not uninstall Tailscale or log the machine out:
