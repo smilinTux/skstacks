@@ -128,6 +128,20 @@
           see the skfenceha README, "Header name aliases".
         quiet: true
 
+    - name: Validate skfenceha.ERROR_PAGES_DEBUG (off or on)
+      # on renders the error page's debug panel (and, on skfenceha, its Docker
+      # API proxy) for every visitor who gets an error page. Default off.
+      vars:
+        _error_pages_debug: "{{ skfenceha.ERROR_PAGES_DEBUG | default('off', true) | string | lower }}"
+      assert:
+        that:
+          - _error_pages_debug in ['off', 'on', 'false', 'true']
+        fail_msg: >-
+          ERROR: skfenceha.ERROR_PAGES_DEBUG must be off or on
+          (got {{ _error_pages_debug }}). Default off;
+          see the skfenceha README, "Error pages".
+        quiet: true
+
     - name: Define default network variables when not provided in vault
       set_fact:
         app_networks: "{{ skfenceha_prod_networks | default([

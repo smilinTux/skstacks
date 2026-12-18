@@ -104,6 +104,28 @@ skfenceha:
   ALIAS_HEADERS_STRATEGY: delete   # keep | delete | reject
 ```
 
+**Error pages (`ERROR_PAGES_DEBUG`, default `off`)**: the `error-pages` service answers
+every 4xx and 5xx the default chains catch, and the root domain, for anonymous visitors.
+With `off` the page carries the status code, a title and a short message, nothing else:
+no debug panel, no hidden markup, and the server makes no Docker API call. No
+`error-pages-docker-proxy` service and no `error-pages-docker` network are rendered.
+
+`on` adds a debug panel (request, container, node and cluster details: every node's
+hostname, role and labels, every service with its image, stacks and networks). It is
+hidden by CSS only, so anyone who gets an error page can read it: turn it on for a
+troubleshooting window, not on an edge reachable from the internet. With `on`, the
+stack also runs `error-pages-docker-proxy`, a read-only Docker API proxy that error-pages
+reaches over a private internal network. It allows only `NODES`, `SERVICES` and
+`NETWORKS` (GET); `SWARM` (join tokens), `CONTAINERS` (env, logs and files of every
+container), `VOLUMES`, `EVENTS`, `VERSION` and `PING` are off. Any other value fails the
+play before anything is rendered. The deploy uses `docker stack deploy --prune`, so turning
+it off removes the proxy service on the next deploy.
+
+```yaml
+skfenceha:
+  ERROR_PAGES_DEBUG: off   # off | on
+```
+
 **Worker resources (`TRAEFIK_WORKER_CPUS` and friends)**: the `traefik-worker`
 tier carries every request and TLS handshake of the cluster, and a hard 0.40
 CPU limit capped large transfers (a 500 MB WebDAV download held the worker at

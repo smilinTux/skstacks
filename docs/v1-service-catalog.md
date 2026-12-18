@@ -36,8 +36,8 @@ tag yet.
 
 | Service | Tier | What it is | Upstream (pinned) | Depends on | Exposes | Storage under `/var/data` | Required vault vars | Notable opt-in flags | First released |
 |---|---|---|---|---|---|---|---|---|---|
-| [skfence](#skfence) | core | Single-node Traefik edge (reverse proxy/TLS) | Traefik `v3.7.19` | none | `:80`/`:443`, `:8082` ping, dashboard | `runtime/skfence-<env>/{acme,certs}`, `config/skfence-<env>` | `CLOUDFLARE_EMAIL`+token (if ACME on) | `ACME_ENABLED` (false) | pending |
-| [skfenceha](#skfenceha) | core | HA multi-manager Traefik edge | Traefik `v3.7.19` | none (alt. to skfence) | `:80`/`:443`/`:222`(ssh)/`:8082`, ACME host `:8080` | `runtime/skfenceha-<env>/{acme,certs}` | `CLOUDFLARE_EMAIL`+token (if ACME on) | `CROWDSEC_ENABLED` (false), `RATE_LIMIT_ENABLED` (true) | v2.19.0 |
+| [skfence](#skfence) | core | Single-node Traefik edge (reverse proxy/TLS) | Traefik `v3.7.19` | none | `:80`/`:443`, `:8082` ping, dashboard | `runtime/skfence-<env>/{acme,certs}`, `config/skfence-<env>` | `CLOUDFLARE_EMAIL`+token (if ACME on) | `ACME_ENABLED` (false), `ERROR_PAGES_DEBUG` (off) | pending |
+| [skfenceha](#skfenceha) | core | HA multi-manager Traefik edge | Traefik `v3.7.19` | none (alt. to skfence) | `:80`/`:443`/`:222`(ssh)/`:8082`, ACME host `:8080` | `runtime/skfenceha-<env>/{acme,certs}` | `CLOUDFLARE_EMAIL`+token (if ACME on) | `CROWDSEC_ENABLED` (false), `RATE_LIMIT_ENABLED` (true), `ERROR_PAGES_DEBUG` (off) | v2.19.0 |
 | [skha](#skha) | core | Keepalived VRRP floating VIP | keepalived (apt, unpinned) | none | VIP only, no container ports | none (host config) | `vip`, `auth_pass` | `health_checks` list | pending |
 | [sksec](#sksec) | core | CrowdSec agent + Traefik bouncer | crowdsec `v1.8.3` + Traefik plugin `v1.8.2` (vendored; old bouncer `0.5.0` only in `forwardauth` mode) | skfence or skfenceha | `crowdsec-bouncer@file` middleware only, no public router | `config/sksec-<env>/` | `CROWDSEC_AGENT_HOST`, `COLLECTIONS` | `TRAEFIK_HA_MODE` (false) | v2.19.0 |
 | [skaegis](#skaegis) | optional | Continuous CVE detection: the Detect step of the suite (Defend sksec, Detect skaegis, Remediate [skpatch](./skpatch-program.md)) | Wazuh `4.14.10` indexer + manager + dashboard (upstream, digest-pinned) | sksso for default `AUTH_MODE: oidc`; skfence or skfenceha | `skaegis[-env].<cluster>.<domain>` (agents on `:1514`/`:1515`) | `skaegis-<env>/{data,backup}` (indexer on local disk with `DATA_NODE`) | `INDEXER_PASSWORD`, `DASHBOARD_PASSWORD`, `API_PASSWORD`, `ENROLMENT_PASSWORD`, `CLUSTER_KEY`; `OIDC_ISSUER`, `OIDC_CLIENT_SECRET` (oidc) | `AUTH_MODE` (oidc), `DATA_NODE` (floating), `AGENT_PUBLISH` (true) | pending |
@@ -129,7 +129,9 @@ kept. `[-env]` is empty on prod and `-dev`/`-staging` otherwise.
 
 The shared chains `default@file`, `default-no-crowdsec@file`, `upload-chain*@file` and `skai-chain@file` end in
 `error-pages@file`, which replaces any backend 400 and 402-599 with an HTML "Error NNN" page and replays the
-ORIGINAL method there. API clients, webhook senders, WebDAV and S3 clients, git, OIDC clients and health probes
+ORIGINAL method there. The page carries the status, a title and a message only; the edge role's
+`ERROR_PAGES_DEBUG` (default `off`) adds a debug panel with cluster details that every visitor can read, so it
+stays off on anything reachable from the internet (skfence and skfenceha READMEs, "Error pages"). API clients, webhook senders, WebDAV and S3 clients, git, OIDC clients and health probes
 then never see the app's real status or JSON error. Every app with machine traffic therefore has a second,
 higher-priority router (`-api`) for its machine paths. Its default chain is the main chain with each
 error-pages-bearing chain swapped for its no-error-pages form: `default@file` and `default-no-crowdsec@file`
