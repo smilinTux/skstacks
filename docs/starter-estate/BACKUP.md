@@ -30,14 +30,17 @@ Be honest with yourself about these:
   keeps its data elsewhere: move that data under `/var/data/<name>/` or back it up yourself. (A container
   app's volumes already live under `/var/data/<name>/`.)
 - The live data files of a database you listed. A listed database comes back from its dump only. Give each
-  entry its `data_dir`: the database's own data directory on the host, at least two levels under `/var/data`
-  (for example `/var/data/shop/postgres`, the directory that holds `PG_VERSION`, or the one above it that
-  holds `18/docker/PG_VERSION`). Those files are left out of the snapshot: copied while the database writes,
-  they are torn and useless, and they double the size. Everything in `data_dir` is left out, so it must not be
-  a whole app volume (the app's uploads would vanish from the backup) and must not hold anything but the
-  database. The tool refuses a `data_dir` that is `/var/data`, an app volume, the instance directory or has
-  a wildcard, and a run refuses one that holds no `PG_VERSION` within two levels (a failed attempt, nothing
-  snapshotted). A run warns when a listed database has no `data_dir`.
+  entry its `data_dir`: the Postgres volume of that database on the host. A starter app's volumes are
+  `/var/data/skapp-<env>/<name>/<subdir>`, so the volume holding the database is, for example,
+  `/var/data/skapp-prod/shop/postgres` (not `/var/data/skapp-prod/shop`, which also holds the app's uploads).
+  Those files are left out of the snapshot: copied while the database writes, they are torn and useless, and
+  they double the size. Everything in `data_dir` is left out, so it must BE the Postgres directory: `PG_VERSION`
+  directly in it, or below directories that each hold exactly one entry (`pgdata/`, or the 18+ images'
+  `<major>/docker/`). A run refuses anything else (an app volume with other directories, the data root, a
+  link, the instance directory, a wildcard), says which Postgres directory it found in it so you can copy that
+  path, and also refuses a `data_dir` that is not where the database's Swarm service keeps its data (read from
+  `docker service inspect`). A refusal is a failed attempt and nothing is snapshotted. A run warns when a
+  listed database has no `data_dir`.
 - Databases you did not list. Only Postgres has a built-in dump; for another database, have the app write
   a dump file under `/var/data/<name>/` on a schedule and it is picked up as a file.
 - A database file that is not Postgres (SQLite and similar) is copied while the app may be writing it. Stop
@@ -57,7 +60,7 @@ Be honest with yourself about these:
      would silently fill the machine it protects. Also set `mountpoint: /mnt/backup-disk`: the path must be
      under it and the run refuses while it is not mounted. (The check compares filesystems, so a second
      partition of the same disk, or a ZFS dataset or btrfs subvolume of it, counts as a different one;
-     `mountpoint` is the sure way to name the disk you mean.)
+     `mountpoint` is the sure way to name the disk you mean.) A `mountpoint` that is a symbolic link is followed to the real directory before the mount test.
    - **An S3 bucket** (`target: s3`): create a bucket and an access key that may read and write only that
      bucket. A bucket is off the machine, so it can survive losing the machine (only the local-directory
      path and the restore check are proven in the lab; see "Limits").
@@ -244,6 +247,18 @@ On a new machine with the same name for the instance directory:
 - `sk-estate backup` takes the instance's shared lock, so it refuses at once (exit 75) while `up`, `down` or
   a full `doctor` runs, and a timer run that hits that fails and tries again the next night. Run it again
   when the other command has finished.
+
+## Changing what is backed up
+
+Retention works per group of snapshots that have the same host, paths and tags. If you change what is backed
+up (for example you move the vault password file, which is one of the paths), the next snapshot starts a new
+group and the old group stays as it is: restic does not prune it any more. List the groups and remove the old
+one by hand, with the repository variables from "A lost machine" set:
+
+```bash
+restic snapshots --tag sk-estate --group-by host,paths,tags     # the Paths column tells the groups apart
+restic forget --prune ID1 ID2 ...                               # the ids of the old group
+```
 
 ## Exit codes
 

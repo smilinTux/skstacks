@@ -160,7 +160,7 @@ the S3 keys or the repository password in chat, never put them in a command line
 human writes the credentials file at hidden prompts as the guide shows, and runs `sk-estate backup --reveal-key`
 themselves to store the password off the machine. You may add the `backup:` section to `estate.yml`, run `--setup`
 with the file they made, `backup`, `backup --check` and `doctor`. Never run `--reveal-key` yourself. A local path on the root disk is refused unless `backup.allow_same_disk: true`; set that only when
-the human says a same-disk copy is what they want. List each extra database with its `data_dir` (its own data directory, two levels under `/var/data`, never the whole app volume).
+the human says a same-disk copy is what they want. List each extra database with its `data_dir` (the Postgres directory itself, for example `/var/data/skapp-prod/shop/postgres`, never the whole app volume `/var/data/skapp-prod/shop`).
 
 ### Command order
 

@@ -75,6 +75,6 @@ overrides: {}                       # advanced: non-secret role keys merged last
 #   max_age_hours: 36               # doctor warns when the newest backup is older (fails at three times)
 #   deep_tmpfs_mb: 1024             # RAM the `backup --check --deep` throwaway database may use
 #   timer: {enabled: false, on_calendar: "*-*-* 03:30:00"}   # true installs a systemd timer
-#   databases: []                   # more Postgres databases: [{name: shop, kind: postgres, service: shop_db, database: shop, user: shop, data_dir: /var/data/shop/postgres}]
-#                                   # data_dir: the database's own data directory (two levels under /var/data, holds PG_VERSION); it stays out of the snapshot
+#   databases: []                   # more Postgres databases: [{name: shop, kind: postgres, service: shop_db, database: shop, user: shop, data_dir: /var/data/skapp-prod/shop/postgres}]
+#                                   # data_dir: the Postgres directory itself (PG_VERSION in it, or below single-entry directories), never the whole app volume; it stays out of the snapshot
 #   exclude: []                     # extra restic exclude patterns (absolute paths or globs)

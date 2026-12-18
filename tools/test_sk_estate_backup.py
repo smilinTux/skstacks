@@ -744,7 +744,7 @@ def test_a_partial_is_stale_only_against_a_complete_snapshot_that_is_not_in_the_
     snaps = [
         {"id": "a" * 64, "time": "2026-12-18T11:00:00Z", "tags": ["sk-estate", "sk-estate-partial"]},   # superseded by the next one
         {"id": "b" * 64, "time": "2026-12-18T11:30:00+00:00", "tags": ["sk-estate"]},
-        {"id": "c" * 64, "time": "2026-12-18T11:45:00.123456789+00:00", "tags": ["sk-estate", "sk-estate-partial"]},  # superseded too
+        {"id": "c" * 64, "time": "2026-12-18T11:45:00.123456789+00:00", "tags": ["sk-estate", "sk-estate-partial"]},  # after b: kept
         {"id": "d" * 64, "time": "2026-12-25T00:00:00Z", "tags": ["sk-estate"]},  # a week in the future: supersedes nothing
         {"id": "e" * 64, "time": "2026-12-18T11:59:00Z", "tags": ["sk-estate", "sk-estate-partial"]},  # this run's snapshot
         {"id": "f" * 64, "time": "2026-12-18T10:00:00-05:00", "tags": ["sk-estate", "sk-estate-partial"]},  # 15:00Z, after now: kept
@@ -754,7 +754,7 @@ def test_a_partial_is_stale_only_against_a_complete_snapshot_that_is_not_in_the_
     eng.restic = lambda args, timeout=0: (calls.append(args), Proc(0, ""))[1]
     eng._retention([], "e" * 64)
     first = [c for c in calls if c[0] == "forget" and "--tag" not in c][0]
-    assert sorted(first[1:]) == ["a" * 64, "c" * 64]
+    assert first[1:] == ["a" * 64]  # c is newer than the newest complete past snapshot (b), d is in the future, e is this run's
 
 
 @needs_restic
@@ -763,8 +763,7 @@ def test_a_mountpoint_that_is_a_symlink_to_a_mount_is_resolved(tmp_path, monkeyp
     real.mkdir()
     link = tmp_path / "mnt-link"
     link.symlink_to(real)
-    w = World(tmp_path, allow_same_disk=True, mountpoint=str(link))
-    w.settings["backup"]["path"] = str(link / "repo")
+    w = World(tmp_path, allow_same_disk=True, mountpoint=str(link), path=str(link / "repo"))
     seen = []
     monkeypatch.setattr(backup, "is_mount", lambda p: (seen.append(p), p == str(real))[1])  # only the real directory is a mount
     w.setup(f"restic_password: {RESTIC_PW}\n")

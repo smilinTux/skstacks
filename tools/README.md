@@ -412,7 +412,8 @@ venv), `/var/data` (without the SSO's live database directories and each listed 
 vault password file, then it prunes old
 snapshots (`backup.keep`, default 7 daily, 4 weekly, 6 monthly; partial snapshots are tagged and counted apart, so they never
 push complete ones out). It stops before the snapshot when a dump fails, refuses a `backup.databases[].data_dir`
-that is not a database's own directory (at least two levels under `/var/data`, holding `PG_VERSION`), and refuses a
+that is not the Postgres directory itself (`PG_VERSION` directly in it or below single-entry directories; a whole app
+volume is refused and the directory found is named), and refuses a
 local target on the same filesystem as `/`, `/var/data` or the instance unless `backup.allow_same_disk` is true
 (`backup.mountpoint` makes it refuse while the disk is not mounted).
 
