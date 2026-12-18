@@ -160,7 +160,7 @@ def from_mapping(raw: Any, env: dict[str, str] | None = None) -> Answers:
         "public_address": {"ipv4": pa.get("ipv4", "") or "", "ipv6": pa.get("ipv6", "") or ""},
     }
     stated = ts.get("enabled") is not None
-    intent = tailscale_intent(raw)
+    intent = tailscale_intent(raw, env)
     if stated:
         estate["tailscale"]["enabled"] = ts["enabled"]
     else:
@@ -210,12 +210,14 @@ def new_estate_tailscale_default(profile: str) -> bool:
     return profile == "tailnet"
 
 
-def tailscale_intent(raw: dict) -> list[str]:
-    """Answers keys that only make sense with Tailscale on (empty when there are none)."""
+def tailscale_intent(raw: dict, env: dict[str, str] | None = None) -> list[str]:
+    """Answers keys (and the auth key variable) that only make sense with Tailscale on; empty when there are none."""
     ts = raw.get("tailscale") or {}
     found = []
     if ts.get("auth_key_file"):
         found.append("tailscale.auth_key_file")
+    if (env or {}).get(ENV_SECRETS["tailscale_auth_key"], "").strip():
+        found.append(ENV_SECRETS["tailscale_auth_key"])
     if ts.get("login") == "url":
         found.append("tailscale.login: url")
     if ts.get("login_server"):
@@ -228,8 +230,8 @@ def tailscale_intent(raw: dict) -> list[str]:
 def tailscale_unstated_problem(a: Answers) -> str | None:
     """Why a NEW estate cannot be made from these answers as they stand, or None.
 
-    When the answers do not state tailscale.enabled but do set Tailscale up (a key file, url login, a
-    login server or ssh.tailnet_only), init does not guess: Tailscale is off by default for a new
+    When the answers do not state tailscale.enabled but do set Tailscale up (a key file or the
+    SK_ESTATE_TAILSCALE_AUTH_KEY variable, url login, a login server or ssh.tailnet_only), init does not guess: Tailscale is off by default for a new
     estate outside the tailnet profile, so the user must say which they want."""
     if a.tailscale_stated or not a.tailscale_intent or a.settings["profile"] == "tailnet":
         return None

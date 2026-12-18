@@ -314,12 +314,16 @@ def no_private_network(s: dict) -> bool:
     return not s["tailscale"]["enabled"] and s.get("private_client_cidrs") is None
 
 
-def private_app_hint(s: dict, err: str | None) -> str | None:
-    """app_schema's refusal of a private app, with the estate-level fix added when the cause is no tailnet.
+PRIVATE_VISIBILITIES = ("private", "private-sso")
+
+
+def private_app_hint(s: dict, err: str | None, visibility: object = None) -> str | None:
+    """app_schema's refusal of an app, with the estate-level fix added when the cause is no tailnet.
 
     Without Tailscale and without an explicit private_client_cidrs list nobody counts as private, so the
-    framework refuses `private` and `private-sso` (never opens them to the internet). Say how to fix it here."""
-    if err and "PRIVATE_CLIENT_CIDRS, which is empty" in err and no_private_network(s):
+    framework refuses `private` and `private-sso` (never opens them to the internet). The cause is read from
+    the estate and the requested visibility, never from the framework's wording."""
+    if err and visibility in PRIVATE_VISIBILITIES and no_private_network(s):
         return err + "; " + PRIVATE_APP_FIX
     return err
 

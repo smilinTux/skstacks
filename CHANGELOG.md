@@ -32,17 +32,20 @@ Each entry says what an instance must do, if anything.
   `--update`) whose answers do not state it keeps the estate's value. Pre-change estates render
   byte-identical role vaults and `estate.yml` (golden test).
 - Answers that set Tailscale up (`auth_key_file`, `login: url`, `login_server`,
-  `ssh.tailnet_only: true`) without stating `tailscale.enabled` are refused for a new estate
+  `ssh.tailnet_only: true`, or `SK_ESTATE_TAILSCALE_AUTH_KEY` in the environment) without stating `tailscale.enabled` are refused for a new estate
   (exit 65) instead of guessed.
 - A `private` or `private-sso` app on an estate without a tailnet was already refused; the
   message now says to turn Tailscale on or use `sso`. The door step names the same fix.
 - Fixes from the live Cloudflare-only run: doctor's `edge.dashboard_private` probes
   `/dashboard/` instead of `/` (a false failure with Tailscale off); preflight gains
-  `apps.private_network`, which fails a `private` or `private-sso` app that `up` would refuse;
-  `sk-estate app remove NAME` deletes an app file (the next `up --execute` removes the app, as it
-  already did for a deleted file).
+  `apps.private_network`, which fails a `private` or `private-sso` app that `up` would refuse
+  (it asks the framework's own `effective_visibility`, so an empty, unsafe or catch-all
+  `private_client_cidrs` fails here too); `sk-estate app remove NAME` deletes an app file (the
+  next `up --execute` removes the app, as it already did for a deleted file), also an invalid
+  one that blocks `up`, and `--purge-secrets` deletes the app's stored secrets (without it they
+  stay, and an app added again under the same name gets them back).
 - skfence: new knob `DASHBOARD_REDIRECT_FULL_URL` (default `false`, rendering unchanged). True makes
-  `/dashboard` redirect to `https://<host>/dashboard/` (Traefik matches `redirectRegex` against the
+  `/dashboard` (with or without a query string) redirect to `https://<host>/dashboard/` (Traefik matches `redirectRegex` against the
   full URL, so the old `^/dashboard$` never matched and the request answered 418). The starter sets
   it. skfenceha is unchanged.
 - Docs: the quickstart leads with Cloudflare only and gains "Create your Cloudflare tokens"

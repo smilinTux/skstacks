@@ -384,6 +384,23 @@ def test_tailscale_set_up_but_not_stated_is_named_not_guessed(tmp_path, mutate, 
     assert problem and needle in problem and "tailscale.enabled is not set" in problem
 
 
+@pytest.mark.parametrize("login", [None, "authkey"])
+def test_the_auth_key_variable_counts_as_setting_tailscale_up(tmp_path, login):
+    raw = _answers_without_tailscale(tmp_path)
+    if login:
+        raw["tailscale"] = {"login": login}
+    env = {"SK_ESTATE_TAILSCALE_AUTH_KEY": "tskey-auth-not-real"}
+    a = answers.from_mapping(raw, env=env)
+    assert "SK_ESTATE_TAILSCALE_AUTH_KEY" in a.tailscale_intent
+    problem = answers.tailscale_unstated_problem(a)
+    assert problem and "SK_ESTATE_TAILSCALE_AUTH_KEY" in problem and "tskey-auth-not-real" not in problem
+    # stated, the variable is just the key; empty, it is no intent
+    raw["tailscale"] = {"enabled": True}
+    assert answers.tailscale_unstated_problem(answers.from_mapping(raw, env=env)) is None
+    raw.pop("tailscale")
+    assert answers.from_mapping(raw, env={"SK_ESTATE_TAILSCALE_AUTH_KEY": "  "}).tailscale_intent == []
+
+
 def test_the_shipped_answers_example_is_the_cloudflare_door_alone():
     raw = yaml.safe_load((STARTER / "answers.yml.example").read_text())
     assert raw["profile"] == "tunnel"
@@ -415,11 +432,15 @@ def test_private_app_hint_names_the_fix_only_when_tailscale_is_the_cause(raw, ci
     s["tailscale"]["enabled"] = ts
     s["private_client_cidrs"] = cidrs
     err = "visibility private needs skapp.PRIVATE_CLIENT_CIDRS, which is empty (this estate has no private network)"
-    out = settings.private_app_hint(s, err)
+    out = settings.private_app_hint(s, err, "private")
     assert out.startswith(err)
     assert ("tailscale.enabled: true" in out) is expect_hint
-    assert settings.private_app_hint(s, None) is None
-    assert settings.private_app_hint(s, "visibility: must be one of x") == "visibility: must be one of x"
+    assert settings.private_app_hint(s, None, "private") is None
+    # the cause is read from the estate and the visibility, never from the framework's wording
+    assert settings.private_app_hint(s, "any wording", "private-sso") == (
+        "any wording; " + settings.PRIVATE_APP_FIX if expect_hint else "any wording")
+    assert settings.private_app_hint(s, "visibility: must be one of x", "secret") == "visibility: must be one of x"
+    assert settings.private_app_hint(s, "x", "sso") == "x"
 
 
 def test_interactive_prompt_needs_a_terminal(monkeypatch):

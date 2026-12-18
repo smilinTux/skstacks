@@ -286,15 +286,20 @@ How it is done without changing any existing estate:
   answers and pass `--update`.
 - Answers that set Tailscale up (a key file, `login: url`, a login server or
   `ssh.tailnet_only: true`) but do not state `enabled` are refused for a new estate (exit 65)
-  instead of guessed either way, outside the tailnet profile.
+  instead of guessed either way, outside the tailnet profile. `SK_ESTATE_TAILSCALE_AUTH_KEY`
+  in the environment counts as setting it up.
 - A `private` or `private-sso` app with no tailnet and no explicit `private_client_cidrs` was
   already refused by `app_schema.effective_visibility` (nobody would match the rule); it is
   never opened to the internet. `sk-estate` now adds the fix to that message (turn Tailscale
   on, or use `sso`). With explicit `private_client_cidrs` the behaviour is unchanged.
 - Preflight's `apps.private_network` flags such an app before `up` (the SE-09a live run
-  showed preflight passing one that `up` then refused). `sk-estate app remove NAME`
-  deletes the app file; the next `up --execute` removes the app as it already did for a
-  deleted file.
+  showed preflight passing one that `up` then refused). It calls the framework's
+  `effective_visibility` with the same arguments as `up` (`profile == "tailnet"` and the
+  effective `private_client_cidrs`), so the two cannot disagree. `sk-estate app remove NAME`
+  deletes the app file (any plain file name, so an invalid file that blocks `up` can go too);
+  the next `up --execute` removes the app as it already did for a deleted file. The app's
+  slot in `secrets.vault.yml` stays unless `--purge-secrets` is given; a kept slot is reused
+  by an app added later under the same name.
 - With Tailscale off the dashboard is `sso` on the tunnel. Two fixes from the live run:
   doctor's `edge.dashboard_private` probes `/dashboard/` (the routers match only `/api`
   and `/dashboard/`, so `/` was a false 404), and `/dashboard` without the slash answered

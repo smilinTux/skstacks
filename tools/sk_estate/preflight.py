@@ -23,6 +23,7 @@ from typing import Callable
 import yaml
 
 from . import EstateError, scrubbed_env
+from . import framework as framework_mod
 from . import settings as settings_mod
 from .cloudflare_ro import CloudflareError, CloudflareRO
 
@@ -225,6 +226,8 @@ class Context:
     load_secrets: Callable[[], dict]
     cf_factory: Callable[[str], CloudflareRO] = CloudflareRO
     load_apps: Callable[[], list[dict]] = lambda: []
+    # the framework's app_schema, the module `up` uses for the same rule (steps.base.Context.schema)
+    load_schema: Callable[[], object] = framework_mod.load_app_schema
     cache: dict = field(default_factory=dict)
 
     def secrets(self) -> dict:
@@ -574,20 +577,30 @@ def check_dns_conflicts(ctx: Context) -> CheckResult:
     return _cf_guard("dns.conflicts", title, run)
 
 
-PRIVATE_VISIBILITIES = ("private", "private-sso")
-
-
 def check_apps_private(ctx: Context) -> CheckResult:
-    """A private app needs a private network: `up` refuses it otherwise (app_schema), so say so here first."""
+    """Every app's visibility can be enforced, by the rule `up` applies (steps.base.load_apps): the framework's
+    app_schema.effective_visibility with this estate's private client ranges. `up` refuses the others (exit 65)."""
     s = ctx.settings
-    private = sorted(str(a.get("name")) for a in ctx.load_apps() if a.get("visibility") in PRIVATE_VISIBILITIES)
-    if not private:
-        return _r("apps.private_network", PASS, "No app needs a private network")
-    if not settings_mod.no_private_network(s):
-        return _r("apps.private_network", PASS, f"{len(private)} private app(s) have a private network", apps=private)
-    return _r("apps.private_network", FAIL, "A private app has no private network",
-              ", ".join(f"apps/{n}.yml" for n in private) + " ask for private or private-sso, and `up` refuses them (exit 65)",
-              settings_mod.PRIVATE_APP_FIX + "; or `sk-estate app remove NAME`", apps=private)
+    apps = ctx.load_apps()
+    if not apps:
+        return _r("apps.private_network", PASS, "No app to check")
+    try:
+        schema = ctx.load_schema()
+    except EstateError as exc:
+        return _r("apps.private_network", FAIL, "Cannot load the framework's app rules", str(exc), exc.next_action)
+    cidrs = settings_mod.effective_private_client_cidrs(s)
+    bad, problems = [], []
+    for a in apps:
+        vis = a.get("visibility", "sso")
+        _, err = schema.effective_visibility(vis, s["profile"] == "tailnet", cidrs)
+        if err:
+            bad.append(str(a.get("name")))
+            problems.append(f"apps/{a.get('name')}.yml: {settings_mod.private_app_hint(s, err, vis)}")
+    if not bad:
+        return _r("apps.private_network", PASS, f"Every app's visibility can be enforced ({len(apps)} app(s))")
+    return _r("apps.private_network", FAIL, "An app's visibility cannot be enforced, and `up` refuses it (exit 65)",
+              "; ".join(problems),
+              "fix the visibility or private_client_cidrs named above, or `sk-estate app remove NAME`", apps=sorted(bad))
 
 
 def check_ts_control(ctx: Context) -> CheckResult:

@@ -110,6 +110,8 @@ def _app_args(p: argparse.ArgumentParser) -> None:  # SE-06c
     rm = sub.add_parser("remove", help="delete apps/NAME.yml (`up --execute` then removes the app)")
     _common(rm, True)
     rm.add_argument("name")
+    rm.add_argument("--purge-secrets", action="store_true",
+                    help="also delete the app's stored secrets from secrets.vault.yml")
     sec = sub.add_parser("secret", help="app secrets")
     _common(sec, True)
     sec_sub = sec.add_subparsers(dest="secret_command", parser_class=_Parser)

@@ -446,8 +446,11 @@ def test_dashboard_redirect_full_url_matches_what_traefik_matches(env):
         assert not re.search("^/dashboard$", url)
         assert re.search(rr["regex"], url)
         assert _go_replace(rr["regex"], rr["replacement"], url) == "https://traefik.example.com/dashboard/"
+    # Traefik's URL carries the query string: it is matched and kept
+    assert _go_replace(rr["regex"], rr["replacement"], "https://traefik.example.com/dashboard?x=1") == \
+        "https://traefik.example.com/dashboard/?x=1"
     for url in ("https://traefik.example.com/dashboard/", "https://traefik.example.com/dashboardx",
-                "https://traefik.example.com/x/dashboard", "https://traefik.example.com/dashboard?x=1"):
+                "https://traefik.example.com/x/dashboard", "https://traefik.example.com/dashboard/?x=1"):
         assert not re.search(rr["regex"], url), url
 
 

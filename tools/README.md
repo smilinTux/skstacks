@@ -221,7 +221,7 @@ check ends `pass`, `warn`, `fail` or `skip`; `warn` never fails the run.
 | `cf.dns_access` | the API token can list the zone's DNS records |
 | `dns.conflicts` | no planned name already has a record the kit does not own (only `managed by skdoor <tunnel name>` is ours; `overrides.skdoor.ADOPT_DNS: true` downgrades this to a warning) |
 | `tailscale.control` | the Tailscale control server, or your `login_server`, is reachable |
-| `apps.private_network` | an app asking for `private` or `private-sso` has a private network (Tailscale on, or an explicit `private_client_cidrs`); otherwise it fails, because `up` would refuse the app (exit 65) |
+| `apps.private_network` | every app's visibility passes the framework's `effective_visibility`, called as `up` calls it; a `private` or `private-sso` app with no tailnet and no usable `private_client_cidrs` (missing, empty, overlapping unsafe networks or catch-all) fails, because `up` would refuse it (exit 65) |
 
 Read-only API calls cannot prove write permission, so `cf.tunnel_access` and
 `cf.dns_access` show read access; `up` exercises writes and names any refusal.
@@ -364,7 +364,7 @@ with its replicas, how to sign in (URL, user `akadmin`, the admin email, and whe
 ```
 sk-estate app add NAME --image REF --port N [--kind container|host] [--visibility V] [--health PATH] [--hostname LABEL] [--force]
 sk-estate app list
-sk-estate app remove NAME
+sk-estate app remove NAME [--purge-secrets]
 printf %s "$VALUE" | sk-estate app secret set NAME VAR
 ```
 
@@ -374,9 +374,11 @@ writes nothing. It refuses to replace a file without `--force` (64), prints wher
 the next command (`sk-estate up --execute`). For `--kind host` (no `--image`) it also prints the
 `docker_gwbridge` gateway address the process must listen on. `app list` shows each app, its effective
 visibility and URL, and exits 65 listing any invalid file. `app remove` deletes `apps/NAME.yml` and nothing
-else (an unknown name is 65, a name that is not a plain app name is 64); the next `up --execute` removes the
-app's stack, route and DNS record, as it does for any app whose file is gone. The app's stored secrets stay in
-`secrets.vault.yml`. `app secret set` reads the value from
+else (no such file is 65, a symlink is 65 and left alone, a name with a path separator, `..` or a leading dot is
+64); it also removes an invalid file that blocks `up`. The next `up --execute` removes the app's stack, route
+and DNS record, as it does for any app whose file is gone. The app's stored secrets stay in
+`secrets.vault.yml`, and an app added again under the same name gets them back, unless `--purge-secrets` is
+given: that deletes the app's slot (the other secrets are kept), also when the file is already gone. `app secret set` reads the value from
 **standard input only** (on a terminal it asks without echo); it is never an argument, it is never printed, it
 must be declared in the app's `secrets:` list, and it is stored in `secrets.vault.yml` (the other secrets
 are kept). `up --execute` then turns it into a Swarm secret. `app add`, `app remove` and `app secret set`

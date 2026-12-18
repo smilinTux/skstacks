@@ -143,8 +143,6 @@ through the steps above, or an agent that can drive your own browser does the cl
 are signed in. Never paste a token into a chat. To check a token works without showing it to
 anyone, `sk-estate preflight` (step 4) asks Cloudflare read-only questions with both.
 
-**An email address** for certificate notices, and one for the first login.
-
 ## Pick a profile
 
 Most people keep the default, `tunnel`, and do not need Tailscale. The other two are other setups.
@@ -412,7 +410,9 @@ sk-estate up --execute
 ```
 
 The `up --execute` that follows removes the app's stack, its route and its DNS record. Its
-stored secrets stay in the vault. A `private` or `private-sso` app on an estate without
+stored secrets stay in the vault, and an app you add later under the same name gets them back.
+To delete them too, add `--purge-secrets` (`sk-estate app remove notes --purge-secrets`); it also
+works after the file is already gone. A `private` or `private-sso` app on an estate without
 Tailscale is refused by `preflight` and `up` (exit 65): turn Tailscale on
 ([TAILSCALE.md](./TAILSCALE.md)), change the app to `sso`, or remove it this way.
 
@@ -566,8 +566,13 @@ Read these before you rely on it.
 - **`private` trusts the whole tailnet,** including devices shared into it from other
   tailnets and anything another node forwards. Restrict who may reach this machine's ports 80
   and 443 with your tailnet's access rules, and do not share this node out.
-- **SSH.** In `direct`, SSH is open to the world unless you set `ssh.tailnet_only: true`
-  (needs Tailscale; do it only while connected over the tailnet).
+- **SSH.** The host firewall accepts SSH on every interface. In `direct`, SSH is open to the
+  world unless you set `ssh.tailnet_only: true` (needs Tailscale; do it only while connected
+  over the tailnet). In the default `tunnel` profile without Tailscale, `ssh.tailnet_only` is
+  not available: reach the machine over SSH from your own network or its console only. At home
+  behind a router, do not forward port 22 to it. On a VPS with a public IP, allow port 22 only
+  from your own address in the provider's firewall (often called a security group), or turn
+  SSH off there and use the provider's web console.
 - **An app with `secret_env: true`** has its secret in its service definition, readable with
   `docker service inspect`.
 - **The ACME token is readable by the edge's socket proxy.** That is why it can edit DNS in

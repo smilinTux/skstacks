@@ -210,7 +210,7 @@ def test_a_private_app_without_a_private_network_fails_preflight_with_the_fix(vi
     s = base_settings()  # Tailscale off, no private_client_cidrs
     res = run("apps.private_network", make_ctx(s, apps=[{"name": "vault", "visibility": vis}, {"name": "blog"}]))
     assert res.status == "fail" and "apps/vault.yml" in res.detail and "blog" not in res.detail
-    assert "tailscale.enabled: true" in res.next_action and "visibility sso" in res.next_action
+    assert "tailscale.enabled: true" in res.detail and "visibility sso" in res.detail
     assert "app remove" in res.next_action and res.evidence["apps"] == ["vault"]
 
 
@@ -220,6 +220,45 @@ def test_private_apps_pass_preflight_with_tailscale_or_an_explicit_list():
     s = base_settings(private_client_cidrs=["203.0.113.0/24"])
     assert run("apps.private_network", make_ctx(s, apps=apps)).status == "pass"
     assert run("apps.private_network", make_ctx(base_settings(), apps=[{"name": "blog", "visibility": "sso"}])).status == "pass"
+    assert run("apps.private_network", make_ctx(base_settings(), apps=[])).status == "pass"
+
+
+# Every estate shape here passes settings.validate. Preflight must say what `up` says (steps.base.load_apps:
+# app_schema.effective_visibility with effective_private_client_cidrs), never a rule of its own.
+PRIVATE_CASES = {
+    "off, no list": ({}, False),
+    "off, explicit empty list": ({"private_client_cidrs": []}, False),
+    "on, explicit empty list": ({"tailscale": {"enabled": True}, "private_client_cidrs": []}, False),
+    "off, list overlapping the unsafe nets": ({"private_client_cidrs": ["10.0.0.0/8"]}, False),
+    "off, list matching every address": ({"private_client_cidrs": ["0.0.0.0/0"]}, False),
+    "on, default ranges": ({"tailscale": {"enabled": True}}, True),
+    "off, a documentation range": ({"private_client_cidrs": ["203.0.113.0/24"]}, True),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PRIVATE_CASES))
+@pytest.mark.parametrize("vis", ["private", "private-sso"])
+def test_preflight_and_up_agree_on_every_private_app(case, vis, tmp_path):
+    from sk_estate import framework
+
+    over, ok = PRIVATE_CASES[case]
+    s = base_settings(**over)
+    assert settings.validate({**yaml.safe_load((STARTER / "estate.yml.example").read_text()), **over}) == []
+    res = run("apps.private_network", make_ctx(s, apps=[{"name": "vault", "visibility": vis}]))
+    _, up_err = framework.load_app_schema().effective_visibility(vis, False, settings.effective_private_client_cidrs(s))
+    assert (up_err is None) is ok
+    assert res.status == ("pass" if ok else "fail"), (case, res.detail)
+    if not ok:
+        assert up_err in res.detail and res.evidence["apps"] == ["vault"] and "app remove" in res.next_action
+
+
+def test_preflight_reports_a_framework_without_app_rules_instead_of_crashing():
+    def broken():
+        raise EstateError("app_schema.py is missing", 69, "use a release with the skapp role")
+    ctx = make_ctx(apps=[{"name": "vault", "visibility": "private"}])
+    ctx.load_schema = broken
+    res = run("apps.private_network", ctx)
+    assert res.status == "fail" and "missing" in res.detail
 
 
 def test_tailscale_checks_skip_when_it_is_off():

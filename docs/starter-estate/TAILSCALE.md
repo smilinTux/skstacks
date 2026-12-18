@@ -174,6 +174,22 @@ quickstart). To remove the machine from your tailnet:
 If you are done with the whole tailnet and made it for the estate, you can delete it in the
 admin console settings.
 
+## Turning it off
+
+To go back to the Cloudflare door alone on an estate that has Tailscale on:
+
+1. Change every `private` or `private-sso` app to `public` or `sso`, or remove it with
+   `sk-estate app remove NAME`. Without Tailscale (and without your own `private_client_cidrs`
+   list) they cannot be enforced, and `preflight` and `up` refuse them (exit 65). If your
+   answers set `ssh.tailnet_only: true`, set it to `false`: it needs Tailscale.
+2. In your answers file, set `enabled: false` in the `tailscale:` block, then run
+   `sk-estate init --answers /root/answers.yml --update`. It writes `tailscale.enabled: false`
+   into `estate.yml`.
+3. Run `sk-estate up --execute`.
+
+This stops the estate using Tailscale. It does not uninstall Tailscale or log the machine out:
+the node stays in your tailnet. To take it out, follow "8. Tearing down" above.
+
 ## A self-hosted control server
 
 `tailscale.login_server` exists for the project's own offline lab tests. A self-hosted control
