@@ -681,9 +681,9 @@ class Engine:
                 raise EstateError("missing S3 credential(s): " + ", ".join(missing), EXIT_DATA,
                                   "put them in a root-only file and run `sk-estate backup --setup --credentials-file FILE` "
                                   "(or `-` to read them from stdin)")
-        elif not Path(self.b["path"]).exists():
-            Path(self.b["path"]).mkdir(parents=True, mode=0o700)
         self.paths_guard()
+        if self.b["target"] == "local" and not Path(self.b["path"]).exists():
+            Path(self.b["path"]).mkdir(parents=True, mode=0o700)
         steps = []
         changed = self.vault().write_if_changed(self.vault_file, HEADER + yaml.safe_dump({k: new[k] for k in CRED_KEYS}, sort_keys=False))
         steps.append({"id": "credentials", "status": "changed" if changed else "done", "changed": changed,
