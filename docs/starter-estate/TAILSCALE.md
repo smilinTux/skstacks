@@ -187,9 +187,10 @@ To go back to the Cloudflare door alone on an estate that has Tailscale on:
    into `estate.yml`. A `tailnet`-profile estate must change profile in the same edit: `init`
    refuses `enabled: false` with `profile: tailnet` (exit 65). Set `profile: tunnel` (which
    also needs `hostnames: flat`) or `profile: direct`. **This makes the estate reachable from
-   the internet:** in a `tailnet` estate `public` apps answer only on the tailnet, but after
-   the switch every `public` app is open to anyone with no login, and the login page and
-   `sso` apps are reachable from the internet too. Check each app's visibility before you
+   the internet:** in a `tailnet` estate everything, the login page and the dashboard
+   included, answers only on the tailnet. After the switch the login page, the dashboard and
+   every `sso` app are reachable from the internet (behind the login), and any app you made
+   `public` in step 1 is open to anyone with no login. Check each app's visibility before you
    run step 3.
 3. Run `sk-estate up --execute`.
 

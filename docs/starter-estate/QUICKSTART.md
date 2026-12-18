@@ -301,7 +301,7 @@ and `up`. Each is one DNS label:
 - the sample app: `hostname:` in `/srv/estate/apps/hello.yml`.
 
 The login and dashboard labels must differ, and the login label may not be `traefik`, `www`,
-`capauth` or a role name (`init` names the clash if it is). `preflight` then checks the new names in
+`capauth` or a role name (`preflight` names the clash, exit 65). `preflight` then checks the new names in
 Cloudflare. The dry run of `up` may still show the default names on the removed (`-`) lines
 of its diff: that is the file `init` wrote, and `up` rewrites it.
 
@@ -484,7 +484,8 @@ itself. Have the machine's console (or SSH from your own network) at hand first:
    `sk-estate init --answers /root/answers.yml --update`.
 3. `sudo tailscale logout`
 4. `sk-estate up --execute --from tailnet` (logs in to the new tailnet; with
-   `tailscale.login: url` it stops and asks you to sign in through a browser link instead).
+   `tailscale.login: url` it stops (exit 75) and prints a link to sign in through a browser;
+   sign in, then run this step again).
 5. `sk-estate up --execute --only tailnet` (records the machine's new tailnet address; the
    first login can still report the old one).
 6. `sk-estate up --execute` (moves the private DNS records to the new address).
