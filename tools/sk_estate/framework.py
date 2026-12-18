@@ -79,3 +79,18 @@ def load_app_schema(root: Path | None = None) -> ModuleType:
         if not callable(getattr(module, fn, None)):
             raise EstateError(f"{path} does not define {fn}()", EXIT_UNSUPPORTED)
     return module
+
+
+def effective_visibility(schema: ModuleType, visibility, tailnet_only: bool, cidrs, swarm_pool: str = ""):
+    """`schema.effective_visibility` with the Docker ranges the estate will have.
+
+    sk-estate checks app files before Docker is installed, so it passes the ranges it plans
+    (the framework overlay block, the Swarm pool from `swarm.default_addr_pool` or Swarm's
+    default, Docker's built-in bridge pools). The deploy play checks again against the real
+    ranges it reads on the node. A framework that predates the live-range check has no
+    `planned_docker_nets` and gets the old call, so a pinned older release behaves as it did.
+    """
+    planned = getattr(schema, "planned_docker_nets", None)
+    if not callable(planned):
+        return schema.effective_visibility(visibility, tailnet_only, cidrs)
+    return schema.effective_visibility(visibility, tailnet_only, cidrs, planned(swarm_pool))

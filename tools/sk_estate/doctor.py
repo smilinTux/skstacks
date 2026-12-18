@@ -862,6 +862,8 @@ def check_firewall(ctx: Context, o: Opts) -> CheckResult:
     v = Firewall().verify(ctx)
     if v.ok:
         return _r("firewall.active", PASS, "The host firewall table is loaded", v.detail)
+    if v.stale:  # the table is loaded; only the recorded baseline is out of date
+        return _r("firewall.active", WARN, "The host firewall table is loaded, its baseline is out of date", v.detail, v.next_action)
     return _r("firewall.active", FAIL, "The host firewall is not active", v.detail, v.next_action)
 
 

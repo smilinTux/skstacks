@@ -153,6 +153,50 @@
           tags:
             - always
 
+        - name: Read the address ranges Docker really uses on every manager (read-only, nothing is changed)
+          # The private client networks are checked against these, not a fixed 10/8 list: the Swarm
+          # pool (moved or default), the daemon's pools, and the subnet of EVERY Docker network on
+          # the node (ingress, docker_gwbridge, bridge, and every overlay or bridge a stack made,
+          # which includes the per-app edge networks Traefik joins). Traefik can be scheduled on ANY
+          # manager (replicas 1, constraint node.role == manager) and a local bridge or the daemon's
+          # pools exist only on their own node, so every manager is read and the ranges are merged.
+          # A manager that cannot be reached or read, or output that is missing a part, keeps the
+          # fixed list (the validator warns when it does). Worker nodes are not read: Traefik never
+          # runs on one.
+          shell: |
+            set -u
+            echo "swarm_state=$(docker info --format '{{ '{{.Swarm.LocalNodeState}}' }}' 2>/dev/null)"
+            echo "swarm_pool=$(docker info --format '{{ '{{with .Swarm.Cluster}}{{json .DefaultAddrPool}}{{else}}null{{end}}' }}' 2>/dev/null)"
+            echo "daemon_pools=$(docker info --format '{{ '{{json .DefaultAddressPools}}' }}' 2>/dev/null)"
+            for n in ingress docker_gwbridge bridge; do
+              echo "network.$n=$(docker network inspect "$n" --format '{{ '{{json .IPAM.Config}}' }}' 2>/dev/null || echo null)"
+            done
+            ids=$(docker network ls -q --no-trunc 2>/dev/null)
+            echo "networks_listed=$(printf '%s\n' "$ids" | grep -c .)"
+            for id in $ids; do
+              echo "network_all=$(docker network inspect "$id" --format '{{ '{{json .IPAM.Config}}' }}' 2>/dev/null || echo unreadable)"
+            done
+          args:
+            executable: /bin/bash
+          loop: "{{ groups[target_manager_group | default('swarm_managers')] | default([inventory_hostname]) }}"
+          delegate_to: "{{ item }}"
+          ignore_unreachable: true
+          register: skapp_docker_probe
+          changed_when: false
+          failed_when: false
+          check_mode: false
+          tags:
+            - always
+
+        - name: Join the managers' probes into the one text the validator reads
+          # One section per manager, a header that says how many were expected. A manager that did not
+          # answer (unreachable, or a non-zero exit) contributes an empty section, which the validator
+          # reads as unknown for the whole text.
+          set_fact:
+            skapp_probe_text: "managers_expected={{ (skapp_docker_probe.results | default([])) | length }}\n{% for r in skapp_docker_probe.results | default([]) %}{{ (r.stdout | default('')) if ((r.rc | default(1)) == 0 and not (r.unreachable | default(false))) else '' }}{% if not loop.last %}\n=== manager ===\n{% endif %}{% endfor %}"
+          tags:
+            - always
+
         - name: Validate the app file and decide its effective visibility
           # Same file the sk-estate tool imports, so the rules exist once. It reads the app file
           # only: no secret value is ever passed to it.
@@ -165,6 +209,8 @@
               - "{{ skapp_tailnet_only | string | lower }}"
               - --private-cidrs
               - "{{ skapp_cidrs | to_json }}"
+              - --docker-probe
+              - "{{ skapp_probe_text | default('') }}"
               - --env
               - "{{ env }}"
               - --cloudflared

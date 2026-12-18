@@ -80,6 +80,10 @@ class Runner:
     argv is appended, redacted, to the run's command log.
     """
 
+    # How long to wait for the output reader after a child was killed, or has exited.
+    JOIN_AFTER_KILL = 5
+    JOIN_AFTER_EXIT = 30
+
     def __init__(self, redact: Callable[[str], str], command_log: Path | None = None, lock_fd: int | None = None):
         self.redact = redact
         self.command_log = command_log
@@ -126,10 +130,20 @@ class Runner:
             child = subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd, pass_fds=keep)
 
+            stop = threading.Event()
+
             def pump() -> None:
-                for line in iter(child.stdout.readline, b""):
-                    fh.write(self.redact(line.decode(errors="replace")).encode())
-                    fh.flush()
+                # Once the caller has given up on the pipe (stop is set, the log file is closed and
+                # re-read), a grandchild that kept it open must not make this thread write to a closed
+                # file: that would print a traceback to stderr, and it would bypass the final masking.
+                try:
+                    for line in iter(child.stdout.readline, b""):
+                        if stop.is_set():
+                            return
+                        fh.write(self.redact(line.decode(errors="replace")).encode())
+                        fh.flush()
+                except (OSError, ValueError):
+                    return  # the log file was closed under us, or the pipe went away: nothing left to copy
 
             reader = threading.Thread(target=pump, daemon=True)
             reader.start()
@@ -144,9 +158,11 @@ class Runner:
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
-                reader.join(5)
+                reader.join(self.JOIN_AFTER_KILL)
+                stop.set()
                 return Proc(124, "", f"{Path(argv[0]).name} timed out after {timeout}s")
-            reader.join(30)
+            reader.join(self.JOIN_AFTER_EXIT)
+            stop.set()
             return Proc(rc)
         except FileNotFoundError:
             return Proc(127, "", f"{argv[0]}: not found")
@@ -175,6 +191,7 @@ class Verdict:
     ok: bool
     detail: str = ""
     next_action: str | None = None
+    stale: bool = False  # not ok only because a recorded baseline no longer applies (nothing is known to be wrong)
 
 
 @dataclass
@@ -282,10 +299,11 @@ class Context:
         """Is CrowdSec on at the edge of this estate? Decided from durable signals, never the state file alone.
 
         Any one is enough: edge.final completed in state; the live skfence `middlewares.yml` already
-        names the bouncer; the skfence Traefik service already exists; the skfence vault already says
-        CROWDSEC_ENABLED true. Only a true first
-        install (none of them) deploys the edge with CrowdSec off, so a re-run of `edge` on a live
-        estate (new framework commit, an override change, a deleted state file) never turns it off."""
+        names the bouncer; the skfence vault already says CROWDSEC_ENABLED true (the vault `init`
+        writes says false, so true was set by an earlier run); or BOTH the skfence Traefik service and
+        the sksec CrowdSec service already exist. Only a true first install (none of them) deploys the
+        edge with CrowdSec off, so a re-run of `edge` on a live estate (new framework commit, an
+        override change, a deleted state file) never turns it off."""
         if self.state.is_done("edge.final"):
             return True
         if "crowdsec" in self.cache:
@@ -295,9 +313,24 @@ class Context:
             self.cache["crowdsec"] = True  # once seen on, always on for this run (never cache "off")
         return on
 
+    def _estate_exists(self) -> bool:
+        """Is there any sign of an estate on this host already (files or state, not Docker)?"""
+        if self.path("/var/data/config/skfence-prod").exists():
+            return True
+        # Steps that run before Docker exists (preflight, host packages, controller, render) say nothing
+        # about an estate: a first install interrupted there must still be able to start the daemon.
+        before_docker = ("preflight", "controller", "render", "host.")
+        return any(isinstance(rec, dict) and rec.get("status") == "done" and not sid.startswith(before_docker)
+                   for sid, rec in self.state.data.get("steps", {}).items())
+
     def _crowdsec_signal(self) -> bool:
-        """The durable signals. A signal that exists but cannot be read is an error, never "off":
-        guessing "first install" on a live estate would turn the shield off."""
+        """The durable signals, files and vault first, Docker last. A signal that exists but cannot be
+        read is an error, never "off": guessing "first install" on a live estate would turn the shield off.
+
+        Docker is asked only when the files and the vault have not already answered "on". If nothing on
+        the host shows an estate (no skfence config, no finished step), a Docker that does not answer is
+        a first install: the Docker step is the one that starts the daemon, and this runs before it. On a
+        host that does show an estate, a Docker error stops the run."""
         mw = self.path("/var/data/config/skfence-prod/dynamic/middlewares.yml")
         if mw.exists():
             try:
@@ -306,17 +339,43 @@ class Context:
             except OSError as exc:
                 raise EstateError(f"cannot read {mw} ({type(exc).__name__}), so CrowdSec's state is unknown",
                                   EXIT_FAILED, "fix its permissions, then run `sk-estate up --execute` again") from None
-        if self.runner.run(["docker", "service", "inspect", "skfence-prod_traefik"], timeout=60).ok:
-            return True  # the edge already exists: this is not a first install
         dest = self.instance / instance_mod.role_vault_rel("skfence")
+        vault_on = False
         if dest.exists():
             try:
                 data = yaml.safe_load(self.vault().view_text(dest))
             except (EstateError, yaml.YAMLError):
                 raise EstateError(f"cannot decrypt or parse {dest.name}, so CrowdSec's state is unknown", EXIT_FAILED,
                                   "restore the vault password file this instance was created with, then run `sk-estate up --execute` again") from None
-            return bool(((data or {}).get("skfence") or {}).get("CROWDSEC_ENABLED"))
-        return False
+            vault_on = bool(((data or {}).get("skfence") or {}).get("CROWDSEC_ENABLED"))
+        if vault_on:
+            return True  # an existing estate whose vault answers: Docker is not asked
+        # The edge service counts only together with the shield: an install interrupted after the first
+        # edge deploy and before the shield has the traefik service but never had CrowdSec, so it keeps
+        # first-install semantics (CrowdSec off until edge.final). The vault `init` writes says off.
+        strict = self._estate_exists()
+        try:
+            both = self.service_exists("skfence-prod_traefik") and self.service_exists("sksec-prod_crowdsec")
+        except EstateError:
+            if strict:
+                raise
+            self.warn("docker did not answer: CrowdSec is treated as off, as on a first install (no estate was found on this host)")
+            return False
+        return both  # the edge and its shield already exist: this is not a first install
+
+    def service_exists(self, name: str) -> bool:
+        """Does this Swarm service exist? Only "no such service" (or no Swarm manager, or no Docker binary
+        yet, as on a blank host) means no. Any other Docker error (daemon down, timeout, permission) is
+        an error: guessing "absent" on a live estate would turn the shield off."""
+        p = self.runner.run(["docker", "service", "inspect", name], timeout=60)
+        if p.ok:
+            return True
+        said = (p.err + "\n" + p.out).lower()
+        if p.rc == 127 or "no such service" in said or "not a swarm manager" in said:
+            return False
+        raise EstateError(f"cannot ask Docker whether {name} exists (exit {p.rc}: {self.redact((p.err or p.out).strip()[:160])}), "
+                          "so CrowdSec's state is unknown", EXIT_FAILED,
+                          "make sure Docker answers (`docker info`), then run `sk-estate up --execute` again")
 
     def impatient(self):
         """`with ctx.impatient():` verifications probe once and never wait (used for the skip check)."""
@@ -389,7 +448,8 @@ def load_apps(ctx: Context) -> list[AppInfo]:
         if errs:
             problems += [f"apps/{f.name}: {e}" for e in errs]
             continue
-        eff, err = schema.effective_visibility(data.get("visibility", "sso"), tailnet_only, cidrs)
+        eff, err = framework_mod.effective_visibility(schema, data.get("visibility", "sso"), tailnet_only, cidrs,
+                                                      s["swarm"]["default_addr_pool"])
         err = settings_mod.private_app_hint(s, err, data.get("visibility", "sso"))
         if err:
             problems.append(f"apps/{f.name}: {err}")

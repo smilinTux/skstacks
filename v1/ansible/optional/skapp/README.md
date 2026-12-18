@@ -111,9 +111,33 @@ The estate's own settings can tighten what a file asks for, without the file cha
 
 - `TAILNET_ONLY: true`: `sso` becomes `private-sso`, `private` stays, and `public` is refused.
 - `PRIVATE_CLIENT_CIDRS: []`: `private` and `private-sso` are refused (nobody could match).
-- `PRIVATE_CLIENT_CIDRS` may not match every address (a `/0`) or overlap the ranges Docker, Swarm
-  and the tunnel connector use (10.0.0.0/8, 172.16.0.0/12), loopback or link-local: a request from
-  the connector would then pass the private rule. Such a value stops the deploy.
+- `PRIVATE_CLIENT_CIDRS` may not match every address (a `/0`), overlap loopback or link-local, or
+  overlap a range Docker or the framework uses, because a request from the tunnel connector or a
+  container would then pass the private rule. The play reads those ranges from **every manager** at
+  deploy time (read-only, also in `--check` mode) and merges them, because Traefik can run on any
+  manager and a local bridge or the daemon's pools exist only on their own node (worker nodes are
+  not read: Traefik never runs on one). Per manager: Swarm's address pool (`docker info`; all of
+  `10.0.0.0/8` when none was set), the daemon's `default-address-pools` (Docker's built-in bridge
+  pools, `172.17.0.0/16` to `172.31.0.0/16`, when it has none), and the subnet of every Docker network
+  on the node, so the per-app networks Traefik joins count. The validator adds the `APP_SUBNETS` and
+  registry subnets it was given and the framework's own `172.16.0.0/16` overlay block. A range such as
+  `192.168.0.0/16` is refused only when one of those really overlaps it. An operator on a `10.x` LAN
+  who moved the Swarm pool (`swarm.default_addr_pool`, for example to `172.30.0.0/16`) can list that
+  LAN, and the moved pool itself is refused. If the ranges cannot be read completely (a manager is
+  unreachable or exits non-zero, Docker does not answer, a base network is missing, the output is not
+  understood) the old fixed list applies (`10.0.0.0/8` and `172.16.0.0/12`) and the play warns that it
+  did. The check runs at `skapp` deploy time: a network with an explicit subnet created later inside a
+  listed range is only caught at the next `skapp` deploy.
+- `PRIVATE_CLIENT_CIDRS` may not hold an IPv6 range that embeds IPv4 addresses. `::ffff:0:0/96`
+  (IPv4-mapped) is a real bypass: Traefik matches it as every IPv4 client. `::/96`, NAT64
+  (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo (`2001::/32`) are not matched as
+  IPv4 by Traefik and are refused as a precaution, as is any range that contains or sits inside one.
+  List the IPv4 network itself. This check does not depend on the live read.
+- `PRIVATE_CLIENT_CIDRS` may not hold a very broad public prefix: a network outside private-use
+  space (RFC 1918, `100.64.0.0/10`, `fc00::/7`) must be `/16` or narrower for IPv4 and `/48` or
+  narrower for IPv6, otherwise a "private" app would be open to a large part of the internet. List
+  the narrower networks your clients come from. Private-use ranges are judged by the overlap rules
+  above, not by their size.
 
 ## Hostnames
 

@@ -1,6 +1,7 @@
 """The stack steps: tailnet, firewall, edge, shield, gate, gate.admin, edge.final, door, apps."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -21,9 +22,15 @@ from .base import (AppInfo, Context, NeedsHuman, Outcome, Preview, Step, Verdict
 from .host import vault_diff
 
 FACTS_FILE = "/var/lib/sktailnet/facts.json"
+FIREWALL_FACT = "firewall_table"   # state fact: sha256 of the rule file and of the live table, and the nft version
+FIREWALL_APPLIED = "firewall_applied"  # ctx.cache: this run applied the firewall role
 LOGIN_RE = re.compile(r"SKTAILNET_NEEDS_LOGIN url=(\S+)")
 ADMIN_USER = "akadmin"
 SKADMIN_DEFAULT = "skadmin"
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _fail(message: str, next_action: str) -> EstateError:
@@ -188,7 +195,13 @@ class Firewall(RoleStep):
                         "reconnect over the tailnet (ssh to this machine's tailnet address), or pass --console when you are "
                         "at the console, or fix ssh.tailnet_only / overrides.skhostfw.SSH_PORT in estate.yml, "
                         "then `sk-estate up --execute --from firewall`")
-        return self.deploy(ctx)
+        out = self.deploy(ctx)
+        ctx.cache[FIREWALL_APPLIED] = True  # the role has just loaded the rule file: verify may record a baseline
+        return out
+
+    def _nft_version(self, ctx: Context) -> str:
+        p = ctx.runner.run(["nft", "--version"], timeout=15)
+        return p.out.strip() if p.ok else ""
 
     def verify(self, ctx):
         live = ctx.runner.run(["nft", "list", "table", "inet", "skhostfw"], timeout=30)
@@ -199,19 +212,53 @@ class Firewall(RoleStep):
             return Verdict(False, "/etc/skhostfw/skhostfw.nft is missing", "run `sk-estate up --execute --from firewall`")
         # The rule file, loaded in a throwaway network namespace, must list exactly like the live table.
         # Only a missing `unshare` (127) or a namespace we are not allowed to make is a warning; a rule
-        # file that `nft -f` rejects, or a listing that differs, fails the step.
+        # file that `nft -f` rejects, or a listing that differs, fails the step. The live table's hash is
+        # kept in the state facts (with the rule file's hash and the nft version, since the listing
+        # format can change between nft releases): after a full check, and, on a host that cannot make a
+        # namespace, right after this run's own apply (the role has just loaded the rule file, so the
+        # table is the file's). A later run on such a host (an LXC container) compares the live table
+        # with that hash, so a hand edit is caught without a namespace.
+        live_hash = _sha256(live.out.strip())
+        rule_hash = _sha256(rule.read_text(errors="replace"))
+        nft_version = self._nft_version(ctx)
         probe = ctx.runner.run(["unshare", "-n", "true"], timeout=30)
         if not probe.ok:
-            ctx.warn("firewall: equality with /etc/skhostfw/skhostfw.nft was not checked ("
-                     + ("unshare is not installed" if probe.rc == 127 else "this host does not allow a network namespace") + ")")
+            why = "unshare is not installed" if probe.rc == 127 else "this host does not allow a network namespace"
+            known = ctx.state.facts.get(FIREWALL_FACT)
+            if ctx.cache.get(FIREWALL_APPLIED):
+                ctx.state.facts[FIREWALL_FACT] = {"rule": rule_hash, "table": live_hash, "nft": nft_version}
+                ctx.warn(f"firewall: equality with /etc/skhostfw/skhostfw.nft was not checked ({why}); "
+                         "the table the role just loaded is kept as the baseline for later runs")
+                return Verdict(True, "table present (rule file equality not checked), baseline recorded")
+            usable = (isinstance(known, dict) and known.get("rule") == rule_hash and known.get("table")
+                      and known.get("nft", "") == nft_version)
+            if usable:
+                if known["table"] != live_hash:
+                    return Verdict(False, "the live nftables table changed since it was last checked against /etc/skhostfw/skhostfw.nft "
+                                          f"({why}, so it was compared by hash)",
+                                   "`sk-estate up --execute --from firewall` reloads the rule file and records a new baseline "
+                                   "(a deliberate hand edit of the table is overwritten)")
+                return Verdict(True, f"table present and unchanged since the last full check ({why}, compared by hash)")
+            if isinstance(known, dict) and known.get("rule") == rule_hash and known.get("nft", "") != nft_version:
+                # The listing format can change between nft releases, so the old hash proves nothing. Fail the
+                # skip check (the step is applied again and this run's apply records a new baseline) rather
+                # than leave drift detection off for good; doctor shows it as a warning, not a failure.
+                return Verdict(False, f"nft changed from {known.get('nft') or 'an unknown version'} to "
+                                      f"{nft_version or 'an unknown version'}, so the recorded table hash no longer applies "
+                                      f"({why}, the live table was not compared)",
+                               "`sk-estate up --execute` (or `--from firewall`) reloads the rule file and records a new baseline",
+                               stale=True)
+            ctx.warn(f"firewall: equality with /etc/skhostfw/skhostfw.nft was not checked ({why})")
             return Verdict(True, "table present (rule file equality not checked)")
         want = ctx.runner.run(["unshare", "-n", "sh", "-c", 'nft -f "$1" && nft list table inet skhostfw', "sh", str(rule)], timeout=60)
         if not want.ok:
             return Verdict(False, f"nft rejects /etc/skhostfw/skhostfw.nft: {ctx.redact((want.err or want.out).strip()[:160])}",
                            "fix the skhostfw settings in estate.yml, then `sk-estate up --execute --from firewall`")
         if want.out.strip() != live.out.strip():
+            ctx.state.facts.pop(FIREWALL_FACT, None)  # a stale baseline must never vouch for a table that differs
             return Verdict(False, "the live table differs from /etc/skhostfw/skhostfw.nft",
                            "reload it: `systemctl restart skhostfw`, then `sk-estate up --execute --from firewall`")
+        ctx.state.facts[FIREWALL_FACT] = {"rule": rule_hash, "table": live_hash, "nft": nft_version}
         return Verdict(True, "table present and equal to the rule file")
 
 

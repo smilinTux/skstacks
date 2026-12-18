@@ -114,12 +114,17 @@ def tasks_named(env_name: str = "prod") -> dict:
 
 
 def run_check(app_file: Path, tailnet_only: bool = False, cidrs=None, env="prod", cloudflared=False,
-              domain="example.com", cluster="web-01", network_mode="shared", app_subnets=None) -> dict:
+              domain="example.com", cluster="web-01", network_mode="shared", app_subnets=None,
+              docker_probe=None) -> dict:
     """The play's validation step: the real command line, its JSON answer."""
     cmd = [sys.executable, str(SCHEMA_PATH), str(app_file), "--tailnet-only", str(tailnet_only).lower(),
            "--env", env, "--cloudflared", str(cloudflared).lower(), "--domain", domain, "--cluster", cluster]
     if cidrs is not None:
         cmd += ["--private-cidrs", json.dumps(cidrs)]
+    if docker_probe is not None:
+        cmd += ["--docker-probe", docker_probe]
+    if app_subnets is not None and network_mode == "shared":
+        cmd += ["--app-subnets", json.dumps(app_subnets)]   # other apps' per-app networks are declared even in shared mode
     if network_mode != "shared":
         cmd += ["--network-mode", network_mode, "--app-subnets", json.dumps(app_subnets or {}),
                 "--registry", str(ROLE.parents[1] / "shared" / "networks")]
