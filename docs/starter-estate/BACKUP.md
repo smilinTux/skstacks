@@ -121,8 +121,9 @@ sudo tools/sk-estate doctor            # shows the backups.last row
 
 ### Retention
 
-Defaults, changed with `backup.keep`: the newest snapshot of each of the last **7 days**, **4 weeks** and
-**6 months**. Older snapshots are removed after each run (`restic forget --prune`). A key set to 0 turns that
+Defaults, changed with `backup.keep`: **7 daily, 4 weekly and 6 monthly** snapshots, chosen by restic's own
+rules (`restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6`, so a day with several runs can keep more
+than one). Older snapshots are removed after each run (`--prune`). A key set to 0 turns that
 rule off; setting all three to 0 is refused because it would delete every backup. On a paid bucket, pruning
 costs a few requests each run; that is the price of a repository that does not grow forever.
 
