@@ -650,7 +650,8 @@ def test_restore_into_a_normal_directory_under_a_symlinked_parent_still_works(wo
 def test_a_link_planted_after_the_guards_is_not_followed_or_chmoded(world):
     world.setup(f"restic_password: {RESTIC_PW}\n")
     world.engine().run_backup()
-    live = world.data / "myapp"
+    live = world.data / "empty-volume"  # an empty live directory passes the "is it empty" test, so only the link check protects it
+    live.mkdir()
     os.chmod(live, 0o755)
     out = world.tmp / "restored"
     eng = world.engine()
@@ -665,7 +666,7 @@ def test_a_link_planted_after_the_guards_is_not_followed_or_chmoded(world):
         eng.run_restore(str(out), None, [])
     assert e.value.code == 64
     assert (os.stat(live).st_mode & 0o777) == 0o755  # not chmod-ed through the link
-    assert sorted(p.name for p in live.iterdir()) == ["big.bin", "notes.txt"]
+    assert list(live.iterdir()) == []  # and nothing was restored into it
 
 
 @needs_restic
