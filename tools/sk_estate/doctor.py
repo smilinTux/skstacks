@@ -1185,6 +1185,8 @@ def run_doctor(args: argparse.Namespace) -> Result:
     for r in failed:
         if r.next_action:
             lines.append(f"fix {r.id}: {r.next_action}")
+    if ids and "backups.last" in ids and not any(r.id == "backups.last" for r in results):
+        lines.insert(0, "backups.last: not configured (no `backup:` section with `enabled: true` in estate.yml), so there is no row")
     if not failed:
         lines += summary_lines(ctx)
     return Result("doctor", EXIT_FAILED if failed else EXIT_OK, checks=[r.as_dict() for r in results], summary=summary,

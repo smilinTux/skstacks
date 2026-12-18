@@ -15,8 +15,10 @@ normalized settings (existing estates see no change), and `dump` writes it back 
         region: ""
       keep: {daily: 7, weekly: 4, monthly: 6}
       max_age_hours: 36        # doctor warns when the newest backup is older
+      allow_same_disk: false   # target local: true accepts a path on the same disk as / (survives mistakes, not a dead disk)
+      deep_tmpfs_mb: 1024      # RAM the `--check --deep` throwaway database may use
       timer: {enabled: false, on_calendar: "*-*-* 03:30:00"}
-      databases: []            # extra: [{name, kind: postgres, service, database, user}]
+      databases: []            # extra: [{name, kind: postgres, service, database, user, data_dir}]
       exclude: []              # extra restic exclude patterns (absolute paths or globs)
 
 Credentials are NOT here: the restic repository password and the S3 keys live in `backup.vault.yml`
@@ -29,14 +31,15 @@ from typing import Any
 
 TARGETS = ("local", "s3")
 KINDS = ("postgres",)
-KEYS = {"enabled", "target", "path", "s3", "keep", "max_age_hours", "timer", "databases", "exclude"}
+KEYS = {"enabled", "target", "path", "s3", "keep", "max_age_hours", "allow_same_disk", "deep_tmpfs_mb", "timer", "databases", "exclude"}
 S3_KEYS = {"endpoint", "bucket", "prefix", "region"}
 KEEP_KEYS = ("daily", "weekly", "monthly")
 TIMER_KEYS = {"enabled", "on_calendar"}
-DB_KEYS = {"name", "kind", "service", "database", "user"}
+DB_KEYS = {"name", "kind", "service", "database", "user", "data_dir"}
 
 DEFAULT_KEEP = {"daily": 7, "weekly": 4, "monthly": 6}
 DEFAULT_MAX_AGE_H = 36
+DEFAULT_DEEP_TMPFS_MB = 1024
 DEFAULT_CALENDAR = "*-*-* 03:30:00"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -114,6 +117,11 @@ def validate(b: Any) -> list[str]:
     age = b.get("max_age_hours", DEFAULT_MAX_AGE_H)
     if not (_is_int(age) and 1 <= age <= 24 * 365):
         errs.append("backup.max_age_hours: a whole number of hours, 1 or more")
+    if not isinstance(b.get("allow_same_disk", False), bool):
+        errs.append("backup.allow_same_disk: bool")
+    mb = b.get("deep_tmpfs_mb", DEFAULT_DEEP_TMPFS_MB)
+    if not (_is_int(mb) and 64 <= mb <= 65536):
+        errs.append("backup.deep_tmpfs_mb: a whole number of megabytes from 64 to 65536")
     timer = b.get("timer", {})
     if not isinstance(timer, dict):
         errs.append("backup.timer: must be a mapping")
@@ -157,6 +165,9 @@ def validate(b: Any) -> list[str]:
             v = d.get(k, "")
             if not (isinstance(v, str) and (v == "" or IDENT_RE.fullmatch(v))):
                 errs.append(f"{where}.{k}: letters, digits, _ . -")
+        dd = d.get("data_dir", "")
+        if not (isinstance(dd, str) and (dd == "" or (PATH_RE.fullmatch(dd) and dd != "/" and ".." not in dd.split("/")))):
+            errs.append(f"{where}.data_dir: the absolute host path of this database's data directory under /var/data, or empty")
     ex = b.get("exclude", [])
     if not (isinstance(ex, list) and all(isinstance(x, str) and PATH_RE.fullmatch(x) for x in ex)):
         errs.append("backup.exclude: a list of absolute paths or globs")
@@ -176,9 +187,12 @@ def normalize(b: dict) -> dict:
                "prefix": s3.get("prefix", ""), "region": s3.get("region", "")},
         "keep": {k: keep.get(k, DEFAULT_KEEP[k]) for k in KEEP_KEYS},
         "max_age_hours": b.get("max_age_hours", DEFAULT_MAX_AGE_H),
+        "allow_same_disk": b.get("allow_same_disk", False),
+        "deep_tmpfs_mb": b.get("deep_tmpfs_mb", DEFAULT_DEEP_TMPFS_MB),
         "timer": {"enabled": timer.get("enabled", False), "on_calendar": timer.get("on_calendar", DEFAULT_CALENDAR)},
         "databases": [{"name": d["name"], "kind": d["kind"], "service": d["service"],
-                       "database": d.get("database", ""), "user": d.get("user", "")} for d in b.get("databases", []) or []],
+                       "database": d.get("database", ""), "user": d.get("user", ""),
+                       "data_dir": d.get("data_dir", "").rstrip("/") if d.get("data_dir") else ""} for d in b.get("databases", []) or []],
         "exclude": list(b.get("exclude", []) or []),
     }
 

@@ -1082,6 +1082,13 @@ def test_check_selects_and_an_unknown_id_is_64(env):
     assert code == 64 and "valid ids" in out.err
 
 
+def test_check_backups_last_on_an_unconfigured_estate_says_so(env):
+    code, obj, out = env.main("doctor", "--check", "backups.last", json_out=False)
+    assert code == 0 and "backups.last: not configured" in out.out
+    code, obj, _ = env.main("doctor", "--check", "backups.last")
+    assert code == 0 and obj["checks"] == []
+
+
 def test_no_outside_asks_nobody_outside(env):
     code, obj, _ = env.main("doctor", "--no-outside")
     assert code == 0

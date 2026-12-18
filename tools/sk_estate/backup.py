@@ -78,6 +78,7 @@ UNIT_DIR = "/etc/systemd/system"
 DUMP_TIMEOUT = 3600
 RESTIC_TIMEOUT = 6 * 3600
 WAIT_PG_SECONDS = 120
+DEEP_PGDATA = "/var/lib/postgresql/pgdata"  # inside the tmpfs for every image layout (see _load_dump)
 HEADER = "# Backup credentials, encrypted. Written by `sk-estate backup --setup`; keep a copy of the repository key off this machine.\n"
 
 
@@ -98,6 +99,23 @@ def parse_stamp(text: str | None) -> datetime | None:
 
 def stdout_is_tty() -> bool:  # a seam for tests
     return sys.stdout.isatty()
+
+
+def device_of(path: str) -> int | None:  # a seam for tests: the filesystem a path is on
+    try:
+        return os.stat(path).st_dev
+    except OSError:
+        return None
+
+
+def mem_available_mb() -> int | None:  # a seam for tests
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 def dump_to_file(argv: list[str], dest: Path, timeout: int) -> tuple[int, str]:
@@ -343,6 +361,7 @@ class Engine:
             paths.append(pw)
         excl = [f"{inst}/framework", f"{inst}/.sk-estate/venv", f"{inst}/{CACHE_REL}", f"{inst}/{DIR_REL}/{SCRATCH_PREFIX}*"]
         excl += [f"{self.data_dir}/{d}" for d in SSO_DATA_DIRS]
+        excl += [d["data_dir"] for d in self.b["databases"] if d.get("data_dir")]  # a listed database comes back from its dump
         excl += self.b["exclude"]
         if self.b["target"] == "local":
             repo = self.b["path"]
@@ -359,6 +378,7 @@ class Engine:
         warnings: list[str] = []
         try:
             self.need_restic()
+            self.disk_guard()
             self.load_creds()
             self.open_repo()  # an unreachable target is a failed attempt too: doctor must see it
             res = self._backup(started, lines, warnings)
@@ -390,6 +410,11 @@ class Engine:
             dumps.append(d)
             lines.append(f"dumped {d['name']}: {d['bytes']} bytes")
         paths, excl = self.sources()
+        for d in self.b["databases"]:
+            if not d.get("data_dir"):
+                warnings.append(f"database {d['name']} has no data_dir: its live data files under {self.data_dir} are copied while the "
+                                "database writes (a torn, useless copy, and double the size). Set backup.databases[].data_dir to "
+                                "its host directory so only the dump is kept")
         manifest = {"schema": 1, "tool": "sk-estate backup", "created_at": stamp(started), "cluster_name": self.host,
                     "dumps": dumps, "paths": paths, "excluded": excl,
                     "vault_password_file": self.s["vault_password_file"], "instance": str(self.instance)}
@@ -409,6 +434,12 @@ class Engine:
         partial = p.rc == 3
         if partial:
             warnings.append("some files could not be read; they are not in this snapshot (restic exit 3)")
+        if partial:  # a partial snapshot must not push complete ones out of the keep counts: prune only after a complete run
+            warnings.append("old snapshots were not pruned this run because the snapshot is partial")
+            return {"finished_at": stamp(self.now()), "started_at": stamp(started), "snapshot": snap[:8],
+                    "snapshot_full": snap, "partial": True, "warnings": len(warnings),
+                    "dumps": [d["name"] for d in dumps], "files_new": summary.get("files_new"),
+                    "bytes_added": summary.get("data_added"), "target": self.b["target"]}
         keep = self.b["keep"]
         fargs = ["forget", "--tag", TAG, "--host", self.host, "--prune"]
         for k in bs.KEEP_KEYS:
@@ -536,8 +567,14 @@ class Engine:
         return rows
 
     def _deep(self, names: list[str], base: Path) -> list[CheckResult]:
-        """Load each Postgres dump into a throwaway container of the same image (no network, no volume)."""
+        """Load each Postgres dump into a throwaway container of the same image (no network; its data lives in a RAM-only,
+        size-limited tmpfs; the container is removed with `-v`, so no volume of any image layout outlives it)."""
         rows = []
+        mb, free = self.b["deep_tmpfs_mb"], mem_available_mb()
+        if free is not None and mb * 2 > free and any(d["name"] in names for d in self.databases()):
+            return [CheckResult("backup.deep", SKIP, "the deep check was not run: not enough free memory for the throwaway database",
+                                f"it needs up to {mb} MB of RAM (backup.deep_tmpfs_mb) and {free} MB are available",
+                                "stop something else, or lower backup.deep_tmpfs_mb, then run `sk-estate backup --check --deep` again")]
         for db in self.databases():
             if db["name"] not in names:
                 continue
@@ -558,9 +595,13 @@ class Engine:
         cname = f"sk-estate-restorecheck-{_secrets.token_hex(4)}"
         rid = f"backup.deep.{name}"
         try:
-            # one tmpfs at /var/lib/postgresql: the 18+ images refuse a mount at .../data, older ones keep PGDATA below it
+            # One tmpfs at /var/lib/postgresql with PGDATA inside it. The 18+ images refuse a mount at .../data; the 17 and
+            # older images declare VOLUME .../data, which Docker would back with an anonymous disk volume that holds the
+            # restored database. PGDATA below the tmpfs keeps the data in RAM for both layouts, and `rm -fv` drops the
+            # (then empty) anonymous volume.
             run = self.runner.run(["docker", "run", "-d", "--name", cname, "--network", "none", "--tmpfs",
-                                   "/var/lib/postgresql", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", image], timeout=300)
+                                   f"/var/lib/postgresql:rw,size={self.b['deep_tmpfs_mb']}m", "-e", f"PGDATA={DEEP_PGDATA}",
+                                   "-e", "POSTGRES_HOST_AUTH_METHOD=trust", image], timeout=300)
             if not run.ok:
                 return CheckResult(rid, FAIL, f"{name}: the throwaway database did not start", self._tail(run).lstrip(": "))
             deadline = self.now().timestamp() + WAIT_PG_SECONDS
@@ -581,8 +622,10 @@ class Engine:
             rs = self.runner.run(["docker", "exec", cname, "pg_restore", "-U", "postgres", "-d", "postgres", "--no-owner",
                                   "--no-privileges", "--exit-on-error", "/tmp/restore.pgdump"], timeout=1800) if cp.ok else cp
             if not rs.ok:
+                full = "No space left" in (rs.err or "") + (rs.out or "")
                 return CheckResult(rid, FAIL, f"{name}: pg_restore failed", self._tail(rs).lstrip(": "),
-                                   "take a new backup; this dump cannot be loaded")
+                                   f"the database is larger than backup.deep_tmpfs_mb ({self.b['deep_tmpfs_mb']} MB): raise it if the machine has the memory"
+                                   if full else "take a new backup; this dump cannot be loaded")
             q = self.runner.run(["docker", "exec", cname, "psql", "-U", "postgres", "-d", "postgres", "-Atc",
                                  "select count(*) from information_schema.tables where table_schema not in "
                                  "('pg_catalog','information_schema')"], timeout=60)
@@ -591,16 +634,20 @@ class Engine:
                 return CheckResult(rid, FAIL, f"{name}: the dump loaded but holds no tables")
             return CheckResult(rid, PASS, f"{name}: the dump loads into a fresh database", f"{n} tables")
         finally:
-            self.runner.run(["docker", "rm", "-f", cname], timeout=60)
+            self.runner.run(["docker", "rm", "-f", "-v", cname], timeout=60)
 
     # ------------------------------------------------------------- restore ----
     def run_restore(self, target: str, snapshot: str | None, only: list[str]) -> Result:
         self.need_restic()
         self.load_creds()
         self.open_repo()
-        tgt = Path(os.path.abspath(target))
-        guards = [Path("/"), Path(self.data_dir), self.instance] + [Path(self.s["vault_password_file"]).parent]
+        raw = Path(os.path.abspath(target))
+        if raw.is_symlink():
+            raise EstateError(f"--restore-to {target} is a symbolic link", EXIT_USAGE, "give a real directory, not a link to one")
+        tgt = raw.resolve()  # follow links in the parents too: a link into the live data must not get past the guards
+        guards = [Path("/"), Path(self.data_dir), self.instance, Path(self.s["vault_password_file"]).parent]
         for g in guards:
+            g = g.resolve()
             if tgt == g or (g != Path("/") and g in tgt.parents):
                 raise EstateError(f"--restore-to {target} is inside the live data ({g})", EXIT_USAGE,
                                   "restore into an empty scratch directory, then copy back what you need (see the docs)")
@@ -686,6 +733,7 @@ class Engine:
                                   "put them in a root-only file and run `sk-estate backup --setup --credentials-file FILE` "
                                   "(or `-` to read them from stdin)")
         self.paths_guard()
+        self.disk_guard()
         if self.b["target"] == "local" and not Path(self.b["path"]).exists():
             Path(self.b["path"]).mkdir(parents=True, mode=0o700)
         steps = []
@@ -716,6 +764,20 @@ class Engine:
                          "OFF this machine: without it the backup cannot be opened.")
             nxt = "run `sk-estate backup --reveal-key` and store the password off this machine, then `sk-estate backup`"
         return Result("backup", steps=steps, lines=lines, next_action=nxt, extra={"generated_password": generated})
+
+    def disk_guard(self) -> None:
+        """A local target must not silently be the root disk: an unmounted backup disk leaves an empty directory
+        on `/`, and the next run would fill the machine it protects. `backup.allow_same_disk: true` accepts it."""
+        if self.b["target"] != "local" or self.b["allow_same_disk"]:
+            return
+        p = Path(self.b["path"])
+        while not p.exists() and p != p.parent:
+            p = p.parent
+        here, root = device_of(str(p)), device_of("/")
+        if here is not None and here == root:
+            raise EstateError(f"backup.path {self.b['path']} is on the same disk as / (a backup disk that is not mounted looks like this)",
+                              EXIT_DATA, "mount the backup disk first; or, if a copy on this disk is what you want, set "
+                              "`backup.allow_same_disk: true` (it protects against mistakes, not against losing the disk)")
 
     def paths_guard(self) -> None:
         if self.b["target"] == "local":
