@@ -127,6 +127,11 @@ def _down_args(p: argparse.ArgumentParser) -> None:  # SE-06c
                    help="also delete the tunnel and the DNS records the kit created")
 
 
+def _backup_args(p: argparse.ArgumentParser) -> None:  # SE-11
+    from . import backup
+    backup.add_args(p)
+
+
 def _reveal_args(p: argparse.ArgumentParser) -> None:  # SE-06c
     p.add_argument("what", choices=["sso-admin-password"])
 
@@ -156,6 +161,11 @@ def _run_app(args: argparse.Namespace) -> Result:
 def _run_down(args: argparse.Namespace) -> Result:
     from . import down
     return down.run_down(args)
+
+
+def _run_backup(args: argparse.Namespace) -> Result:
+    from . import backup
+    return backup.run_backup(args)
 
 
 def _run_reveal(args: argparse.Namespace) -> Result:
@@ -219,6 +229,7 @@ COMMANDS: dict[str, Command] = {
     "status": Command(_no_args, _run_status, help="show what runs, how to sign in and what is backed up"),
     "app": Command(_app_args, _run_app, help="add, list and remove apps, set an app secret"),
     "down": Command(_down_args, _run_down, help="stop the estate's stacks and keep the data (dry run unless --execute)"),
+    "backup": Command(_backup_args, _run_backup, help="opt-in backups to a restic repository, and the restore check"),
     "reveal": Command(_reveal_args, _run_reveal, help="show the first admin password on a terminal"),
 }
 

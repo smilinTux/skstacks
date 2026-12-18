@@ -333,7 +333,8 @@ exception type.
 | `secrets.files` | vault password file 0600, instance directory 0700, every vault encrypted, no world readable secret file under `/var/data/config`; warns for an app with `secret_env: true` |
 | `time.sync` | the clock is synchronised |
 | `disk.free` | warn below 20 GiB free on `/var/data`, fail below 10 GiB |
-| `backups.status` | always a warning that says what is NOT backed up (nothing leaves this machine; only SSO's nightly dump exists, on this machine); it fails when that dump has not run for 48 hours |
+| `backups.status` | without `backup:` in `estate.yml`, always a warning that says what is NOT backed up (nothing leaves this machine; only SSO's nightly dump exists, on this machine); it fails when that dump has not run for 48 hours. With backups configured it passes and names the target |
+| `backups.last` | only when backups are configured (no row otherwise): the newest `sk-estate backup` is younger than `backup.max_age_hours` (default 36), the last attempt did not fail, no file was skipped and the last restore check passed. Older than the limit is a warning, older than three times it a failure; it also says when the restore check last ran |
 
 `shield.ban_enforced` is the one check that changes something, and it undoes it. It first lists CrowdSec's decisions for the address and skips when one already exists, so it only ever deletes its own. `tunnel`: it adds a
 CrowdSec decision for the documentation address `192.0.2.123` (five minutes, so it expires by itself
@@ -396,6 +397,43 @@ instance directory and its vault. The Cloudflare tunnel and DNS records also sta
 down) unless `--teardown-cloudflare`, which first runs skdoor's own `skdoor_state=absent` play (it deletes
 only what the kit created). The state of the removed steps is cleared, so `sk-estate up --execute` brings
 the estate back from the kept data. A host app (`kind: host`) is your own process and keeps running.
+
+### backup
+
+```
+sk-estate backup [--setup [--credentials-file FILE|-]] [--check [--full] [--deep]]
+                 [--restore-to DIR [--snapshot ID] [--only PATH]...] [--status] [--snapshots] [--reveal-key]
+```
+
+Opt-in backups for a single-machine estate without ZFS (SE-11). Guide: `docs/starter-estate/BACKUP.md`.
+With no mode flag it takes a backup: a fresh `pg_dump` of the SSO database and of each Postgres database in
+`backup.databases`, then one restic snapshot of the instance directory (without `framework/` and the controller
+venv), `/var/data` (without the SSO's live database directories and each listed database's `data_dir`) and the
+vault password file, then it prunes old
+snapshots (`backup.keep`, default 7 daily, 4 weekly, 6 monthly; partial snapshots are tagged and counted apart, so they never
+push complete ones out). It stops before the snapshot when a dump fails, refuses a `backup.databases[].data_dir`
+that is not the Postgres directory itself (`PG_VERSION` directly in it or below single-entry directories; a whole app
+volume is refused and the directory found is named), and refuses a
+local target on the same filesystem as `/`, `/var/data` or the instance unless `backup.allow_same_disk` is true
+(`backup.mountpoint` makes it refuse while the disk is not mounted). When the clock looks wrong (a snapshot is
+dated after now, or this run's is not the newest) it prunes nothing, records why and `doctor` warns. `--check` and
+`--restore-to` default to the last successful backup, else the newest snapshot not dated in the future, and print which.
+
+The target is `backup:` in `estate.yml`, a local `path` or an S3-compatible `s3` bucket; an estate without that
+section is unchanged and `backup` exits 64. The restic password and the S3 keys live in `backup.vault.yml` in the
+instance directory (encrypted with the vault password file), reach restic by its environment only, and are masked
+in every output. `--setup` stores them (from a root-only `--credentials-file`, or `-` for stdin; a missing
+`restic_password` is generated), creates the repository and installs or removes the systemd timer
+(`backup.timer.enabled`, off by default). `--check` is the restore check (restic check, restore of the newest
+snapshot into a scratch directory with `--verify`, dump checksums against the manifest; `--full` reads and
+restores everything, `--deep` loads each dump into a throwaway Postgres container with no network, its data in a
+RAM-only filesystem capped at `backup.deep_tmpfs_mb`, removed with its volumes). `--restore-to` restores into an
+empty directory, never over live data (a symbolic link as the target, a path through one into live data, or a second
+mount of the live data is refused). `--reveal-key` prints the repository password on a terminal only (exit 64
+with `--json` or off a terminal). `--status` is offline. The modes are mutually exclusive.
+
+`doctor` gains the row `backups.last` (the age of the newest backup and of the last restore check) only when
+backups are configured (`doctor --check backups.last` on an estate without them prints a "not configured" line). It takes the instance lock shared, so it exits 75 while `up`, `down` or a full `doctor` runs.
 
 ### reveal
 

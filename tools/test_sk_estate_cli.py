@@ -227,7 +227,7 @@ def test_no_subcommand_is_a_stub_any_more_and_each_but_init_needs_an_instance():
 
 
 def test_every_documented_subcommand_is_registered():
-    assert list(cli.COMMANDS) == ["init", "preflight", "up", "doctor", "status", "app", "down", "reveal"]
+    assert list(cli.COMMANDS) == ["init", "preflight", "up", "doctor", "status", "app", "down", "backup", "reveal"]
 
 
 def test_an_unexpected_exception_is_70_without_a_traceback_or_data(inst, healthy, monkeypatch, capsys):

@@ -59,8 +59,8 @@ The per-service numbers, what the example apps cost and what was not measured ar
   login). Other setups: your own Tailscale network (nothing public), or a plain public address.
 - A sample app, `hello`, behind the login, and a command to add your own.
 
-It all runs on a single Docker Swarm node. There is no high availability and no off-machine
-backup (see the limits below).
+It all runs on a single Docker Swarm node. There is no high availability, and no backup until you
+turn one on (see "Back up the estate" and the limits below).
 
 ## What you need
 
@@ -365,8 +365,8 @@ It tries to prove the estate is closed and healthy, from inside and from outside
 at full strength, images pinned, certificates valid, the login gate really stopping
 strangers, private names refused, nothing listening that should not, the firewall loaded,
 secrets with the right permissions. Exit 0 means no check failed. Warnings are allowed;
-read them. `backups.status` always reports: a warning, or a failure when the nightly dump is
-missing or stale (see the limits). In `direct` expect three warnings: backups, the
+read them. `backups.status` reports a warning (or a failure when the nightly dump is missing or
+stale) until you set up backups; with backups on, `backups.last` shows how old the newest one is. In `direct` expect three warnings: backups, the
 ban check (it needs `--ban-public-address`, see below) and `ssh.exposure` (SSH is reachable
 from the internet unless `ssh.tailnet_only` is set). Without Tailscale,
 `private.reachable_tailnet` and `private.refused_from_tunnel` report `skip` (no name is
@@ -567,14 +567,31 @@ Common causes:
 You can re-run any command. `preflight`, `status` and `doctor` never change anything (apart
 from the one test ban `doctor` removes itself).
 
+## Back up the estate (optional)
+
+The estate ships no backup until you configure one, and nothing changes for you if you never do. To copy the
+login database, the instance directory, `/var/data` and the vault password file to a directory or an S3 bucket
+(with a nightly timer if you want one), and to prove the copy restores:
+
+```bash
+sudo apt-get install -y restic
+# add a `backup:` section to /srv/estate/estate.yml, then:
+sudo tools/sk-estate backup --setup --credentials-file /root/backup-creds.yml
+sudo tools/sk-estate backup
+sudo tools/sk-estate backup --check
+```
+
+The full guide, with the credentials file, the retention defaults, what is and is not covered and how to
+restore a volume, a database or a whole machine, is [BACKUP.md](./BACKUP.md).
+
 ## What the kit does not do
 
 Read these before you rely on it.
 
 - **One machine.** No high availability. A reboot or a Docker upgrade is downtime.
-- **Backups.** Nothing leaves the machine. The only copy of the login database is its own
-  nightly dump, on the same machine. `doctor` warns about this every time. Back up
-  `/var/data`, the instance directory and the vault password file yourself.
+- **Backups are off until you set them up.** By default nothing leaves the machine: the only copy of the
+  login database is its own nightly dump, on the same machine, and `doctor` warns about this every time.
+  `sk-estate backup` (opt-in, restic, to a directory or an S3 bucket) fixes that; see "Back up the estate".
 - **Cloudflare sees your traffic** in the `tunnel` profile (it ends TLS) and its free plan
   limits request bodies to 100 MB and origin responses to 100 seconds. Large uploads and long
   requests belong on `tailnet` or `direct`.

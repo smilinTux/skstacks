@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from . import EXIT_DATA, EstateError
+from . import backup_settings
 
 # The ONE place the tailnet ranges are written down (Tailscale's own ranges).
 # Everything else asks effective_private_client_cidrs(). Tests use documentation ranges.
@@ -66,6 +67,7 @@ SCHEMA: dict[str, Any] = {
     "swarm": {"default_addr_pool"},
     "dashboard": {"label"},
     "overrides": None,
+    "backup": None,  # opt-in (SE-11); validated and normalized by backup_settings.py
 }
 
 
@@ -218,6 +220,9 @@ def validate(d: Any) -> list[str]:
     elif sso_label in RESERVED_LABELS:
         errs.append(f"sso.label: {sso_label!r} is reserved (a framework hostname or role name)")
 
+    if "backup" in d:
+        errs += backup_settings.validate(d["backup"])
+
     ov = d.get("overrides", {})
     if not isinstance(ov, dict):
         errs.append("overrides: a map of role to map")
@@ -275,6 +280,8 @@ def normalize(d: dict) -> dict:
         "dashboard": {"label": d.get("dashboard", {}).get("label", "traefik")},
         "overrides": d.get("overrides", {}),
     }
+    if "backup" in d:  # opt-in: an estate.yml without the section normalizes exactly as before
+        out["backup"] = backup_settings.normalize(d["backup"])
     return out
 
 
