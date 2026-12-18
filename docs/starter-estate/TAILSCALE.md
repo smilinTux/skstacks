@@ -32,8 +32,8 @@ If none of these matter to you, skip this page.
   file, then run `sk-estate init --answers /root/answers.yml --update` (it stores the key in the
   vault and writes `tailscale.enabled: true` into `estate.yml`), then `sk-estate up --execute`.
 
-Estates built before the Cloudflare door became the default keep Tailscale on: nothing changes
-for them.
+Estates built before the Cloudflare door became the default keep Tailscale on: their Tailscale
+setting does not change.
 
 The rest of this guide takes you from "I have no Tailscale account" to a file on your machine
 that holds an auth key, ready for `sk-estate`. It takes about ten minutes.

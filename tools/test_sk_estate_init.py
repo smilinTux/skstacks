@@ -603,9 +603,17 @@ def test_a_custom_sso_label_reaches_every_rendered_place(env, hostnames, profile
 # vaults and the written estate.yml must hash the same, so the default is byte-identical.
 # Re-taken 2026-12-11 for the 2026.11.0 starter image only: with the old image they still match.
 # SE-27 (2026-12-17): the example now shows tailscale.enabled false (the new default for a new estate). The
-# tunnel and tailnet cases put back the tailscale block every estate made before then holds, and the hashes
-# are UNCHANGED: an existing estate.yml renders byte-identical role vaults and estate.yml after SE-27.
+# tunnel and tailnet cases put back the tailscale block every estate made before then holds. estate.yml
+# is unchanged. The role vaults change in exactly one place, on purpose (SE-27 F5, owner decision A,
+# 2026-12-18, a listed bug fix for every starter estate): the skfence vault gains
+# DASHBOARD_REDIRECT_FULL_URL: true. ROLE_DIFF names that one key; GOLDEN_NOW pins the full render with it.
 OLD_TAILSCALE = {"enabled": True, "login": "authkey", "login_server": "", "hostname": "", "accept_dns": False}
+ROLE_DIFF = {("skfence", "skfence", "DASHBOARD_REDIRECT_FULL_URL"): True}
+GOLDEN_NOW = {
+    "tunnel-flat": "088d8f4b4b4c99494d268dbad06a77546ed0ead54156d89f3de7f6a8ad9e1168",
+    "direct-cluster": "c6803c85ae43e9fec1ba1ec4a24c15f62fba62adcf8d1bf47b7d8b280c8d4c47",
+    "tailnet": "bbb1cf99eaedf287c2d2c97c6710d420818724def1491c1f99c1c91f66099eff",
+}
 GOLDEN_DEFAULT = {
     "tunnel-flat": ({"tailscale": OLD_TAILSCALE}, "5ae39ae12b6b4f90e0d1b1bac54b963fdd45b7902c6a742b852e08ebc3f76610",
                     "aa415c32eb72ec8e93114d7ec92f7a667f6e579a7fc4392e98d00f2ea876bc51"),
@@ -619,7 +627,7 @@ GOLDEN_DEFAULT = {
 
 
 @pytest.mark.parametrize("case", sorted(GOLDEN_DEFAULT))
-def test_default_output_is_byte_identical_to_before_sso_label(case):
+def test_default_output_differs_from_before_sso_label_only_by_the_dashboard_fix(case):
     import copy
     import hashlib
     import json
@@ -635,11 +643,23 @@ def test_default_output_is_byte_identical_to_before_sso_label(case):
            "tailscale_auth_key": "c", "sksso_postgres_password": "p", "sksso_secret_key": "k",
            "sksso_bootstrap_password": "w", "sksso_bootstrap_token": "t"}
     rendered = instance.render_role_vaults(s, sec, [{"name": "hello.example.com", "visibility": "sso"}])
-    # SE-27 F5, on purpose: the starter's skfence vault gains exactly one key, the /dashboard redirect fix.
-    # Without it every byte matches the pre-change golden hash.
-    assert rendered["skfence"]["skfence"].pop("DASHBOARD_REDIRECT_FULL_URL") is True
-    roles = json.dumps(rendered, sort_keys=True)
-    assert hashlib.sha256(roles.encode()).hexdigest() == want_roles
+    digest = lambda v: hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()  # noqa: E731
+
+    def leaves(v, path=()):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                yield from leaves(x, path + (k,))
+        else:
+            yield path, v
+
+    assert digest(rendered) == GOLDEN_NOW[case]
+    # Exactly one difference from the pre-change render: take ROLE_DIFF away and every byte is as before.
+    before = copy.deepcopy(rendered)
+    for (role, section, key), value in ROLE_DIFF.items():
+        assert before[role][section].pop(key) is value
+    assert digest(before) == want_roles
+    now, old = dict(leaves(rendered)), dict(leaves(before))
+    assert {k: v for k, v in now.items() if old.get(k, object()) != v} == ROLE_DIFF and set(old) <= set(now)
     assert hashlib.sha256(settings_mod.dump(s).encode()).hexdigest() == want_dump
 
 

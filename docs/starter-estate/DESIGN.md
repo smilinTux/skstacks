@@ -273,14 +273,14 @@ the gate on the tunnel) instead of `private-sso`; nothing is private. Tailscale 
 supported as an add-on and is still required in `tailnet`. A self-hosted control server is
 not a user option.
 
-How it is done without changing any existing estate:
+How it is done without changing any existing estate's Tailscale setting:
 
 - The new default lives in `init` (the answers), not in `estate.yml`. `init` has always
   written `tailscale.enabled` into `estate.yml` explicitly (`settings.dump` writes every
   key), so every estate made before this change pins `true` and keeps it. `settings.normalize`
   still reads a file WITHOUT the key the old way (`true` in tunnel and tailnet), so a
   hand-made file does not change either. A test re-renders the pre-change golden estate and
-  gets the same role vault and `estate.yml` hashes.
+  gets the same `estate.yml` hash, and role vaults that differ in exactly one key (below).
 - A re-run of `init` (with or without `--update`) whose answers do not state
   `tailscale.enabled` keeps the estate's value. Switching it is explicit: state it in the
   answers and pass `--update`.
@@ -306,7 +306,12 @@ How it is done without changing any existing estate:
   418 because Traefik matches a `redirectRegex` against the full URL and skfence's
   `^/dashboard$` never matched. The starter sets the new skfence knob
   `DASHBOARD_REDIRECT_FULL_URL: true`; unset keeps skfence's rendering byte-identical
-  (`test_skfence_legacy_render.py`), and skfenceha is not touched.
+  (`test_skfence_legacy_render.py`), and skfenceha is not touched. Owner decision,
+  2026-12-18: this ships to every starter estate as a bug fix. An existing starter estate
+  changes in exactly one place at its next `up --execute`: that skfence vault key and the
+  `dashboard-redirect` middleware, so `/dashboard` answers a 301 to `/dashboard/` (and on to
+  SSO) instead of a 418, with the tailnet client match kept. No instance action. The golden
+  test asserts the one-key difference.
 - Every other rule already followed `tailscale.enabled`: `ssh.tailnet_only` requires it, the
   host firewall renders no tailnet rules, the shield's allow list and the edge's private
   ranges hold no tailnet range, preflight skips `net.tun` and `tailscale.control` and probes
