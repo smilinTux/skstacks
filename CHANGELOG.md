@@ -43,6 +43,51 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. Set the new values in the instance vault only if
   the current memory allocations need adjustment.
 
+### skhostfw: render the rules to a staging file, move it live only after the confirmed load
+
+- The play used to render the new ruleset straight to `/etc/skhostfw/skhostfw.nft`, before the
+  rollback was armed. On a host whose `skhostfw.service` was already enabled, a controller that died
+  between the render and the arm, a fired rollback, or a `--tags config` run left rules on disk
+  that nobody had confirmed and the next boot would load them. Now it renders to
+  `/etc/skhostfw/skhostfw.nft.staged` (still checked with `nft -c`), arms the rollback, loads from
+  the staged file (`nft -f`), reconnects, cancels the rollback and checks the table, and only then
+  moves the file onto the live path, enables the unit and reloads it once from the live file. The
+  live file is never written before a confirmed load. A run that fails or rolls back leaves the
+  live file as it was, and the staged file beside it.
+- Same ruleset, same rollback, same files and unit after a good run: an existing user sees no
+  change except this ordering (and a staged file left behind when a run fails). `--tags units`
+  on its own is now refused, because the load always comes from the staged file the same play
+  rendered.
+- `--check --diff` keeps the ruleset delta: a template task aimed at the live path in forced check
+  mode (it never writes) reports the real change, the staging render reports none, so a rerun with
+  nothing to change is `ok` again.
+- Review fixes from the first role review: the "Note whether this play runs over a remote
+  connection" task is tagged `always` (a partial run with `skhostfw_partial_ok` died on an
+  undefined variable); the read-only tailnet SSH guards (`hostcheck`, `tailscale status`) carry
+  `check_mode: false`, so `--check` with `SSH_ALLOW_FROM: tailnet` is no longer refused; a test
+  locks in the tuple form of `ansible_run_tags`; the README says a `[tags]` list in
+  `ansible.cfg` makes the play refuse every run.
+- The table check and its failure carry the `units` tag only (they were `units` and `post-deploy`).
+  `--skip-tags post-deploy` used to skip them while the load still ran, so a host whose rollback
+  fired early was left with no firewall and no error; now whatever loads also checks, for every
+  tag form (`--tags tagged` and `--tags all,config` included). `post-deploy` keeps the UFW and
+  `nftables.service` warnings.
+- A run that would load rules without rendering them (`--tags units` without `config`) is refused
+  before the first task changes anything.
+- After the cancel the play reads `skhostfw-rollback.service` and fails the host unless it is
+  inactive: stopping the timer does not stop a rollback service that had already started, and its
+  table delete could land after the table check, the move and the enable.
+- Round 2 fixes: the live-delta task no longer prints the ruleset on a plain run (only `--diff` and
+  `--check --diff` show it); a rollback that already fired and finished no longer ends the run at
+  "Cancel the rollback" with a bare error (`systemctl stop` exits 5 for the gone timer, and the
+  table check then reports the missing firewall); the move onto the live path is not reported as a
+  change; `--start-at-task` is refused, because it skips the vault load and the guards and the play
+  would run on the role defaults.
+- **Instance action**: none. Rerun the play when convenient. A whole run behaves as before, except
+  that a host whose rollback service started before the cancel now fails instead of passing. Only
+  a run that passes `skhostfw_partial_ok=true` behaves differently: `--tags units` without
+  `config` now stops with a message, and `--tags post-deploy` alone no longer runs the table check.
+
 ### skhub: add optional PHP-FPM web mode
 
 - Add the initial opt-in FPM compose path, nginx and pool configuration templates, and operator guidance.

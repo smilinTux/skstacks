@@ -19,6 +19,8 @@
 # file under /etc/skhostfw and one systemd unit on every node. It never edits
 # Docker's chains or DOCKER-USER and never flushes the ruleset. See README.md
 # for the keys, what it does and does not filter, and the Docker interaction.
+# The ruleset is rendered to a staging file, loaded and confirmed from there, and moved to the
+# live path (/etc/skhostfw/skhostfw.nft, what the unit loads at boot) only after the load is confirmed.
 # skstacks: every-node - a node-local firewall (files under /etc only), installed on every swarm node
 - import_playbook: ../../shared/meta/skstack-header.yml
 
@@ -33,8 +35,14 @@
     skhostfw_nft_bin: /usr/sbin/nft
     skhostfw_confdir: /etc/skhostfw
     skhostfw_rules: /etc/skhostfw/skhostfw.nft
+    skhostfw_rules_staged: /etc/skhostfw/skhostfw.nft.staged
     skhostfw_unit: /etc/systemd/system/skhostfw.service
   pre_tasks:
+    - name: Note that this play started at its first task (--start-at-task would skip the vault and the guards)
+      set_fact:
+        skhostfw_whole_start: true
+      tags: [always]
+
     - name: Refuse a partial run (tags would skip the vault, the guards or the confirmation)
       assert:
         that:
@@ -61,6 +69,31 @@
     - name: Merge the instance vault over the defaults
       set_fact:
         fw: "{{ skhostfw_defaults | combine(skhostfw | default({}), recursive=True) }}"
+      tags: [always]
+
+    - name: Refuse a run that did not start at the first task (--start-at-task skips the vault and the guards)
+      assert:
+        that:
+          - skhostfw_whole_start is defined
+        fail_msg: >-
+          ERROR: this run did not start at the first task of the play (--start-at-task), so the
+          instance vault and the guards were skipped and the role defaults would apply: SSH only,
+          every port the vault opens would be dropped. Rerun from the start.
+      tags: [always]
+
+    - name: Refuse a run that loads rules without rendering them (the load only comes from this run's staged file)
+      assert:
+        that:
+          - >-
+            fw.STATE | default('present') != 'present'
+            or not (['all', 'tagged', 'units'] | select('in', ansible_run_tags | list) | list | length > 0
+                    and ['all', 'tagged', 'units'] | select('in', ansible_skip_tags | list) | list | length == 0)
+            or (['all', 'tagged', 'config'] | select('in', ansible_run_tags | list) | list | length > 0
+                and ['all', 'tagged', 'config'] | select('in', ansible_skip_tags | list) | list | length == 0)
+        fail_msg: >-
+          ERROR: this run would load rules (the units step) without rendering them (the config
+          step). skhostfw only ever loads the staged file the same run rendered and checked, so
+          run the config and units steps together. Nothing was changed on the host.
       tags: [always]
 
     - name: Validate the state, the SSH port and the tailnet settings
@@ -161,7 +194,7 @@
     - name: Note whether this play runs over a remote connection
       set_fact:
         skhostfw_remote: "{{ (ansible_connection | default('ssh')) != 'local' or (skhostfw_assume_remote | default(false) | bool) }}"
-      tags: [config]
+      tags: [always]
 
     - name: Refuse when the SSH port the play connects on is not SSH_PORT
       assert:
@@ -183,6 +216,7 @@
       delegate_to: localhost
       become: false
       changed_when: false
+      check_mode: false
       when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet' and skhostfw_remote | bool
       tags: [config]
 
@@ -247,6 +281,7 @@
       register: skhostfw_tailscale_status
       changed_when: false
       failed_when: false
+      check_mode: false
       when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
       tags: [config]
 
@@ -280,15 +315,29 @@
         mode: "0700"
       when: fw.STATE == 'present'
 
-    - name: Render the ruleset (syntax-checked by nft before it replaces the file)
+    - name: Render the ruleset to the staging path (syntax-checked by nft; the live file is not touched)
+      template:
+        src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.nft.j2"
+        dest: "{{ skhostfw_rules_staged }}"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: "{{ skhostfw_nft_bin }} -c -f %s"
+      register: skhostfw_ruleset
+      changed_when: false
+      diff: false
+      when: fw.STATE == 'present'
+      tags: [config]
+
+    - name: Show what the ruleset changes at the live path (forced check mode, never writes; --diff shows the delta)
       template:
         src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.nft.j2"
         dest: "{{ skhostfw_rules }}"
         owner: root
         group: root
         mode: "0600"
-        validate: "{{ skhostfw_nft_bin }} -c -f %s"
-      register: skhostfw_ruleset
+      register: skhostfw_ruleset_delta
+      check_mode: true
       when: fw.STATE == 'present'
       tags: [config]
 
@@ -307,6 +356,15 @@
       systemd:
         daemon_reload: true
       when: fw.STATE == 'present'
+      tags: [units]
+
+    - name: Backstop for the pre-task refusal, before any rollback is armed (this run did not render the staged ruleset)
+      fail:
+        msg: >-
+          ERROR: the staged ruleset was not rendered in this run (the config step was skipped),
+          so there is nothing checked to load. The load always comes from the staging file this
+          same run rendered; run the config and units steps together.
+      when: fw.STATE == 'present' and (skhostfw_ruleset is not defined or skhostfw_ruleset is skipped)
       tags: [units]
 
     - name: Clear a rollback timer left by an earlier interrupted run
@@ -330,8 +388,8 @@
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
-    - name: Load or reload the ruleset (atomic, no gap)
-      command: systemctl reload-or-restart skhostfw.service
+    - name: Load the staged ruleset (atomic, no gap; the live file still holds the last confirmed ruleset)
+      command: "{{ skhostfw_nft_bin }} -f {{ skhostfw_rules_staged }}"
       when: fw.STATE == 'present'
       tags: [units]
 
@@ -345,10 +403,32 @@
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
-    - name: Cancel the rollback
+    - name: Cancel the rollback (exit 5 means the timer already fired and is gone, the table check below reports it)
       command: systemctl stop skhostfw-rollback.timer
+      register: skhostfw_cancel
+      changed_when: false
+      failed_when: skhostfw_cancel.rc | default(0) | int not in [0, 5]
+      when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Read whether the rollback service started before the timer was stopped
+      command: systemctl show skhostfw-rollback.service --property=ActiveState --value
+      register: skhostfw_rollback_service
       changed_when: false
       when: fw.STATE == 'present' and skhostfw_remote | bool
+      tags: [units]
+
+    - name: Fail the host when the rollback service has started (its table delete could land after the check)
+      fail:
+        msg: >-
+          ERROR: the rollback service skhostfw-rollback.service started before this host
+          cancelled the timer (state {{ skhostfw_rollback_service.stdout | default('') | trim }}), so it
+          may delete the table after the checks below. The live rules file was not replaced
+          and the unit was not enabled. Rerun with fewer hosts at a time (--limit, or serial)
+          once the rules are known to be safe.
+      when: >-
+        fw.STATE == 'present' and skhostfw_remote | bool
+        and (skhostfw_rollback_service.stdout | default('') | trim) not in ['', 'inactive']
       tags: [units]
 
     - name: Look for the table
@@ -357,7 +437,7 @@
       changed_when: false
       failed_when: false
       when: fw.STATE == 'present'
-      tags: [units, post-deploy]
+      tags: [units]
 
     - name: Fail the host when the rollback fired before the load was confirmed
       fail:
@@ -366,15 +446,27 @@
           rollback timer fired before this host confirmed its connection (a slow run, or
           rules that cut it). The unit is disabled and the host has NO firewall from
           skhostfw. Nothing was re-applied, because that would load rules with no rollback
-          armed. Rerun with fewer hosts at a time (--limit, or serial) once the rules are
-          known to be safe.
+          armed, and the live rules file was not replaced (the staged ruleset stays beside
+          it as {{ skhostfw_rules_staged }}). Rerun with fewer hosts at a time (--limit, or
+          serial) once the rules are known to be safe.
       when: fw.STATE == 'present' and skhostfw_table.rc | default(0) | int != 0
-      tags: [units, post-deploy]
+      tags: [units]
+
+    - name: Move the confirmed ruleset to the live path (an atomic rename, only after the cancel and the table check)
+      command: "mv -f {{ skhostfw_rules_staged }} {{ skhostfw_rules }}"
+      changed_when: false
+      when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
+      tags: [units]
 
     - name: Enable the firewall unit (it loads at boot) now that the load is confirmed
       systemd:
         name: skhostfw.service
         enabled: true
+      when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
+      tags: [units]
+
+    - name: Bring the unit state in line (reloads the live file, byte for byte the ruleset just confirmed)
+      command: systemctl reload-or-restart skhostfw.service
       when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
       tags: [units]
 
