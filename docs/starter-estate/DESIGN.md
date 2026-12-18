@@ -495,7 +495,7 @@ Vault `optional/group_vars/<env>/sktailnet-<env>_vault.yml`, map `sktailnet:`.
 | `ACCEPT_ROUTES` | bool | `false` | `--accept-routes`. |
 | `ADVERTISE_TAGS` | list | `[]` | `--advertise-tags`. |
 | `SSH` | bool | `false` | `--ssh` (Tailscale SSH; separate from OpenSSH over the tailnet, which is skhostfw's `SSH_ALLOW_FROM`). |
-| `RELOGIN` | bool | `false` | Allow logout and a fresh login when the login server changed. |
+| (extra var) `sktailnet_relogin` | bool | `false` | NOT a vault key (the playbook refuses `RELOGIN` in the vault). `-e sktailnet_relogin=true` for one run allows a logout and a fresh login when the login server or the tags changed. `sk-estate` has no flag for it; QUICKSTART "Move to another tailnet" gives the manual steps. |
 | `STATE` | `present`, `absent` | `present` | |
 
 Behaviour: when `BackendState` is `Running` on the same login server, apply changes

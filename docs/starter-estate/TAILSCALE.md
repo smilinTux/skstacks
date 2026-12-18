@@ -178,6 +178,10 @@ admin console settings.
 
 To go back to the Cloudflare door alone on an estate that has Tailscale on:
 
+A `tailnet`-profile estate changes profile first: `init` refuses `enabled: false` with
+`profile: tailnet` (exit 65), so set `profile: tunnel` (or `direct`) in the same answers edit
+as step 2.
+
 1. Change every `private` or `private-sso` app to `public` or `sso`, or remove it with
    `sk-estate app remove NAME`. Without Tailscale (and without your own `private_client_cidrs`
    list) they cannot be enforced, and `preflight` and `up` refuse them (exit 65). If your

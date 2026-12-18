@@ -48,6 +48,19 @@ Each entry says what an instance must do, if anything.
 - Add the initial opt-in FPM compose path, nginx and pool configuration templates, and operator guidance.
 - **Instance action**: none unless opting in. `PHP_MODE` remains `apache` by default.
 
+### docs(starter): fix the guesses a live run had to make
+
+- QUICKSTART: how to find the newest release tag; a new step 3a to choose the login,
+  dashboard and sample app names (`sso.label`, `dashboard.label`, the app's `hostname`)
+  before the first `up`; the steps to move a machine to another tailnet (a new key alone
+  does not move it); and a limit: the edge also asks for certificates for the bare domain,
+  `www` and `skfence.<cluster_name>.<domain>`, writing `_acme-challenge` records at the
+  apex, which can stay behind.
+- TAILSCALE "Turning it off": a `tailnet`-profile estate must change profile first.
+- DESIGN 4.3: `RELOGIN` is not an sktailnet vault key; it is the one-run extra var
+  `sktailnet_relogin`.
+- **Instance action**: none (docs only).
+
 ### sk-estate: the Cloudflare door is the default for a new starter estate, Tailscale is optional
 
 - A new estate made by `sk-estate init` gets `tailscale.enabled: false` in the `tunnel` and

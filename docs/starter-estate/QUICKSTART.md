@@ -177,7 +177,9 @@ git clone --branch skstacks-vX.Y.Z https://github.com/smilinTux/skstacks.git
 cd skstacks
 ```
 
-Replace `skstacks-vX.Y.Z` with the release tag. Run everything below from this directory,
+Replace `skstacks-vX.Y.Z` with the release tag: the newest `skstacks-v` tag on the
+repository's Tags page on GitHub (or in `git ls-remote --tags https://github.com/smilinTux/skstacks.git`,
+where the highest number wins). Run everything below from this directory,
 with `sudo`. In this page `sk-estate` means `sudo tools/sk-estate`; run it by that path
 (do not copy or symlink the script elsewhere, it finds its code next to itself).
 
@@ -277,6 +279,22 @@ that file somewhere safe now. Without it nothing in `secrets.vault.yml` can be r
 
 To use another directory, add `--instance DIR` to every command, or set
 `SK_ESTATE_INSTANCE`.
+
+### 3a. Choose the host names (optional, before the first `up`)
+
+The estate serves three names by default: `sso.<your domain>` (the login), `traefik.<your
+domain>` (the dashboard) and `hello.<your domain>` (the sample app). If one of them is
+already used in your zone, or you want other names, change them now, before `preflight`
+and `up`. Each is one DNS label:
+
+- the login: `sso.label` in `/srv/estate/estate.yml` (add `label: login` under `sso:`; the
+  example file does not show this key);
+- the dashboard: `dashboard.label` in the same file;
+- the sample app: `hostname:` in `/srv/estate/apps/hello.yml`.
+
+The login and dashboard labels must differ. `preflight` then checks the new names in
+Cloudflare. The dry run of `up` may still show the default names on the removed (`-`) lines
+of its diff: that is the file `init` wrote, and `up` rewrites it.
 
 ### 4. Check the machine and your tokens: `preflight`
 
@@ -445,6 +463,26 @@ Edit it with `sudo nano /srv/estate/estate.yml` (plain text, no secrets in it) a
 Changing the profile works the same way: the door stage switches over. Do not edit the
 generated inventory or role files in the instance, they are rewritten.
 
+### Move to another tailnet
+
+Only with the Tailscale add-on. Putting a new auth key in the vault is not enough: a machine
+that is already logged in stays on its old tailnet, and the tool does not log it out by
+itself. Have the machine's console (or SSH from your own network) at hand first: if you set
+`ssh.tailnet_only: true`, the logout in step 3 cuts your SSH session. Then, in this order:
+
+1. Make a key in the new tailnet and write it to `/root/ts-key` (step 1 above).
+2. Keep `auth_key_file: /root/ts-key` in the `tailscale:` block of `/root/answers.yml`, then
+   `sk-estate init --answers /root/answers.yml --update`.
+3. `sudo tailscale logout`
+4. `sk-estate up --execute --from tailnet` (logs in to the new tailnet).
+5. `sk-estate up --execute --only tailnet` (records the machine's new tailnet address; the
+   first login can still report the old one).
+6. `sk-estate up --execute` (moves the private DNS records to the new address).
+7. `sk-estate doctor --check private.reachable_tailnet` must pass.
+
+Remove the old machine entry from the old tailnet's admin console
+([TAILSCALE.md](./TAILSCALE.md), "8. Tearing down").
+
 ## Check health later
 
 ```
@@ -535,6 +573,14 @@ Read these before you rely on it.
 - **Certificate names are public.** Certificate Transparency logs publish every hostname,
   private ones included. Choose names that reveal nothing.
 - **The login cookie covers the whole domain.** Use a domain for this estate alone.
+- **The edge also asks for certificates it does not use for your apps:** the bare domain and
+  `www` (a fallback route answers there) and `skfence.<cluster_name>.<domain>`. Let's Encrypt
+  then issues them to this machine, and the ACME token writes `_acme-challenge` TXT records
+  at the apex and at `www`. One more reason the domain must be dedicated: do not point the kit
+  at a zone whose apex or `www` serves something else. If the edge restarts while an order
+  is in flight (the first `up` deploys the edge twice), such a TXT record can stay behind;
+  `down --execute --teardown-cloudflare` does not remove it, so delete leftover
+  `_acme-challenge` records in Cloudflare by hand.
 - **`sso` means the admin group.** Only members of the `skadmin` group pass the gate.
   Giving other people access to one app only needs an app-specific provider, which the kit
   does not create yet.
