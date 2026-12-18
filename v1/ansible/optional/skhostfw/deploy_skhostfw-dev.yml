@@ -38,6 +38,11 @@
     skhostfw_rules_staged: /etc/skhostfw/skhostfw.nft.staged
     skhostfw_unit: /etc/systemd/system/skhostfw.service
   pre_tasks:
+    - name: Note that this play started at its first task (--start-at-task would skip the vault and the guards)
+      set_fact:
+        skhostfw_whole_start: true
+      tags: [always]
+
     - name: Refuse a partial run (tags would skip the vault, the guards or the confirmation)
       assert:
         that:
@@ -64,6 +69,16 @@
     - name: Merge the instance vault over the defaults
       set_fact:
         fw: "{{ skhostfw_defaults | combine(skhostfw | default({}), recursive=True) }}"
+      tags: [always]
+
+    - name: Refuse a run that did not start at the first task (--start-at-task skips the vault and the guards)
+      assert:
+        that:
+          - skhostfw_whole_start is defined
+        fail_msg: >-
+          ERROR: this run did not start at the first task of the play (--start-at-task), so the
+          instance vault and the guards were skipped and the role defaults would apply: SSH only,
+          every port the vault opens would be dropped. Rerun from the start.
       tags: [always]
 
     - name: Refuse a run that loads rules without rendering them (the load only comes from this run's staged file)
@@ -314,7 +329,7 @@
       when: fw.STATE == 'present'
       tags: [config]
 
-    - name: Show what the ruleset changes at the live path (forced check mode, never writes, reports the real delta)
+    - name: Show what the ruleset changes at the live path (forced check mode, never writes; --diff shows the delta)
       template:
         src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.nft.j2"
         dest: "{{ skhostfw_rules }}"
@@ -323,7 +338,6 @@
         mode: "0600"
       register: skhostfw_ruleset_delta
       check_mode: true
-      diff: true
       when: fw.STATE == 'present'
       tags: [config]
 
@@ -389,9 +403,11 @@
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
-    - name: Cancel the rollback
+    - name: Cancel the rollback (exit 5 means the timer already fired and is gone, the table check below reports it)
       command: systemctl stop skhostfw-rollback.timer
+      register: skhostfw_cancel
       changed_when: false
+      failed_when: skhostfw_cancel.rc | default(0) | int not in [0, 5]
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
@@ -438,6 +454,7 @@
 
     - name: Move the confirmed ruleset to the live path (an atomic rename, only after the cancel and the table check)
       command: "mv -f {{ skhostfw_rules_staged }} {{ skhostfw_rules }}"
+      changed_when: false
       when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
       tags: [units]
 

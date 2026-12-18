@@ -547,7 +547,7 @@ def test_enable_needs_positive_evidence_that_the_table_was_confirmed():
 
 def test_partial_runs_are_refused_unless_explicitly_allowed():
     play = yaml.safe_load((ROLE / "deploy_skhostfw-prod.yml").read_text())[1]
-    first = play["pre_tasks"][0]
+    first = next(t for t in play["pre_tasks"] if t["name"].startswith("Refuse a partial run"))
     assert first["name"].startswith("Refuse a partial run") and first["tags"] == ["always"]
     cond = first["assert"]["that"][0]
     assert _when(cond, ansible_run_tags=["all"], ansible_skip_tags=[])

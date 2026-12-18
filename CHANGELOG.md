@@ -39,6 +39,12 @@ Each entry says what an instance must do, if anything.
 - After the cancel the play reads `skhostfw-rollback.service` and fails the host unless it is
   inactive: stopping the timer does not stop a rollback service that had already started, and its
   table delete could land after the table check, the move and the enable.
+- Round 2 fixes: the live-delta task no longer prints the ruleset on a plain run (only `--diff` and
+  `--check --diff` show it); a rollback that already fired and finished no longer ends the run at
+  "Cancel the rollback" with a bare error (`systemctl stop` exits 5 for the gone timer, and the
+  table check then reports the missing firewall); the move onto the live path is not reported as a
+  change; `--start-at-task` is refused, because it skips the vault load and the guards and the play
+  would run on the role defaults.
 - **Instance action**: none. Rerun the play when convenient. A whole run behaves as before, except
   that a host whose rollback service started before the cancel now fails instead of passing. Only
   a run that passes `skhostfw_partial_ok=true` behaves differently: `--tags units` without

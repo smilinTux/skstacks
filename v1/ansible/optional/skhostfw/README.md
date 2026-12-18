@@ -247,7 +247,8 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   rules on disk that load at the next boot without having been confirmed.
 - `--check --diff` still shows the real change. A task renders the same template against the live
   path in forced check mode (it never writes) and reports changed only when the live file would
-  differ, with that delta. The staging render itself never reports a change or a diff, so a rerun
+  differ; `--diff` (or `--check --diff`) prints that delta, and a plain run prints no ruleset line,
+  so allowed ports and ranges stay out of job logs. The staging render itself never reports a change or a diff, so a rerun
   with nothing to change is `ok`, and a first install shows the whole ruleset once.
 - SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
   unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
@@ -256,7 +257,8 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   (`skhostfw-rollback`, 120 seconds) before it loads the rules. If the timer fires it
   disables the unit and deletes only this table, so the host is reachable again and a reboot
   does not re-lock it. The play then loads the staged rules (`nft -f` on the staging file),
-  reconnects (`meta: reset_connection`), runs a trivial task and stops the timer. Stopping the
+  reconnects (`meta: reset_connection`), runs a trivial task and stops the timer (a rollback that already fired and finished leaves no timer, so
+  `systemctl stop` exits 5; the play accepts that and the table check reports it). Stopping the
   timer does not stop a rollback service that has already started, so the play then reads
   `skhostfw-rollback.service` and fails the host unless it is `inactive` (a service that started
   just before the cancel could delete the table after the checks below). Only after that does it
@@ -281,6 +283,12 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   them (`--tags units` without `config`, or `--tags tagged`, `--tags all,config` and the like
   with `config` skipped). The load only ever comes from the staged file the same run rendered,
   and the refusal comes before the first change, so the host is left untouched.
+- `--start-at-task` is refused: it skips every task before the named one, the always-tagged vault
+  load and guards included, so the play would run on the role defaults (SSH only) and drop every
+  port the instance vault opens. The first task sets a marker and a guard right after the vault
+  merge fails the run when the marker is missing, whichever task it started at. (ansible-core 2.20
+  also drops the rest of the pre-tasks when the start lands inside them, and the run then fails on
+  an undefined `fw` instead; either way it stops before any change.)
 - If a run is interrupted after the cancel but before the move, the host runs the new rules while
   the live file, and so the next boot, still hold the old confirmed set. A rerun fixes it.
 - A tag list in an instance's `ansible.cfg` counts as a partial run. `skip = ...` or `run = ...`

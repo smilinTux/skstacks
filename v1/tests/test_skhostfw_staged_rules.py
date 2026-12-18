@@ -45,6 +45,7 @@ NOOP = {"debug", "include_vars", "import_tasks", "apt", "set_fact", "meta", "ass
 # the asserts the model evaluates (the rest is covered by the render gate)
 EVALUATED_ASSERTS = (
     "Refuse a partial run",
+    "Refuse a run that did not start at the first task",
     "Refuse a run that loads rules without rendering them",
     "Refuse tailnet-only SSH when this play does not connect over the tailnet",
     "Refuse tailnet-only SSH unless Tailscale is Running",
@@ -154,33 +155,50 @@ def first_index(host, kind, detail=None):
 
 
 def simulate(run=("all",), skip=(), *, partial_ok=True, remote=True, fire=False, check_mode=False,
-             vault=None, live=None, table=None, enabled=False, play=None):
+             vault=None, live=None, table=None, enabled=False, play=None, start_at=None, skip_pre_tasks_after_start=False):
     """Walk the play. Returns (host, refused, failed): `refused` is the message of a pre-task assert
     that stopped the run before any change, `failed` the message of a task failure.
     `fire`: False, "early" (the rollback fires before the host confirmed) or "late" (its service
-    starts just before the timer is cancelled and its table delete lands after the table check)."""
+    starts just before the timer is cancelled and its table delete lands after the table check).
+    `start_at`: the exact name of the task `--start-at-task` begins with (every task before it is skipped).
+    `skip_pre_tasks_after_start`: ansible-core 2.20 also drops the rest of the pre-tasks when the start
+    lands inside them (checked by hand on 2.20.2); older releases carry on with the later ones."""
     play = play or PLAY
     host = Host(live=live, enabled=enabled, table=table)
     fw = {**DEFAULTS, **(vault or {})}
     ctx = dict(play["vars"])
     ctx.update(
-        fw=fw, ansible_run_tags=list(run), ansible_skip_tags=list(skip), ansible_check_mode=check_mode,
+        fw=jinja2.StrictUndefined(name="fw"),  # defined only once the merge task has run
+        ansible_run_tags=list(run), ansible_skip_tags=list(skip), ansible_check_mode=check_mode,
         ansible_connection="ssh" if remote else "local", ansible_host="192.0.2.10",
         inventory_hostname="web-01", playbook_dir=str(ROLE), ansible_playbook_python="python3",
         skhostfw_partial_ok=partial_ok,
     )
     if partial_ok is None:
         del ctx["skhostfw_partial_ok"]
-    merge = next(t for t in play["pre_tasks"] if t["name"].startswith("Merge the instance vault"))
-    if not selected(merge.get("tags"), run, skip):  # --skip-tags always: the vault and defaults never load
-        ctx["fw"] = jinja2.StrictUndefined(name="fw")
     host.registers = ctx
+    host.changed = []
+    started = start_at is None
+    pre_names = {t["name"] for t in play["pre_tasks"]}
     for task in play["pre_tasks"] + play["tasks"]:
         module = module_of(task)
+        if not started:  # --start-at-task: nothing before the named task runs, not even the always-tagged ones
+            if task["name"] != start_at:
+                continue
+            started = True
+            if skip_pre_tasks_after_start and start_at in pre_names and start_at != play["pre_tasks"][0]["name"]:
+                start_at = None
+                started = "tasks"  # resume at the first task of `tasks:`
+                continue
+        if started == "tasks" and task["name"] in pre_names:
+            continue
         if not selected(task.get("tags"), run, skip):
             continue
+        if task["name"].startswith("Merge the instance vault"):  # --skip-tags always: never reached, fw stays undefined
+            ctx["fw"] = fw
+            continue
         if module in NOOP and not (module == "assert" and task["name"].startswith(EVALUATED_ASSERTS)) \
-                and not (module == "set_fact" and task["name"].startswith("Note whether this play runs")):
+                and not (module == "set_fact" and task["name"].startswith(("Note whether this play runs", "Note that this play started"))):
             continue
         items = [None]
         if "loop" in task:
@@ -198,7 +216,7 @@ def simulate(run=("all",), skip=(), *, partial_ok=True, remote=True, fire=False,
                     continue
                 if module == "set_fact":
                     for k, v in task["set_fact"].items():
-                        ctx[k] = render(v, tctx) == "True"
+                        ctx[k] = v if isinstance(v, bool) else render(v, tctx) == "True"
                     continue
                 if module == "fail":
                     raise Fail(" ".join(render(task["fail"]["msg"], tctx).split()))
@@ -207,6 +225,12 @@ def simulate(run=("all",), skip=(), *, partial_ok=True, remote=True, fire=False,
                     result = dict(result, changed=False)
                 if "register" in task:
                     ctx[task["register"]] = result
+                if result.get("changed"):
+                    host.changed.append(task["name"])
+                if module == "command" and not result.get("skipped"):
+                    seen = dict(tctx, **({task["register"]: result} if "register" in task else {}))
+                    if truth(task["failed_when"], seen) if "failed_when" in task else result.get("rc", 0) != 0:
+                        raise Fail(f"{task['name']}: command failed with rc {result.get('rc')}")
             except Fail as exc:
                 return host, None, str(exc)
     if host.pending_delete:  # the rollback service finishes its work after the play is done
@@ -286,6 +310,9 @@ def command(host, cmd, fire=False):
         host.event("unit-load", LIVE)
         return ok
     if cmd == "systemctl stop skhostfw-rollback.timer":
+        if not host.timer:  # the timer fired and was collected (RemainAfterElapse=no): "Unit not loaded"
+            host.event("cancel", "gone")
+            return dict(ok, rc=5, changed=False)
         if host.timer and fire == "late":  # the service had already started: stopping the timer does not stop it
             host.service, host.pending_delete = "active", True
             host.event("rollback-service-started")
@@ -419,6 +446,18 @@ def test_a_rerun_with_nothing_to_change_reports_the_render_as_unchanged():
     assert host.registers["skhostfw_ruleset_delta"]["changed"] is False
 
 
+def test_the_move_is_not_a_reported_change():
+    # the delta task carries the real change: a rerun with nothing to change reports no render, delta or move
+    move = next(t for t in PLAY["tasks"] if t["name"].startswith("Move the confirmed ruleset"))
+    assert move["changed_when"] is False
+    host, refused, failed = simulate(partial_ok=None, remote=True, live="new", table="new", enabled=True)
+    assert refused is None and failed is None and ("move", LIVE) in host.events
+    assert not [n for n in host.changed if n.startswith(("Move the confirmed", "Render the ruleset", "Show what the ruleset"))]
+    # a real change shows on the delta task, once
+    host, _, _ = simulate(partial_ok=None, remote=True, **RERUN)
+    assert [n for n in host.changed if n.startswith("Show what the ruleset")] and not [n for n in host.changed if n.startswith("Move")]
+
+
 def test_check_diff_run_shows_the_delta_and_changes_nothing():
     host, refused, failed = simulate(partial_ok=None, remote=True, check_mode=True, **RERUN)
     assert refused is None and failed is None
@@ -451,6 +490,24 @@ def test_a_rollback_service_that_started_before_the_cancel_fails_the_host(host_s
     assert ("service-check", "active") in host.events
     assert "move" not in host.kinds() and "enable" not in host.kinds() and ("write", LIVE) not in host.events
     assert host.files.get(LIVE) == host_state["live"]
+
+
+@STATES
+def test_a_rollback_that_already_fired_still_ends_in_the_explained_failure(host_state):
+    # the timer fired and finished before the cancel: `systemctl stop` finds no unit and exits 5. That must
+    # not end the run with a bare error; the table check says what happened
+    host, refused, failed = simulate(partial_ok=None, remote=True, fire="early", **host_state)
+    assert refused is None and "rollback timer fired before this host confirmed" in failed and "NO firewall" in failed
+    assert ("cancel", "gone") in host.events and ("table-check", "missing") in host.events
+    assert host.files.get(LIVE) == host_state["live"]
+
+
+def test_without_failed_when_5_the_fired_rollback_dies_with_a_bare_error():
+    cancel = next(t for t in PLAY["tasks"] if t["name"].startswith("Cancel the rollback"))
+    assert cancel["failed_when"] == "skhostfw_cancel.rc | default(0) | int not in [0, 5]"
+    tasks = [{k: v for k, v in t.items() if k != "failed_when"} if t is cancel else t for t in PLAY["tasks"]]
+    host, refused, failed = simulate(partial_ok=None, remote=True, fire="early", play=dict(PLAY, tasks=tasks), **RERUN)
+    assert "Cancel the rollback" in failed and "NO firewall" not in failed
 
 
 def test_without_the_service_check_a_late_rollback_goes_unnoticed():
@@ -636,6 +693,25 @@ def test_the_remote_note_is_defined_whatever_the_tags():
         assert not (failed and "undefined" in failed and not ("'fw' is undefined" in failed and not selected(["always"], run, skip))), (run, skip, failed)
 
 
+# ---- --start-at-task ---------------------------------------------------------------------------------
+
+def test_start_at_task_is_refused_wherever_it_lands():
+    # --start-at-task skips every task before the named one, always-tagged ones included: the vault would
+    # not load and the role defaults (SSH only) would apply, dropping the instance's ports
+    names = [t["name"] for t in PLAY["pre_tasks"] + PLAY["tasks"]]
+    assert names[0].startswith("Note that this play started at its first task")
+    for state, quirk in itertools.product((FRESH, RERUN), (False, True)):
+        host, refused, failed = simulate(partial_ok=None, start_at=names[0], skip_pre_tasks_after_start=quirk, **state)
+        assert refused is None and failed is None and host.files[LIVE] == "new"
+        for name in names[1:]:
+            host, refused, failed = simulate(partial_ok=None, start_at=name, skip_pre_tasks_after_start=quirk, **state)
+            assert refused or failed, (name, quirk)  # never a silent run on defaults
+            assert host.events == [] and host.files.get(LIVE) == state["live"], (name, quirk)
+    # the one place the loud failure is the guard itself: starting right at the defaults
+    _, refused, _ = simulate(partial_ok=None, start_at="Load the skhostfw defaults", **RERUN)
+    assert refused and "--start-at-task" in refused
+
+
 # ---- SE-17 (2): check mode ---------------------------------------------------------------------------
 
 READ_ONLY = ("Check where the tailnet-only SSH connection comes in (remote runs)",
@@ -683,7 +759,9 @@ def test_only_the_move_writes_the_live_path_and_the_delta_task_is_forced_into_ch
         if module == "template" and spec["dest"] == "{{ skhostfw_rules }}":
             # the one allowed exception: it never writes (check_mode: true is forced), it only gives
             # `--check --diff` the real delta against the live file
-            assert task["check_mode"] is True and task["diff"] is True and "validate" not in spec
+            # no `diff: true`: that prints the whole ruleset on every plain run (allowed CIDRs, ports, interfaces
+            # into job logs); `--diff` and `--check --diff` still show the delta without it
+            assert task["check_mode"] is True and "diff" not in task and "validate" not in spec
             assert task["name"].startswith("Show what the ruleset changes at the live path")
             delta += 1
         if module == "command" and isinstance(spec, str) and "skhostfw_rules }}" in spec:
@@ -817,6 +895,11 @@ def test_real_ansible_check_diff_shows_the_live_delta_and_a_noop_rerun_is_unchan
         first = lambda n: next(v for k, v in blocks.items() if k.startswith(n))
         return first(names[0]), first(names[1])
 
+    # a plain run (no --diff) prints no ruleset line: allowed CIDRs, ports and interfaces stay out of job logs
+    plain = _ansible(tmp_path)
+    assert plain.returncode == 0 and "table inet skhostfw" not in plain.stdout and "tcp dport" not in plain.stdout
+    assert not re.search(r"^\+", plain.stdout, re.M) and "--- before" not in plain.stdout
+    (tmp_path / "live.nft.staged").unlink()
     # first run, nothing live: the staged file is written and reported unchanged, the live file is not
     # written, and --diff shows the whole new ruleset once, on the delta task only
     out = _ansible(tmp_path, "--diff")
@@ -838,6 +921,28 @@ def test_real_ansible_check_diff_shows_the_live_delta_and_a_noop_rerun_is_unchan
     assert (tmp_path / "live.nft").read_text() == before
 
 
+@needs_ansible
+def test_real_ansible_start_at_task_is_refused_unless_it_starts_at_the_first_task(tmp_path):
+    first = next(t for t in PLAY["pre_tasks"] if t["name"].startswith("Note that this play started"))
+    guard = next(t for t in PLAY["pre_tasks"] if t["name"].startswith("Refuse a run that did not start at the first task"))
+    vault = {"name": "Load the vault", "debug": {"msg": "VAULT-LOADED"}, "tags": ["always"]}
+    merge = {"name": "Merge", "set_fact": {"fw": {"STATE": "present"}}, "tags": ["always"]}
+    reads_fw = {"name": "reached", "debug": {"msg": "REACHED-{{ 1 + 1 }}"}, "when": "fw.STATE == 'present'"}
+    play = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "pre_tasks": [first, vault, merge, guard],
+             "tasks": [reads_fw]}]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    out = _ansible(tmp_path)
+    assert out.returncode == 0 and "VAULT-LOADED" in out.stdout and "REACHED-2" in out.stdout
+    # whichever way this ansible-core treats the rest of the pre-tasks (2.20 drops them, so `fw` is undefined;
+    # older ones carry on and the guard stops the run) the run stops loudly before the task that reads the vault
+    for start in ("Load the vault", "Merge"):
+        out = _ansible(tmp_path, "--start-at-task", start)
+        assert out.returncode != 0 and "REACHED-2" not in out.stdout, start
+        assert "--start-at-task" in out.stdout or "'fw' is undefined" in out.stdout, start
+    out = _ansible(tmp_path, "--start-at-task", first["name"])
+    assert out.returncode == 0 and "REACHED-2" in out.stdout
+
+
 def test_readme_documents_the_ansible_cfg_tag_lists_and_the_staged_ordering():
     readme = (ROLE / "README.md").read_text()
     flat = " ".join(readme.split())
@@ -848,4 +953,5 @@ def test_readme_documents_the_ansible_cfg_tag_lists_and_the_staged_ordering():
     assert "interrupted after the cancel" in flat and "a rerun fixes it" in flat.lower()
     assert "skhostfw-rollback.service" in readme
     assert "--check --diff" in readme
+    assert "--start-at-task" in readme and "exits 5" in flat
     assert "--skip-tags post-deploy" not in readme.replace("`--skip-tags post-deploy` no longer", "")
