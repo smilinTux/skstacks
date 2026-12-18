@@ -36,12 +36,13 @@ On each host it installs:
 
 | Path | Mode | What |
 |---|---|---|
-| `/etc/skhostfw/skhostfw.nft` | 0600 | the whole ruleset; checked with `nft -c` before it replaces the file |
+| `/etc/skhostfw/skhostfw.nft` | 0600 | the whole ruleset, the one the unit loads at boot; it only ever holds a ruleset that was loaded and confirmed (see "Safety") |
+| `/etc/skhostfw/skhostfw.nft.staged` | 0600 | where the play renders the new ruleset (checked with `nft -c`) and loads it from; moved onto the live path after the confirmation, and left in place, harmless, when the run fails |
 | `/etc/systemd/system/skhostfw.service` | 0644 | oneshot, `RemainAfterExit`, `Before=network-pre.target`; `ExecStop` deletes only this table |
 
 The rules file starts with `table inet skhostfw` and `delete table inet skhostfw`, then
 defines the table afresh, so `nft -f` replaces it atomically and can be rerun at any time.
-A change is applied with `systemctl reload`, so there is no moment without rules.
+A change is applied with `nft -f` on the staged file, so there is no moment without rules.
 
 ## Keys
 
@@ -238,28 +239,42 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
 
 ## Safety
 
-- The ruleset is checked with `nft -c` (as the template `validate`) before it replaces the
-  file, so a syntax error leaves the running firewall as it was.
+- The ruleset is rendered to `/etc/skhostfw/skhostfw.nft.staged` and checked with `nft -c`
+  (as the template `validate`), so a syntax error leaves the running firewall and the live rules
+  file as they were. The live file `/etc/skhostfw/skhostfw.nft` is written once, by a rename of
+  the staged file, after the load is confirmed (below). Until then it still holds the last
+  confirmed ruleset, so a controller that dies mid-run, or a rollback that fires, can never leave
+  rules on disk that load at the next boot without having been confirmed.
 - SSH is always accepted unless `SSH_ALLOW_FROM: tailnet`, and that setting is refused
   unless Tailscale reports `Running`. Established SSH sessions survive the change, but a new
   one has to come over the tailnet: run the play from a tailnet peer or the console.
 - Commit-confirm: over a remote connection the play arms a transient systemd timer
   (`skhostfw-rollback`, 120 seconds) before it loads the rules. If the timer fires it
   disables the unit and deletes only this table, so the host is reachable again and a reboot
-  does not re-lock it. The play then loads the rules, reconnects (`meta: reset_connection`),
-  runs a trivial task and stops the timer. Only after that does it check the table and enable
-  the unit for boot. If the table is missing at that point the rollback fired before the host
-  confirmed (the rules cut the connection, or a slow run with many hosts outran the timer):
-  the play fails that host and re-applies nothing, because loading rules with no rollback armed
-  could cut the connection for good. Rerun with fewer hosts at a time (`--limit` or `serial`).
-  Commit-confirm is skipped when `ansible_connection` is `local`.
+  does not re-lock it. The play then loads the staged rules (`nft -f` on the staging file),
+  reconnects (`meta: reset_connection`), runs a trivial task and stops the timer. Only after that
+  does it check the table, move the staged file onto the live path, enable the unit for boot and
+  reload the unit once from the live file (byte for byte the ruleset just confirmed, so the unit
+  reports active as it always has). If the table is missing at the check the rollback fired before
+  the host confirmed (the rules cut the connection, or a slow run with many hosts outran the
+  timer): the play fails that host and re-applies nothing, because loading rules with no rollback
+  armed could cut the connection for good, and the live file is left as it was. Rerun with fewer
+  hosts at a time (`--limit` or `serial`). Commit-confirm is skipped when `ansible_connection` is
+  `local`; the table check, the move and the enable still run.
 - Partial runs are refused. The play fails at its first task when `--tags` or `--skip-tags`
   is used, because a partial run can skip the guards, the rollback or the confirmation and leave
   rules written or loaded that were never confirmed. `-e skhostfw_partial_ok=true` bypasses
   this for experts. The vault and defaults tasks are tagged `always`, so even an allowed
   partial run reads the instance's vault; without the vault only the role defaults apply (SSH
-  on the SSH port, nothing else open). The boot-time enable only runs when the table check ran
-  and found the table.
+  on the SSH port, nothing else open). The move onto the live path and the boot-time enable
+  only run when the table check ran and found the table. Two partial runs are still refused
+  with the override: `--tags units` without `config` (the load always comes from the staged file
+  the same run rendered), and `--skip-tags post-deploy` (that tag carries the table check, so a
+  host whose rollback fired early would be left with no firewall and no error).
+- A tag list in an instance's `ansible.cfg` counts as a partial run. `skip = ...` or `run = ...`
+  under `[tags]` (or `ANSIBLE_SKIP_TAGS`, `ANSIBLE_RUN_TAGS` in the environment) is read as
+  `--skip-tags` or `--tags`, so the play will refuse every run until the list is removed or
+  `skhostfw_partial_ok=true` is passed. Run this play from a directory whose `ansible.cfg` has no `[tags]` list.
 - The play refuses when `ansible_port` differs from `SSH_PORT`, and, with `SSH_ALLOW_FROM:
   tailnet`, when `ansible_host` is not inside `TAILNET_CIDRS` (a remote play must come over the
   tailnet).

@@ -23,7 +23,10 @@ import role_render_support as rrs
 
 rp = rrs.rp
 ROLE = rp.ANSIBLE / "optional" / "skhostfw"
-RULES = "etc/skhostfw/skhostfw.nft"
+# the play renders to the staging path and moves the file to the live path only after the
+# confirmed load, so the rendered ruleset the gate sees is the staged one
+RULES = "etc/skhostfw/skhostfw.nft.staged"
+LIVE_RULES = "etc/skhostfw/skhostfw.nft"
 UNIT = "etc/systemd/system/skhostfw.service"
 TRUSTED = '"lo", "docker0", "docker_gwbridge", "br-*"'
 
@@ -255,6 +258,7 @@ def test_unit_orders_before_the_network_and_removes_only_its_table(shapes):
 
 def test_state_absent_renders_nothing(shapes):
     assert not (shapes["absent"] / RULES).exists()
+    assert not (shapes["absent"] / LIVE_RULES).exists()
     assert not (shapes["absent"] / UNIT).exists()
 
 
@@ -445,10 +449,11 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     def idx(prefix):
         return next(i for i, n in enumerate(names) if n.startswith(prefix))
 
-    reset_failed, arm, load = idx("Clear a failed rollback"), idx("Arm the rollback"), idx("Load or reload")
+    reset_failed, arm, load = idx("Clear a failed rollback"), idx("Arm the rollback"), idx("Load the staged ruleset")
     reconnect, ping, cancel = idx("Reconnect"), idx("Confirm the connection"), idx("Cancel the rollback")
     look, fail, enable = idx("Look for the table"), idx("Fail the host when the rollback fired"), idx("Enable the firewall unit")
-    assert reset_failed < arm < load < reconnect < ping < cancel < look < fail < enable
+    move, align = idx("Move the confirmed ruleset"), idx("Bring the unit state in line")
+    assert reset_failed < arm < load < reconnect < ping < cancel < look < fail < move < enable < align
     # the unit is only enabled for boot after the load is confirmed, and nothing re-applies after a fired rollback
     assert not any(n.startswith("Re-enable") for n in names)
     assert not any("enable --now" in str(x.get("command", "")) for x in t)
@@ -463,9 +468,10 @@ def test_remote_runs_use_commit_confirm_and_local_runs_skip_it():
     assert t[reconnect]["meta"] == "reset_connection"
     for i in (reset_failed, arm, reconnect, ping, cancel):
         assert "skhostfw_remote | bool" in t[i]["when"]
-    # the reload does not depend on the unit being active or the rules having changed
+    # the load does not depend on the unit being active or the rules having changed, and it reads the
+    # STAGED file: the live file is not touched until the load is confirmed
     assert t[load]["when"] == "fw.STATE == 'present'"
-    assert "reload-or-restart" in t[load]["command"]
+    assert t[load]["command"] == "{{ skhostfw_nft_bin }} -f {{ skhostfw_rules_staged }}"
     absent = next(x for x in t if x["name"].startswith("Remove the unit"))
     assert "{{ skhostfw_confdir }}" in absent["loop"]
     pre = {x["name"]: x for x in play["pre_tasks"]}
@@ -548,6 +554,13 @@ def test_partial_runs_are_refused_unless_explicitly_allowed():
     assert not _when(cond, ansible_run_tags=["all"], ansible_skip_tags=["post-deploy"])
     assert _when(cond, ansible_run_tags=["config"], ansible_skip_tags=["units"], skhostfw_partial_ok=True)
     assert not _when(cond, ansible_run_tags=["config"], ansible_skip_tags=[], skhostfw_partial_ok=False)
+    # Ansible may hand the tag lists over as tuples or sets: the `| list` in the condition makes the
+    # comparison with ['all'] hold (a tuple never equals a list, so a bare == would refuse every run)
+    assert _when(cond, ansible_run_tags=("all",), ansible_skip_tags=())
+    assert _when(cond, ansible_run_tags=frozenset({"all"}), ansible_skip_tags=frozenset())
+    assert not _when(cond, ansible_run_tags=("config",), ansible_skip_tags=())
+    assert not _when(cond, ansible_run_tags=("all",), ansible_skip_tags=("post-deploy",))
+    assert _when(cond, ansible_run_tags=("config",), ansible_skip_tags=("units",), skhostfw_partial_ok=True)
 
 
 def test_vault_and_defaults_tasks_carry_always():

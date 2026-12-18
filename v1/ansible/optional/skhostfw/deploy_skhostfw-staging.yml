@@ -19,6 +19,8 @@
 # file under /etc/skhostfw and one systemd unit on every node. It never edits
 # Docker's chains or DOCKER-USER and never flushes the ruleset. See README.md
 # for the keys, what it does and does not filter, and the Docker interaction.
+# The ruleset is rendered to a staging file, loaded and confirmed from there, and moved to the
+# live path (/etc/skhostfw/skhostfw.nft, what the unit loads at boot) only after the load is confirmed.
 # skstacks: every-node - a node-local firewall (files under /etc only), installed on every swarm node
 - import_playbook: ../../shared/meta/skstack-header.yml
 
@@ -33,6 +35,7 @@
     skhostfw_nft_bin: /usr/sbin/nft
     skhostfw_confdir: /etc/skhostfw
     skhostfw_rules: /etc/skhostfw/skhostfw.nft
+    skhostfw_rules_staged: /etc/skhostfw/skhostfw.nft.staged
     skhostfw_unit: /etc/systemd/system/skhostfw.service
   pre_tasks:
     - name: Refuse a partial run (tags would skip the vault, the guards or the confirmation)
@@ -61,6 +64,21 @@
     - name: Merge the instance vault over the defaults
       set_fact:
         fw: "{{ skhostfw_defaults | combine(skhostfw | default({}), recursive=True) }}"
+      tags: [always]
+
+    - name: Refuse to skip post-deploy when the run loads rules (that tag carries the table check)
+      assert:
+        that:
+          - >-
+            'post-deploy' not in ansible_skip_tags
+            or fw.STATE | default('present') != 'present'
+            or 'units' in ansible_skip_tags
+            or ((ansible_run_tags | list) != ['all'] and 'units' not in ansible_run_tags)
+        fail_msg: >-
+          ERROR: --skip-tags post-deploy would skip the check that the table is loaded after
+          the confirmation step, so a host whose rollback fired early would be left with no
+          firewall and no error. skhostfw_partial_ok does not allow this. Rerun without
+          skipping post-deploy.
       tags: [always]
 
     - name: Validate the state, the SSH port and the tailnet settings
@@ -161,7 +179,7 @@
     - name: Note whether this play runs over a remote connection
       set_fact:
         skhostfw_remote: "{{ (ansible_connection | default('ssh')) != 'local' or (skhostfw_assume_remote | default(false) | bool) }}"
-      tags: [config]
+      tags: [always]
 
     - name: Refuse when the SSH port the play connects on is not SSH_PORT
       assert:
@@ -183,6 +201,7 @@
       delegate_to: localhost
       become: false
       changed_when: false
+      check_mode: false
       when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet' and skhostfw_remote | bool
       tags: [config]
 
@@ -247,6 +266,7 @@
       register: skhostfw_tailscale_status
       changed_when: false
       failed_when: false
+      check_mode: false
       when: fw.STATE == 'present' and fw.SSH_ALLOW_FROM == 'tailnet'
       tags: [config]
 
@@ -280,10 +300,10 @@
         mode: "0700"
       when: fw.STATE == 'present'
 
-    - name: Render the ruleset (syntax-checked by nft before it replaces the file)
+    - name: Render the ruleset to the staging path (syntax-checked by nft; the live file is not touched)
       template:
         src: "{{ playbook_dir }}/src/config/skhostfw/skhostfw.nft.j2"
-        dest: "{{ skhostfw_rules }}"
+        dest: "{{ skhostfw_rules_staged }}"
         owner: root
         group: root
         mode: "0600"
@@ -309,6 +329,15 @@
       when: fw.STATE == 'present'
       tags: [units]
 
+    - name: Refuse to load when this run did not render the staged ruleset
+      fail:
+        msg: >-
+          ERROR: the staged ruleset was not rendered in this run (the config step was skipped),
+          so there is nothing checked to load. The load always comes from the staging file this
+          same run rendered; run the config and units steps together.
+      when: fw.STATE == 'present' and (skhostfw_ruleset is not defined or skhostfw_ruleset is skipped)
+      tags: [units]
+
     - name: Clear a rollback timer left by an earlier interrupted run
       command: systemctl stop skhostfw-rollback.timer skhostfw-rollback.service
       changed_when: false
@@ -330,8 +359,8 @@
       when: fw.STATE == 'present' and skhostfw_remote | bool
       tags: [units]
 
-    - name: Load or reload the ruleset (atomic, no gap)
-      command: systemctl reload-or-restart skhostfw.service
+    - name: Load the staged ruleset (atomic, no gap; the live file still holds the last confirmed ruleset)
+      command: "{{ skhostfw_nft_bin }} -f {{ skhostfw_rules_staged }}"
       when: fw.STATE == 'present'
       tags: [units]
 
@@ -366,15 +395,26 @@
           rollback timer fired before this host confirmed its connection (a slow run, or
           rules that cut it). The unit is disabled and the host has NO firewall from
           skhostfw. Nothing was re-applied, because that would load rules with no rollback
-          armed. Rerun with fewer hosts at a time (--limit, or serial) once the rules are
-          known to be safe.
+          armed, and the live rules file was not replaced (the staged ruleset stays beside
+          it as {{ skhostfw_rules_staged }}). Rerun with fewer hosts at a time (--limit, or
+          serial) once the rules are known to be safe.
       when: fw.STATE == 'present' and skhostfw_table.rc | default(0) | int != 0
       tags: [units, post-deploy]
+
+    - name: Move the confirmed ruleset to the live path (an atomic rename, only after the cancel and the table check)
+      command: "mv -f {{ skhostfw_rules_staged }} {{ skhostfw_rules }}"
+      when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
+      tags: [units]
 
     - name: Enable the firewall unit (it loads at boot) now that the load is confirmed
       systemd:
         name: skhostfw.service
         enabled: true
+      when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
+      tags: [units]
+
+    - name: Bring the unit state in line (reloads the live file, byte for byte the ruleset just confirmed)
+      command: systemctl reload-or-restart skhostfw.service
       when: fw.STATE == 'present' and skhostfw_table is defined and (skhostfw_table.rc | default(1) | int) == 0
       tags: [units]
 

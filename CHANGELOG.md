@@ -5,6 +5,35 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skhostfw: render the rules to a staging file, move it live only after the confirmed load
+
+- The play used to render the new ruleset straight to `/etc/skhostfw/skhostfw.nft`, before the
+  rollback was armed. On a host whose `skhostfw.service` was already enabled, a controller that died
+  between the render and the arm, a fired rollback, or a `--tags config` run left rules on disk
+  that nobody had confirmed and the next boot would load them. Now it renders to
+  `/etc/skhostfw/skhostfw.nft.staged` (still checked with `nft -c`), arms the rollback, loads from
+  the staged file (`nft -f`), reconnects, cancels the rollback and checks the table, and only then
+  moves the file onto the live path, enables the unit and reloads it once from the live file. The
+  live file is never written before a confirmed load. A run that fails or rolls back leaves the
+  live file as it was, and the staged file beside it.
+- Same ruleset, same rollback, same files and unit after a good run: an existing user sees no
+  change except this ordering (and a staged file left behind when a run fails). `--tags units`
+  on its own is now refused, because the load always comes from the staged file the same play
+  rendered.
+- Review fixes from the first role review: the "Note whether this play runs over a remote
+  connection" task is tagged `always` (a partial run with `skhostfw_partial_ok` died on an
+  undefined variable); the read-only tailnet SSH guards (`hostcheck`, `tailscale status`) carry
+  `check_mode: false`, so `--check` with `SSH_ALLOW_FROM: tailnet` is no longer refused; a test
+  locks in the tuple form of `ansible_run_tags`; the README says a `[tags]` list in
+  `ansible.cfg` makes the play refuse every run.
+- `--skip-tags post-deploy` is now refused even with `skhostfw_partial_ok=true` when the run would
+  load rules: that tag carries the table check, and without it a host whose rollback fired early
+  was left with no firewall and no error.
+- **Instance action**: none. Rerun the play when convenient. Only a run that passes
+  `skhostfw_partial_ok=true` with `--tags units` or `--skip-tags post-deploy` behaves differently
+  (it now stops with a message instead of loading from a file it did not render, or skipping the
+  table check).
+
 ### skhub: make Nextcloud and cron memory limits configurable
 
 - The Nextcloud and cron service memory limits and reservations can now be set
