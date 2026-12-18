@@ -855,7 +855,9 @@ def test_the_snapshot_this_run_wrote_survives_retention_in_a_real_repository(wor
         os.chmod(locked, 0o600)
     own = backup.read_record(world.inst)["last_success"]["snapshot_full"]
     world.clock = NOW + timedelta(hours=1)
-    reason = world.engine()._retention([], own)  # the stale-partial rule would remove `own`: it is older than the complete one
+    eng = world.engine()
+    eng.load_creds()
+    reason = eng._retention([], own)  # the stale-partial rule would remove `own`: it is older than the complete one
     assert reason and own in [x["id"] for x in _snaps(world)] and len(_snaps(world)) == 2
 
 
@@ -887,10 +889,14 @@ def test_without_a_record_the_newest_snapshot_not_dated_in_the_future_is_chosen(
     world.engine().run_backup()
     want = backup.read_record(world.inst)["last_success"]["snapshot_full"]
     (world.inst / backup.RECORD_REL).unlink()  # e.g. the offline record was lost
-    snap = world.engine().latest_snapshot()
+    eng = world.engine()
+    eng.load_creds()
+    snap = eng.latest_snapshot()
     assert snap["id"] == want and "dated in the future were ignored" in snap["_why"]
     world.clock = NOW - timedelta(days=400)  # every snapshot is dated after now
-    assert "all are dated in the future" in world.engine().latest_snapshot()["_why"]
+    eng = world.engine()
+    eng.load_creds()
+    assert "all are dated in the future" in eng.latest_snapshot()["_why"]
 
 
 @needs_restic

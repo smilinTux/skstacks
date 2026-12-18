@@ -415,7 +415,9 @@ push complete ones out). It stops before the snapshot when a dump fails, refuses
 that is not the Postgres directory itself (`PG_VERSION` directly in it or below single-entry directories; a whole app
 volume is refused and the directory found is named), and refuses a
 local target on the same filesystem as `/`, `/var/data` or the instance unless `backup.allow_same_disk` is true
-(`backup.mountpoint` makes it refuse while the disk is not mounted).
+(`backup.mountpoint` makes it refuse while the disk is not mounted). When the clock looks wrong (a snapshot is
+dated after now, or this run's is not the newest) it prunes nothing, records why and `doctor` warns. `--check` and
+`--restore-to` default to the last successful backup, else the newest snapshot not dated in the future, and print which.
 
 The target is `backup:` in `estate.yml`, a local `path` or an S3-compatible `s3` bucket; an estate without that
 section is unchanged and `backup` exits 64. The restic password and the S3 keys live in `backup.vault.yml` in the

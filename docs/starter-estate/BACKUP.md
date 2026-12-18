@@ -36,10 +36,12 @@ Be honest with yourself about these:
   Those files are left out of the snapshot: copied while the database writes, they are torn and useless, and
   they double the size. Everything in `data_dir` is left out, so it must BE the Postgres directory: `PG_VERSION`
   directly in it, or below directories that each hold exactly one entry (`pgdata/`, or the 18+ images'
-  `<major>/docker/`). A run refuses anything else (an app volume with other directories, the data root, a
+  `<major>/docker/`), and next to `PG_VERSION` must be a `base/` or `global/` directory (a stray file of that name
+  is not a database). A run refuses anything else (an app volume with other directories, the data root, a
   link, the instance directory, a wildcard), says which Postgres directory it found in it so you can copy that
-  path, and also refuses a `data_dir` that is not where the database's Swarm service keeps its data (read from
-  `docker service inspect`). A refusal is a failed attempt and nothing is snapshotted. A run warns when a
+  path, and also refuses a `data_dir` that is not inside one of the places where the database's Swarm service
+  keeps its data (the bind mounts at the Postgres data path, read from `docker service inspect`). The check runs
+  again right after the dumps, before the snapshot, so a directory that appears during a long dump is caught. A refusal is a failed attempt and nothing is snapshotted. A run warns when a
   listed database has no `data_dir`.
 - Databases you did not list. Only Postgres has a built-in dump; for another database, have the app write
   a dump file under `/var/data/<name>/` on a schedule and it is picked up as a file.
@@ -147,6 +149,12 @@ than one). Older snapshots are removed after each run (`--prune`). A key set to 
 rule off; setting all three to 0 is refused because it would delete every backup. On a paid bucket, pruning
 costs a few requests each run; that is the price of a repository that does not grow forever.
 
+**A wrong clock stops pruning.** Retention works by snapshot dates. When any snapshot is dated more than five
+minutes after now, or the snapshot this run just wrote is not the newest one, the clock is not to be trusted: the
+run forgets and prunes NOTHING, says why, records it, and `doctor` shows a warning ("Old backups are not being
+pruned: the clock looks wrong") until the clock is right and a run prunes again. After pruning, the run checks
+that its own snapshot still exists; if it does not, the run fails.
+
 ### The restore check
 
 A backup you have never restored is a hope. `sk-estate backup --check`:
@@ -166,6 +174,10 @@ network, its data lives in a RAM-only filesystem capped at `backup.deep_tmpfs_mb
 is skipped when the machine has less than twice that free), and it is removed with its volumes when the
 check ends. A database larger than the cap fails the row and says so: raise `deep_tmpfs_mb` if you have the memory.
 A killed `--deep` run can leave its throwaway container running; the next `--check --deep` removes it first.
+Which snapshot it checks (and `--restore-to` restores) when you name none: the last successful backup this tool
+recorded, if the repository still has it; otherwise the newest snapshot dated no later than now (a snapshot dated
+in the future, from a clock that ran ahead, is never picked for being the newest). The output prints the
+snapshot's id and time and says how it was chosen.
 Exit 0 means every row passed; 1 means one failed and the output says which. Run `--check` after setup, after
 any change to the target, and about once a month.
 

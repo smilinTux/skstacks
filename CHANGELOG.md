@@ -112,7 +112,8 @@ Each entry says what an instance must do, if anything.
   from its dump only (a `data_dir` that is not the Postgres directory itself, a whole app volume for one, is refused and the right one named); a local target on the same
   filesystem as `/`, `/var/data` or the instance needs `backup.allow_same_disk: true` (`backup.mountpoint` refuses while
   the disk is not mounted); partial snapshots are tagged and retained apart so they never push complete ones out;
-  `--deep` runs its throwaway database in a size-limited RAM filesystem and removes it with its volumes.
+  a wrong clock (a snapshot dated after now) stops all pruning and `doctor` warns, and `--check` and `--restore-to`
+  default to the last successful backup rather than a snapshot dated in the future; `--deep` runs its throwaway database in a size-limited RAM filesystem and removes it with its volumes.
 - `sk-estate doctor` gains the row `backups.last` (age of the newest backup and of the last restore check), and
   `backups.status` and `status` name the target, only when `backup:` is configured. Without it, doctor, status and
   every settings and vault file are exactly as before; the new `backup` command exits 64 and says how to turn it on.
