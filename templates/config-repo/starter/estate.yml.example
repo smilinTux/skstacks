@@ -33,7 +33,7 @@ tailscale:
   # never change.
   enabled: false
   login: authkey                    # authkey | url
-  login_server: ""                  # a headscale URL, or empty for Tailscale's own
+  login_server: ""                  # leave empty: Tailscale's own service (a self-hosted server is for lab tests only)
   hostname: ""                      # empty: the machine's hostname
   accept_dns: false
 

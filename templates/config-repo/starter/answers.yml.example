@@ -23,7 +23,6 @@ cloudflare:
 #   enabled: true
 #   login: authkey                 # authkey | url (you open a link instead)
 #   auth_key_file: /root/ts-key    # or env SK_ESTATE_TAILSCALE_AUTH_KEY
-#   login_server: ""
 ssh: {tailnet_only: false}         # true needs the Tailscale block above
 public_address: {ipv4: "", ipv6: ""}
 sample_app: true

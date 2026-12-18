@@ -5,6 +5,16 @@ of the [quickstart](./QUICKSTART.md). This page holds the numbers behind it. Not
 estimated: a figure is either measured, with the run that measured it, or listed as not
 measured.
 
+## Accounts you need
+
+| Account | Needed for | What you make there |
+|---|---|---|
+| Cloudflare (the free plan is enough) | Every estate | Your domain added as a zone, and two API tokens ([how](./QUICKSTART.md#create-your-cloudflare-tokens)) |
+| Tailscale | Only the optional add-on (`private` apps, a tailnet-only dashboard, SSH over the tailnet) and the `tailnet` profile | An auth key, or a login link you approve ([TAILSCALE.md](./TAILSCALE.md)) |
+
+The default setup (the `tunnel` profile, Cloudflare door alone, admin pages behind the login)
+needs the Cloudflare account and nothing else.
+
 ## How it was measured
 
 Two consecutive clean runs of the starter lane, from a blank OS, on pure `main` (framework
@@ -142,7 +152,8 @@ below 3 GiB, warn below 3.5 GiB), so it will not warn you about the apps you pla
 
 Not measured, so do not size from this page: any real application, a database for your own
 app, the real Cloudflare connector, Tailscale's own footprint (it is inside the whole-machine
-figures, not separated), any optional stack outside the starter set, and `doctor` running.
+figures, not separated), the default setup without Tailscale (the measured runs had it on), any
+optional stack outside the starter set, and `doctor` running.
 
 ## Growth
 

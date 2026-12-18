@@ -131,7 +131,8 @@ python -m pytest -q tools
 ## sk-estate
 
 The Starter Estate tool: one command line that builds a single-host SKStacks estate
-(Cloudflare Tunnel or Tailscale as the door, the SSO gate on the edge, your own apps)
+(a Cloudflare Tunnel as the door by default, Tailscale as an optional add-on, the SSO gate on
+the edge, your own apps)
 and checks it. Design: `docs/starter-estate/DESIGN.md` section 4.7. This section is the
 reference for what ships today; sections for the commands still to come are marked.
 
@@ -168,6 +169,12 @@ with `--answers FILE` it runs unattended. A complete example is
   token) are made once and never regenerated. Nothing is printed: no secret appears on
   screen, in `--json`, in a log or on a command line (`ansible-vault` gets the text on
   stdin and the password as a file path).
+- **Tailscale is off for a new estate** unless the answers say `tailscale.enabled: true` (the
+  `tailnet` profile always turns it on). `init` writes the value into `estate.yml`. A re-run
+  whose answers do not state it keeps the estate's value, so estates made when the default was
+  on keep Tailscale. Answers that set Tailscale up (`auth_key_file`, `login: url`,
+  `login_server`, `ssh.tailnet_only: true`) without stating `enabled` are refused for a new
+  estate (exit 65). A file without the key reads as before: on in tunnel and tailnet.
 - **The vault password file** is `/etc/sk-estate/<cluster_name>.vault-pass` (root, 0600),
   outside the instance and out of git. Keep a copy somewhere safe: without it the vault
   files cannot be read. `init` refuses to invent a new one when vault files already exist.

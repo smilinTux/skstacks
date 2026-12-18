@@ -19,6 +19,30 @@ Each entry says what an instance must do, if anything.
 - Add the initial opt-in FPM compose path, nginx and pool configuration templates, and operator guidance.
 - **Instance action**: none unless opting in. `PHP_MODE` remains `apache` by default.
 
+### sk-estate: the Cloudflare door is the default for a new starter estate, Tailscale is optional
+
+- A new estate made by `sk-estate init` gets `tailscale.enabled: false` in the `tunnel` and
+  `direct` profiles unless its answers turn Tailscale on; `tailnet` still turns it on. The
+  default setup needs one account (Cloudflare): the admin pages sit behind the SSO gate on the
+  tunnel. Tailscale is an add-on for `private` apps, a tailnet-only dashboard and SSH over the
+  tailnet. `answers.yml.example` ships with its `tailscale:` block commented out, and the
+  interactive `init` asks about it in `tunnel` (Enter keeps the default).
+- Existing estates do not change: `init` has always written `tailscale.enabled` into
+  `estate.yml`, a file without the key still reads as before, and a re-run of `init` (also with
+  `--update`) whose answers do not state it keeps the estate's value. Pre-change estates render
+  byte-identical role vaults and `estate.yml` (golden test).
+- Answers that set Tailscale up (`auth_key_file`, `login: url`, `login_server`,
+  `ssh.tailnet_only: true`) without stating `tailscale.enabled` are refused for a new estate
+  (exit 65) instead of guessed.
+- A `private` or `private-sso` app on an estate without a tailnet was already refused; the
+  message now says to turn Tailscale on or use `sso`. The door step names the same fix.
+- Docs: the quickstart leads with Cloudflare only and gains "Create your Cloudflare tokens"
+  (the ACME token is listed with Zone Read next to DNS Edit); TAILSCALE.md is the add-on guide;
+  REQUIREMENTS lists the accounts; DESIGN D13 records the decision.
+- **Instance action**: none for existing estates. A new estate that wants Tailscale uncomments
+  the `tailscale:` block in its answers file. The published config template must be
+  regenerated from `templates/config-repo/` after merge (`config-template-drift`).
+
 ### skvector: update with stop-first, not start-first
 
 - `update_config.order` for the Qdrant service is now `stop-first`. skvector runs one replica on shared

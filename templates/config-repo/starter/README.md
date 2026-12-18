@@ -1,7 +1,8 @@
 # Starter profile (single host)
 
-Reference files for the starter estate: one machine, Cloudflare Tunnel or
-Tailscale as the door, the SSO gate on the edge, your own apps. `sk-estate init`
+Reference files for the starter estate: one machine, a Cloudflare Tunnel as the
+door, the SSO gate on the edge, your own apps. Tailscale is an optional add-on
+(private apps, a tailnet-only dashboard, SSH over the tailnet). `sk-estate init`
 generates the instance from these shapes; hand-built estates can copy them.
 Nothing here is a real value: example.com, 192.0.2.x and fake tokens only.
 
@@ -17,6 +18,11 @@ Nothing here is a real value: example.com, 192.0.2.x and fake tokens only.
 The vault examples are deliberately not named `*_vault.yml.example`: that name
 makes the template drift job demand an encrypted sibling in the published repo.
 The multi-node layout under `v1/` is unchanged.
+
+Default setup: the Cloudflare door alone. `answers.yml.example` keeps its
+`tailscale:` block commented out, so `init` writes `tailscale.enabled: false`;
+uncomment the block to add Tailscale (docs/starter-estate/TAILSCALE.md).
+Estates made before this default keep their setting.
 
 Rules the settings file follows: `tunnel` requires `hostnames: flat`;
 `tailnet` requires `tailscale.enabled: true` and `firewall.enabled: true`;

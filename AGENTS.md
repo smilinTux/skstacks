@@ -69,14 +69,19 @@ environment variables, memory or an earlier session.
 
 - **The domain.** It must be a Cloudflare zone the human controls, dedicated to this estate.
   Never pick one, never reuse a domain you have seen elsewhere.
-- **The profile:** `tunnel` (internet through Cloudflare, no open ports), `tailnet` (only their
-  Tailscale network) or `direct` (a public address). If they are unsure, explain the three and
-  let them choose.
-- **Two different Cloudflare API tokens**, as files only root can read (the human creates them;
-  scopes are in the quickstart). Never ask for a token in chat, never paste one into a file
+- **The profile:** `tunnel` (the default: internet through Cloudflare, no open ports, admin
+  pages behind the login), `tailnet` (only their Tailscale network) or `direct` (a public
+  address). If they are unsure, recommend `tunnel` without Tailscale: it needs one account.
+- **Two different Cloudflare API tokens**, as files only root can read (the human creates them,
+  or you drive the human's own signed-in browser; the steps and scopes are in the quickstart,
+  "Create your Cloudflare tokens"; Cloudflare's API refuses to create tokens from a dashboard
+  login). Never ask for a token in chat, never paste one into a file
   yourself, never reuse a token you find on the machine. Tell the human the file paths to fill.
-- **Tailscale** (`tailnet`, and `tunnel` unless `tailscale.enabled: false`): an auth key file,
-  or `tailscale.login: url` and the human opens the link. For a headscale server, its URL.
+- **Whether they want the Tailscale add-on** (off by default; needed for `private` apps, a
+  tailnet-only dashboard, `ssh.tailnet_only`, and always in `tailnet`). If yes: uncomment the
+  `tailscale:` block in the answers file with `enabled: true`, and an auth key file, or
+  `tailscale.login: url` and the human opens the link. If no, leave the block commented out.
+  Never set an app `private` on an estate without Tailscale: it is refused (exit 65).
 - **Two email addresses:** certificate contact and first admin (they may match).
 - **For `direct`:** the public address (or `auto`).
 - **How you are connected to the machine** (SSH over the public address, over the tailnet, or a
@@ -96,7 +101,8 @@ public name or a locked-out machine.
 
 ### Tailscale account and auth key: who does what
 
-The full human guide is [docs/starter-estate/TAILSCALE.md](./docs/starter-estate/TAILSCALE.md).
+Only when the human wants the Tailscale add-on or the `tailnet` profile. The full human guide is
+[docs/starter-estate/TAILSCALE.md](./docs/starter-estate/TAILSCALE.md).
 Point the human at it and walk them through it. Only the human can do steps 1 to 4.
 
 **Human only:** creating the account, signing in at the identity provider, any two-step check,
