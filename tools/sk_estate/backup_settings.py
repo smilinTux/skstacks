@@ -20,7 +20,7 @@ normalized settings (existing estates see no change), and `dump` writes it back 
       deep_tmpfs_mb: 1024      # RAM the `--check --deep` throwaway database may use
       timer: {enabled: false, on_calendar: "*-*-* 03:30:00"}
       databases: []            # extra: [{name, kind: postgres, service, database, user, data_dir}]; data_dir: its host data directory,
-                               #   at least two levels under /var/data (/var/data/shop/postgres), kept out of the snapshot
+                               #   (/var/data/skapp-prod/shop/postgres): the directory that holds PG_VERSION, kept out of the snapshot
       exclude: []              # extra restic exclude patterns (absolute paths or globs)
 
 Credentials are NOT here: the restic repository password and the S3 keys live in `backup.vault.yml`
@@ -180,9 +180,9 @@ def validate(b: Any) -> list[str]:
             parts = dd.rstrip("/").split("/")
             if not PATH_RE.fullmatch(dd) or GLOB_RE.search(dd) or "" in parts[1:] or "." in parts or ".." in parts:
                 errs.append(f"{where}.data_dir: an absolute path with no .., ., // or wildcard characters")
-            elif not (_under(dd.rstrip("/"), "/var/data") and len(parts) >= 5):  # ['', 'var', 'data', '<app>', '<dir>', ...]
-                errs.append(f"{where}.data_dir: the database's own directory at least two levels under /var/data "
-                            "(for example /var/data/shop/postgres), never /var/data or a whole app volume")
+            elif not (_under(dd.rstrip("/"), "/var/data") and len(parts) >= 4):  # ['', 'var', 'data', '<x>', ...]
+                errs.append(f"{where}.data_dir: the database's own data directory below /var/data "
+                            "(for example /var/data/skapp-prod/shop/postgres), never /var/data itself")
     ex = b.get("exclude", [])
     if not (isinstance(ex, list) and all(isinstance(x, str) and PATH_RE.fullmatch(x) for x in ex)):
         errs.append("backup.exclude: a list of absolute paths or globs")

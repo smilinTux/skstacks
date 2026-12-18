@@ -112,6 +112,10 @@ class World:
         return backup.Engine(self.inst, self.settings, runner=Hybrid(), redact=redact, dump_fn=self.dump, now=lambda: world.clock,
                              sleep=lambda s: None, data_dir=str(self.data), unit_dir=str(self.units))
 
+    def engine_with(self, data_dir: str) -> backup.Engine:
+        self.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=data_dir)]
+        return self.engine()
+
     def setup(self, creds_text: str | None = None, **kw):
         eng = self.engine()
         src = None
@@ -179,13 +183,12 @@ def test_defaults_are_filled_and_documented_values():
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "var/data/a"}]}, "data_dir"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data/../etc"}]}, "data_dir"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/"}]}, "data_dir"),
-    ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data"}]}, "never /var/data or a whole app volume"),
-    ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data/shop"}]}, "at least two levels"),
+    ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data"}]}, "never /var/data itself"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data/*"}]}, "wildcard"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data/shop/pg*"}]}, "wildcard"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data/shop/{a,b}"}]}, "wildcard"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data//shop/pg"}]}, "no .., ., // or wildcard"),
-    ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/srv/shop/postgres/data"}]}, "at least two levels under /var/data"),
+    ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/srv/shop/postgres/data"}]}, "below /var/data"),
     ({"databases": [{"name": "a", "kind": "postgres", "service": "x", "data_dir": "/var/data/shop/./pg"}]}, "no .., ., // or wildcard"),
     ({"mountpoint": "/mnt/other", "path": "/srv/backups"}, "at or under it"),
     ({"mountpoint": "relative"}, "mountpoint"),
@@ -703,25 +706,106 @@ def test_a_deep_check_sweeps_throwaway_databases_a_killed_run_left_behind(world)
     assert ["docker", "rm", "-f", "-v", "dead1111", "dead2222"] in world.argv
 
 
+def test_restic_times_are_compared_as_instants_not_strings():
+    assert backup.parse_rtime("2026-12-18T23:00:00.123456789-05:00") > backup.parse_rtime("2026-12-19T01:00:00.5Z")  # 04:00Z the next day
+    assert "2026-12-18T23:00:00-05:00" < "2026-12-19T01:00:00+00:00"  # which is what comparing the strings got wrong
+    assert backup.parse_rtime("nonsense") is None and backup.parse_rtime(None) is None
+    older, newer = {"time": "2026-12-19T01:00:00Z"}, {"time": "2026-12-18T23:00:00-05:00"}
+    assert backup.snap_time(newer) > backup.snap_time(older)
+
+
+@needs_restic
+def test_a_snapshot_from_a_clock_that_ran_ahead_does_not_make_the_next_partial_stale(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.clock = NOW + timedelta(days=5)  # the clock ran ahead for one complete run
+    world.engine().run_backup()
+    world.clock = NOW  # and was corrected
+    locked = world.data / "myapp" / "locked.bin"
+    locked.write_text("x")
+    if os.geteuid() != 0:
+        os.chmod(locked, 0)
+    try:
+        res = world.engine().run_backup()
+    finally:
+        os.chmod(locked, 0o600)
+    rec = backup.read_record(world.inst)["last_success"]
+    snaps = _snaps(world)
+    assert rec["snapshot_full"] in [x["id"] for x in snaps]  # the id recorded is a snapshot that exists
+    assert len(snaps) == 2
+    if os.geteuid() != 0:
+        assert rec["partial"] and "sk-estate-partial" in [t for x in snaps if x["id"] == rec["snapshot_full"] for t in x["tags"]]
+    assert not [w for w in res.extra["warnings"] if "removed the snapshot" in w]
+
+
+@needs_restic
+def test_a_partial_is_stale_only_against_a_complete_snapshot_that_is_not_in_the_future(world, monkeypatch):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    eng = world.engine()
+    snaps = [
+        {"id": "a" * 64, "time": "2026-12-18T11:00:00Z", "tags": ["sk-estate", "sk-estate-partial"]},   # superseded by the next one
+        {"id": "b" * 64, "time": "2026-12-18T11:30:00+00:00", "tags": ["sk-estate"]},
+        {"id": "c" * 64, "time": "2026-12-18T11:45:00.123456789+00:00", "tags": ["sk-estate", "sk-estate-partial"]},  # superseded too
+        {"id": "d" * 64, "time": "2026-12-25T00:00:00Z", "tags": ["sk-estate"]},  # a week in the future: supersedes nothing
+        {"id": "e" * 64, "time": "2026-12-18T11:59:00Z", "tags": ["sk-estate", "sk-estate-partial"]},  # this run's snapshot
+        {"id": "f" * 64, "time": "2026-12-18T10:00:00-05:00", "tags": ["sk-estate", "sk-estate-partial"]},  # 15:00Z, after now: kept
+    ]
+    monkeypatch.setattr(eng, "_snapshots", lambda: snaps)
+    calls = []
+    eng.restic = lambda args, timeout=0: (calls.append(args), Proc(0, ""))[1]
+    eng._retention([], "e" * 64)
+    first = [c for c in calls if c[0] == "forget" and "--tag" not in c][0]
+    assert sorted(first[1:]) == ["a" * 64, "c" * 64]
+
+
+@needs_restic
+def test_a_mountpoint_that_is_a_symlink_to_a_mount_is_resolved(tmp_path, monkeypatch):
+    real = tmp_path / "real-mount"
+    real.mkdir()
+    link = tmp_path / "mnt-link"
+    link.symlink_to(real)
+    w = World(tmp_path, allow_same_disk=True, mountpoint=str(link))
+    w.settings["backup"]["path"] = str(link / "repo")
+    seen = []
+    monkeypatch.setattr(backup, "is_mount", lambda p: (seen.append(p), p == str(real))[1])  # only the real directory is a mount
+    w.setup(f"restic_password: {RESTIC_PW}\n")
+    assert str(real) in seen and w.engine().run_backup().extra["snapshot"]
+
+
+@needs_restic
+def test_a_restore_may_go_beside_the_vault_password_file(world):
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    out = world.pw.parent / "restored"  # in the directory of the vault password file: the file itself is what is guarded
+    world.engine().run_restore(str(out), None, [])
+    assert (out / str(world.inst).lstrip("/") / "estate.yml").is_file()
+    with pytest.raises(EstateError):  # but never onto the file's path
+        world.engine().run_restore(str(world.pw), None, [])
+
+
 # ------------------------------------------------- what a listed database is --
 
 DB_SHOP = {"name": "shop", "kind": "postgres", "service": "shop_db", "database": "shop", "user": "shopuser"}
 
 
-def _shop_pg(world, layout="pgdata/PG_VERSION"):
-    live = world.data / "shop" / "postgres"
-    (live / "base").mkdir(parents=True)
-    (live / "base" / "16384").write_bytes(os.urandom(5000))
-    target = live / layout
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("16\n")
-    (world.data / "shop" / "uploads").mkdir()
-    (world.data / "shop" / "uploads" / "logo.png").write_bytes(b"png")
+APP = "skapp-prod"  # the starter's app volumes: /var/data/skapp-<env>/<name>/<subdir>
+
+
+def _shop_pg(world, layout=".", uploads=True):
+    """The shop app's Postgres volume at /var/data/skapp-prod/shop/postgres; `layout` is where the data directory sits in it
+    ('.' for 17 and older mounts, 'pgdata', or '18/docker' for the 18+ images)."""
+    live = world.data / APP / "shop" / "postgres"
+    pgroot = live / layout
+    (pgroot / "base").mkdir(parents=True)
+    (pgroot / "base" / "16384").write_bytes(os.urandom(5000))
+    (pgroot / "PG_VERSION").write_text("16\n")
+    if uploads:
+        (world.data / APP / "shop" / "uploads").mkdir()
+        (world.data / APP / "shop" / "uploads" / "invoice.pdf").write_bytes(b"pdf")
     return live
 
 
 @needs_restic
-@pytest.mark.parametrize("layout", ["PG_VERSION", "pgdata/PG_VERSION", "18/docker/PG_VERSION"])
+@pytest.mark.parametrize("layout", [".", "pgdata", "18/docker"])
 def test_a_listed_databases_live_data_dir_is_not_in_the_snapshot(world, layout):
     live = _shop_pg(world, layout)
     world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(live))]
@@ -729,8 +813,17 @@ def test_a_listed_databases_live_data_dir_is_not_in_the_snapshot(world, layout):
     res = world.engine().run_backup()
     listing = world.restic("ls", "latest", "--tag", "sk-estate").out
     assert "shop/postgres" not in listing and "dumps/shop.pgdump" in listing and str(world.data / "myapp" / "notes.txt") in listing
-    assert str(world.data / "shop" / "uploads" / "logo.png") in listing  # the app's own files stay
+    assert str(world.data / APP / "shop" / "uploads" / "invoice.pdf") in listing  # the app's own files stay
     assert not [w for w in res.extra["warnings"] if "data_dir" in w]
+
+
+@needs_restic
+def test_a_volume_that_holds_only_the_database_may_be_named_whole(world):
+    live = _shop_pg(world, "pgdata", uploads=False)  # /var/data/skapp-prod/shop holds only postgres/
+    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(live.parent))]
+    world.setup(f"restic_password: {RESTIC_PW}\n")
+    world.engine().run_backup()
+    assert "shop/postgres" not in world.restic("ls", "latest", "--tag", "sk-estate").out
 
 
 def _refused_data_dir(world, data_dir, needle):
@@ -745,19 +838,40 @@ def _refused_data_dir(world, data_dir, needle):
 
 
 @needs_restic
-@pytest.mark.parametrize("what", ["root", "whole_app_volume", "instance", "sso_parent", "outside", "above_root"])
+@pytest.mark.parametrize("what", ["root", "instance", "sso_parent", "outside", "above_root"])
 def test_a_data_dir_that_would_drop_more_than_the_database_is_refused(world, what):
     _shop_pg(world)
     (world.data / "runtime" / "sksso-prod" / "postgres").mkdir(parents=True)
-    bad = {"root": str(world.data), "whole_app_volume": str(world.data / "shop"), "instance": str(world.inst),
+    bad = {"root": str(world.data), "instance": str(world.inst),
            "sso_parent": str(world.data / "runtime" / "sksso-prod"), "outside": str(world.tmp / "elsewhere" / "a" / "b"),
            "above_root": str(world.tmp)}[what]
     _refused_data_dir(world, bad, "data_dir")
 
 
 @needs_restic
+def test_the_starters_whole_app_volume_is_refused_and_names_the_postgres_directory(world):
+    """/var/data/skapp-<env>/<name>: postgres/ next to uploads/. The depth is right, the directory is not."""
+    live = _shop_pg(world, "pgdata")
+    _refused_data_dir(world, str(live.parent), f"data_dir: {live / 'pgdata'}")
+
+
+@needs_restic
+def test_the_env_directory_and_the_runtime_layout_are_refused_too(world):
+    live = _shop_pg(world)
+    _refused_data_dir(world, str(world.data / APP), "Postgres data is in")
+    rt = world.data / "runtime" / "shop-prod"  # postgres/ and redis/ side by side, as the framework's own roles lay them out
+    (rt / "postgres").mkdir(parents=True)
+    (rt / "postgres" / "PG_VERSION").write_text("16\n")
+    (rt / "redis").mkdir()
+    (rt / "redis" / "dump.rdb").write_bytes(b"redis")
+    with pytest.raises(EstateError) as e:
+        world.engine_with(data_dir=str(rt)).run_backup()
+    assert e.value.code == 65 and f"data_dir: {rt / 'postgres'}" in str(e.value)
+
+
+@needs_restic
 def test_a_data_dir_with_no_postgres_in_it_is_refused(world):
-    d = world.data / "shop" / "cache"
+    d = world.data / APP / "shop" / "cache"
     d.mkdir(parents=True)
     (d / "thumbnails.bin").write_bytes(b"x")
     _refused_data_dir(world, str(d), "no PG_VERSION")
@@ -765,20 +879,69 @@ def test_a_data_dir_with_no_postgres_in_it_is_refused(world):
 
 @needs_restic
 def test_a_data_dir_that_does_not_exist_is_refused(world):
-    _refused_data_dir(world, str(world.data / "shop" / "postgres"), "no PG_VERSION")
+    _refused_data_dir(world, str(world.data / APP / "shop" / "postgres"), "no PG_VERSION")
 
 
 @needs_restic
-def test_a_data_dir_found_too_deep_is_not_accepted(world):
-    d = world.data / "shop" / "postgres"
-    (d / "a" / "b" / "c").mkdir(parents=True)
-    (d / "a" / "b" / "c" / "PG_VERSION").write_text("16\n")
-    _refused_data_dir(world, str(d), "no PG_VERSION")
+def test_a_postgres_directory_far_below_is_refused_and_named(world):
+    d = world.data / APP / "shop" / "postgres"
+    deep = d / "a" / "b" / "c" / "d" / "e"
+    deep.mkdir(parents=True)
+    (deep / "PG_VERSION").write_text("16\n")
+    _refused_data_dir(world, str(d), "Postgres data is in")
+
+
+@needs_restic
+def test_a_data_dir_that_is_a_symbolic_link_is_refused(world):
+    live = _shop_pg(world)
+    link = world.data / APP / "shop" / "pg-link"
+    link.symlink_to(live)  # excluded by its link name, the files behind it would still be copied
+    _refused_data_dir(world, str(link), "symbolic link")
+    mid = world.tmp / "elsewhere"
+    mid.mkdir()
+    (world.data / "via").symlink_to(mid)
+    (mid / "x").mkdir()
+    (mid / "x" / "PG_VERSION").write_text("16\n")
+    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(world.data / "via" / "x"))]
+    with pytest.raises(EstateError) as e:
+        world.engine().run_backup()
+    assert "symbolic link" in str(e.value)
+
+
+@needs_restic
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read a mode 000 directory")
+def test_a_data_dir_this_user_cannot_read_says_so(world):
+    live = _shop_pg(world)
+    os.chmod(live, 0)
+    try:
+        _refused_data_dir(world, str(live), "cannot be read")
+    finally:
+        os.chmod(live, 0o700)
+
+
+@needs_restic
+def test_a_data_dir_that_is_not_where_the_service_keeps_its_data_is_refused(world):
+    live = _shop_pg(world)
+    other = world.data / APP / "shop" / "uploads"
+    base_handler = world.handler
+
+    def handler(argv):
+        if argv[:3] == ["docker", "service", "inspect"] and "--format" in argv and "Mounts" in " ".join(argv):
+            return Proc(0, json.dumps([{"Type": "bind", "Source": str(other), "Target": "/var/lib/postgresql/data"}]))
+        return base_handler(argv)
+
+    world.handler = handler
+    _refused_data_dir(world, str(live), "is not where service shop_db keeps its data")
+    # the matching mount is accepted
+    world.handler = lambda argv: (Proc(0, json.dumps([{"Type": "bind", "Source": str(live), "Target": "/var/lib/postgresql/data"}]))
+                                  if argv[:3] == ["docker", "service", "inspect"] and "Mounts" in " ".join(argv) else base_handler(argv))
+    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(live))]
+    assert world.engine().run_backup().extra["snapshot"]
 
 
 @needs_restic
 def test_setup_refuses_a_misplaced_data_dir_before_anything_is_created(world):
-    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(world.data / "shop"))]
+    world.settings["backup"]["databases"] = [dict(DB_SHOP, data_dir=str(world.tmp / "elsewhere" / "a" / "b"))]
     with pytest.raises(EstateError) as e:
         world.setup(f"restic_password: {RESTIC_PW}\n")
     assert e.value.code == 65 and not world.repo.exists()

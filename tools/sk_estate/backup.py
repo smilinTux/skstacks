@@ -37,6 +37,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets as _secrets
 import shutil
 import stat
@@ -109,6 +110,49 @@ def device_of(path: str) -> int | None:  # a seam for tests: the filesystem a pa
         return os.stat(path).st_dev
     except OSError:
         return None
+
+
+def parse_rtime(text: str | None) -> datetime | None:
+    """An RFC 3339 time from restic (nanoseconds, an offset or Z) as an aware datetime, or None."""
+    t = re.sub(r"(\.\d{6})\d+", r"\1", (text or "").strip()).replace("Z", "+00:00")
+    try:
+        d = datetime.fromisoformat(t)
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+_EPOCH = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def snap_time(snap: dict) -> datetime:
+    return parse_rtime(snap.get("time")) or _EPOCH
+
+
+def postgres_dir_in(path: Path) -> Path | None:
+    """The Postgres data directory that `path` IS: PG_VERSION directly in it, or reached through directories that each hold
+    exactly one entry (`pgdata/`, or the 18+ images' `<major>/docker/`). Anything else (an app volume with several
+    directories, a data root) is not a database's own directory. Raises PermissionError when it cannot be read."""
+    cur = path
+    for _ in range(4):
+        if (cur / "PG_VERSION").is_file():
+            return cur
+        entries = list(cur.iterdir())
+        if len(entries) != 1 or entries[0].is_symlink() or not entries[0].is_dir():
+            return None
+        cur = entries[0]
+    return None
+
+
+def find_postgres_below(path: Path, depth: int = 4) -> Path | None:
+    """Any Postgres data directory below `path` (to name it in a refusal)."""
+    try:
+        for pat in ("*/" * d + "PG_VERSION" for d in range(1, depth + 1)):
+            for hit in sorted(path.glob(pat)):
+                return hit.parent
+    except OSError:
+        pass
+    return None
 
 
 def is_mount(path: str) -> bool:  # a seam for tests
@@ -363,30 +407,71 @@ class Engine:
                 "sha256": sha256_file(dest), "bytes": size}
 
     # -- listed databases' data directories
+    def mount_source(self, service: str) -> Path | None:
+        """The host directory bind-mounted at the Postgres data path of a Swarm service, from `docker service inspect`
+        (None when unknown: the service is gone, or the data is a named volume)."""
+        p = self.runner.run(["docker", "service", "inspect", service, "--format", "{{json .Spec.TaskTemplate.ContainerSpec.Mounts}}"],
+                            timeout=60)
+        try:
+            mounts = json.loads(p.out) if p.ok else None
+        except ValueError:
+            return None
+        for m in mounts or []:
+            if isinstance(m, dict) and m.get("Type") == "bind" and m.get("Target") in ("/var/lib/postgresql/data", "/var/lib/postgresql"):
+                return Path(str(m.get("Source", ""))) if m.get("Source") else None
+        return None
+
     def data_dir_guard(self, require_postgres: bool) -> None:
-        """A listed database's `data_dir` is left out of the snapshot, so a wrong value silently drops data (the whole data
-        root, a whole app volume, the instance directory). Refuse anything but a database's own directory."""
-        root = Path(self.data_dir).resolve()
-        guards = [self.instance.resolve(), Path(self.s["vault_password_file"]).resolve().parent]
+        """A listed database's `data_dir` is left out of the snapshot, so a wrong value silently drops data. Accepted only when
+        it IS the Postgres data directory: PG_VERSION directly in it, or below directories that each hold one entry. A whole
+        app volume, a data root or a directory with several entries is refused, naming the Postgres directory found in it."""
+        base = Path(os.path.abspath(self.data_dir))
+        root = base.resolve()
+        vault_file = Path(self.s["vault_password_file"]).resolve()
+        guards = [self.instance.resolve()]
         for d in self.b["databases"]:
             dd = d.get("data_dir")
             if not dd:
                 continue
             where = f"backup.databases {d['name']!r} data_dir {dd}"
-            p = Path(dd).resolve()
-            if root not in p.parents or len(p.relative_to(root).parts) < 2:
-                raise EstateError(f"{where} is not the database's own directory", EXIT_DATA,
-                                  f"use a directory at least two levels under {self.data_dir}, such as {self.data_dir}/shop/postgres; "
-                                  "a whole app volume or the data root would be dropped from the backup")
+            norm = Path(os.path.abspath(dd))
+            if base not in norm.parents:
+                raise EstateError(f"{where} is not below {self.data_dir}", EXIT_DATA,
+                                  f"use the database's own directory under {self.data_dir}, such as {self.data_dir}/skapp-prod/shop/postgres")
+            cur = base  # a link below the data root would be excluded by its name, and the files behind it still copied
+            for part in norm.relative_to(base).parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise EstateError(f"{where} goes through the symbolic link {cur}", EXIT_DATA,
+                                      f"use the real path ({cur.resolve()})")
+            p = norm.resolve()
             hit = [g for g in guards + [root / x for x in SSO_DATA_DIRS] if p == g or p in g.parents]
-            hit += [g for g in guards if g in p.parents]
+            hit += [g for g in guards + [vault_file] if g in p.parents]
+            if vault_file == p:
+                hit.append(vault_file)
             if hit:
                 raise EstateError(f"{where} would leave {hit[0]} out of the backup", EXIT_DATA,
                                   "point data_dir at the database's own data directory only")
-            if require_postgres and not any(True for depth in ("", "*/", "*/*/") for _ in p.glob(f"{depth}PG_VERSION")):
-                raise EstateError(f"{where} holds no Postgres data directory (no PG_VERSION within two levels)", EXIT_DATA,
+            if not require_postgres:
+                continue
+            try:
+                pg = postgres_dir_in(p) if p.is_dir() else None
+                found = None if pg else find_postgres_below(p)
+            except PermissionError:
+                raise EstateError(f"{where} cannot be read by this user", EXIT_DATA, "run `sk-estate backup` with sudo") from None
+            if pg is None:
+                if found is not None:
+                    raise EstateError(f"{where} is not the Postgres directory: it holds more than the database (the Postgres data is in {found})",
+                                      EXIT_DATA, f"use data_dir: {found}; anything else in {dd} would be left out of the backup")
+                raise EstateError(f"{where} holds no Postgres data directory (no PG_VERSION)", EXIT_DATA,
                                   "set data_dir to the host directory of the database's data volume, "
                                   "or remove it (the dump is taken either way, but the live files are then copied too)")
+            src = self.mount_source(d["service"])
+            if src is not None:
+                sp = src.resolve()
+                if not (p == sp or sp in p.parents):
+                    raise EstateError(f"{where} is not where service {d['service']} keeps its data ({src})", EXIT_DATA,
+                                      f"use data_dir: {src}")
 
     # -- sources
     def sources(self) -> tuple[list[str], list[str]]:
@@ -475,7 +560,7 @@ class Engine:
         if partial:
             warnings.append("some files could not be read; they are not in this snapshot (restic exit 3)")
             snap = self._mark_partial(snap, warnings)
-        self._retention(warnings)
+        self._retention(warnings, snap)
         return {"finished_at": stamp(self.now()), "started_at": stamp(started), "snapshot": snap[:8],
                 "snapshot_full": snap, "partial": partial, "warnings": len(warnings),
                 "dumps": [d["name"] for d in dumps], "files_new": summary.get("files_new"),
@@ -501,14 +586,17 @@ class Engine:
             out = []
         return out if isinstance(out, list) else []
 
-    def _retention(self, warnings: list[str]) -> None:
+    def _retention(self, warnings: list[str], new_id: str) -> None:
         """Prune by the keep rules. Complete and partial snapshots are separate groups (`--group-by host,paths,tags`), so
         partial runs, which are routine on live data, never push complete snapshots out and pruning never stops. A partial
         snapshot older than the newest complete one is redundant and goes at once."""
         snaps = self._snapshots()
+        now = self.now()
         complete = [x for x in snaps if PARTIAL_TAG not in (x.get("tags") or [])]
-        newest = max((x.get("time", "") for x in complete), default="")
-        stale = [str(x["id"]) for x in snaps if PARTIAL_TAG in (x.get("tags") or []) and newest and x.get("time", "") < newest]
+        past = [snap_time(x) for x in complete if snap_time(x) <= now]  # a snapshot from a clock that ran ahead supersedes nothing
+        newest = max(past, default=None)
+        stale = [str(x["id"]) for x in snaps if PARTIAL_TAG in (x.get("tags") or []) and newest is not None
+                 and snap_time(x) < newest and str(x["id"]) != new_id]  # never the snapshot this run just wrote
         if stale:
             r = self.restic(["forget", *stale])
             if not r.ok:
@@ -521,6 +609,8 @@ class Engine:
         f = self.restic(fargs)
         if not f.ok:
             warnings.append(f"old snapshots were not pruned (restic exit {f.rc}); the new snapshot is safe")
+        elif new_id not in {str(x.get("id")) for x in self._snapshots()}:
+            warnings.append("retention removed the snapshot this run wrote (is the clock wrong?); check `sk-estate backup --snapshots`")
 
     def _tail(self, p) -> str:
         t = self.redact((p.err or p.out or "")).strip().splitlines()
@@ -543,7 +633,7 @@ class Engine:
             return hit[0]
         if not snaps:
             raise EstateError("the repository holds no sk-estate snapshot", EXIT_FAILED, "run `sk-estate backup` first")
-        return max(snaps, key=lambda s: s.get("time", ""))
+        return max(snaps, key=snap_time)
 
     def run_check(self, full: bool = False, deep: bool = False) -> Result:
         self.need_restic()
@@ -751,7 +841,7 @@ class Engine:
     def _restore_guards(self, shown: str, tgt: Path, ident: tuple[int, int] | None = None) -> None:
         """Refuse a restore target that is, or is inside, live data. Compares paths (links resolved) and the identity
         (device, inode) of every existing ancestor, so a bind mount or a second mount of the live data is caught too."""
-        guards = [Path(self.data_dir), self.instance, Path(self.s["vault_password_file"]).parent]
+        guards = [Path(self.data_dir), self.instance]
         ids = set()
         for g in guards:
             try:
@@ -902,7 +992,7 @@ class Engine:
         `backup.allow_same_disk: true` accepts a path on the same filesystem as the data."""
         if self.b["target"] != "local":
             return
-        mp = self.b["mountpoint"]
+        mp = os.path.realpath(self.b["mountpoint"]) if self.b["mountpoint"] else ""  # a link to a mount is not itself one
         if mp and not is_mount(mp):
             raise EstateError(f"{mp} (backup.mountpoint) is not mounted, so {self.b['path']} would be a plain directory on another filesystem",
                               EXIT_DATA, "mount the backup disk, then run again")
