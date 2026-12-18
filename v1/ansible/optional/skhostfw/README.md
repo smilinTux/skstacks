@@ -285,10 +285,12 @@ fix is to set `TAILNET_CIDRS` to the ranges your tailnet really uses, excluding 
   and the refusal comes before the first change, so the host is left untouched.
 - `--start-at-task` is refused: it skips every task before the named one, the always-tagged vault
   load and guards included, so the play would run on the role defaults (SSH only) and drop every
-  port the instance vault opens. The first task sets a marker and a guard right after the vault
-  merge fails the run when the marker is missing, whichever task it started at. (ansible-core 2.20
-  also drops the rest of the pre-tasks when the start lands inside them, and the run then fails on
-  an undefined `fw` instead; either way it stops before any change.)
+  port the instance vault opens. The first task sets a marker, and a guard right after the vault
+  merge fails the run when the marker is missing. What stops the run depends on where it starts
+  and on the ansible-core version: on older cores a start inside the pre-tasks reaches the guard;
+  on ansible-core 2.20 a start inside the pre-tasks drops all of them (the named task too), and a
+  start inside `tasks:` skips every pre-task on any version, so the run fails on an undefined `fw`
+  at the first task instead. Either way it stops before any change.
 - If a run is interrupted after the cancel but before the move, the host runs the new rules while
   the live file, and so the next boot, still hold the old confirmed set. A rerun fixes it.
 - A tag list in an instance's `ansible.cfg` counts as a partial run. `skip = ...` or `run = ...`
