@@ -259,6 +259,8 @@ def render_role_vaults(s: dict, sec: dict, app_hosts: list[dict] | None = None) 
         "PRIVATE_CLIENT_CIDRS": cidrs,
         "DROP_FORWARDED_HEADERS": list(FORWARDED_HEADERS),
         "SKAPP_ROUTES_ENABLED": True,
+        # /dashboard (no slash) redirects to /dashboard/ instead of a 418 (SE-27 F5)
+        "DASHBOARD_REDIRECT_FULL_URL": True,
     }
     sksec: dict = dict(SKSEC_DEFAULTS, ALLOWLIST_CIDRS=PRIVATE_RANGES + (cidrs if ts_on else []))
     if tunnel:

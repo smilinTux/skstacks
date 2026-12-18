@@ -125,8 +125,17 @@ http:
 
     dashboard-redirect:
       redirectRegex:
+{# skfence.DASHBOARD_REDIRECT_FULL_URL (default false): Traefik matches redirectRegex against the
+   whole request URL (scheme, host and path), so the legacy "^/dashboard$" never matches and
+   /dashboard falls through to noop@internal (418). True matches the full URL and always
+   redirects to https on the same host, which also holds behind a tunnel. The starter sets it. #}
+{% if skfence.DASHBOARD_REDIRECT_FULL_URL | default(false) | bool %}
+        regex: "^https?://([^/]+)/dashboard$"
+        replacement: "https://${1}/dashboard/"
+{% else %}
         regex: "^/dashboard$"
         replacement: "/dashboard/"
+{% endif %}
         permanent: true
 
     error-pages:

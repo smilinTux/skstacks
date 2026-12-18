@@ -200,7 +200,7 @@ def test_runbook_commands_exist(runbook):
 def test_every_command_is_shown_somewhere(quickstart, runbook):
     """If the tool grows a command nobody documented, say so (add it to the quickstart)."""
     shown = {command_path(t) for t in invocations(quickstart)}
-    real = {name for name in cli.COMMANDS if name != "app"} | {"app add", "app list", "app secret set"}
+    real = {name for name in cli.COMMANDS if name != "app"} | {"app add", "app list", "app remove", "app secret set"}
     assert real <= shown, f"the quickstart never shows: {sorted(real - shown)}"
     # the agent runbook must cover the build path and the app and teardown commands
     in_runbook = {command_path(t) for t in invocations(runbook)}
@@ -227,7 +227,7 @@ def test_the_documented_flags_are_the_ones_the_tool_has(quickstart, runbook):
     ("`sk-estate up --run`", "no flag --run"),                                # a renamed --execute
     ("`sk-estate app`", "needs one of"),
     ("`sk-estate app add notes --imagee x`", "no flag --imagee"),
-    ("`sk-estate app remove notes`", "does not parse"),                        # no such sub-command
+    ("`sk-estate app delete notes`", "does not parse"),                        # no such sub-command
     ("`sk-estate reveal password`", "does not parse"),                        # not a valid choice
     ("```\nsk-estate down \\\n  --teardown-cloud\n```", "no flag --teardown-cloud"),  # continuation joined
 ])

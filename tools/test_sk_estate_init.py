@@ -634,8 +634,11 @@ def test_default_output_is_byte_identical_to_before_sso_label(case):
     sec = {"cloudflare_api_token": "a", "cloudflare_acme_token": "b", "cloudflare_tunnel_token": "",
            "tailscale_auth_key": "c", "sksso_postgres_password": "p", "sksso_secret_key": "k",
            "sksso_bootstrap_password": "w", "sksso_bootstrap_token": "t"}
-    roles = json.dumps(instance.render_role_vaults(s, sec, [{"name": "hello.example.com", "visibility": "sso"}]),
-                       sort_keys=True)
+    rendered = instance.render_role_vaults(s, sec, [{"name": "hello.example.com", "visibility": "sso"}])
+    # SE-27 F5, on purpose: the starter's skfence vault gains exactly one key, the /dashboard redirect fix.
+    # Without it every byte matches the pre-change golden hash.
+    assert rendered["skfence"]["skfence"].pop("DASHBOARD_REDIRECT_FULL_URL") is True
+    roles = json.dumps(rendered, sort_keys=True)
     assert hashlib.sha256(roles.encode()).hexdigest() == want_roles
     assert hashlib.sha256(settings_mod.dump(s).encode()).hexdigest() == want_dump
 

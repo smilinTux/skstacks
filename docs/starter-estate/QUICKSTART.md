@@ -404,6 +404,18 @@ sk-estate up --execute
 `app add` only writes the file. `up --execute` deploys it, creates its DNS record and adds
 it to the tunnel. It skips everything already done, so this is quick.
 
+**Remove an app.** This deletes `apps/notes.yml` and nothing else:
+
+```
+sk-estate app remove notes
+sk-estate up --execute
+```
+
+The `up --execute` that follows removes the app's stack, its route and its DNS record. Its
+stored secrets stay in the vault. A `private` or `private-sso` app on an estate without
+Tailscale is refused by `preflight` and `up` (exit 65): turn Tailscale on
+([TAILSCALE.md](./TAILSCALE.md)), change the app to `sso`, or remove it this way.
+
 **Secrets for your app.** The app file can list the names of secrets it needs. Open it with
 `sudo nano /srv/estate/apps/notes.yml` and add:
 

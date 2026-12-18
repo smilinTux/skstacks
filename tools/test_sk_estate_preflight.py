@@ -85,7 +85,8 @@ def test_every_check_id_in_the_design_exists():
     expected = {"os.supported", "arch.supported", "python.version", "host.root", "cpu.count", "ram.total",
                 "disk.free", "ports.free", "time.sync", "net.outbound", "net.subnets", "net.tun",
                 "docker.existing", "firewall.ufw", "cf.api_token", "cf.acme_token", "cf.zone",
-                "cf.tunnel_access", "cf.dns_access", "dns.conflicts", "tailscale.control"}
+                "cf.tunnel_access", "cf.dns_access", "dns.conflicts", "tailscale.control",
+                "apps.private_network"}
     assert set(preflight.CHECKS) == expected
 
 
@@ -202,6 +203,23 @@ def test_the_default_example_is_the_cloudflare_door_and_probes_no_tailscale_host
     assert run("net.tun", ctx).status == "skip" and run("tailscale.control", ctx).status == "skip"
     assert run("net.outbound", make_ctx(s, h)).status == "pass"
     assert not any("tailscale" in u for u in h.probed)
+
+
+@pytest.mark.parametrize("vis", ["private", "private-sso"])
+def test_a_private_app_without_a_private_network_fails_preflight_with_the_fix(vis):
+    s = base_settings()  # Tailscale off, no private_client_cidrs
+    res = run("apps.private_network", make_ctx(s, apps=[{"name": "vault", "visibility": vis}, {"name": "blog"}]))
+    assert res.status == "fail" and "apps/vault.yml" in res.detail and "blog" not in res.detail
+    assert "tailscale.enabled: true" in res.next_action and "visibility sso" in res.next_action
+    assert "app remove" in res.next_action and res.evidence["apps"] == ["vault"]
+
+
+def test_private_apps_pass_preflight_with_tailscale_or_an_explicit_list():
+    apps = [{"name": "vault", "visibility": "private"}]
+    assert run("apps.private_network", make_ctx(base_settings(tailscale={"enabled": True}), apps=apps)).status == "pass"
+    s = base_settings(private_client_cidrs=["203.0.113.0/24"])
+    assert run("apps.private_network", make_ctx(s, apps=apps)).status == "pass"
+    assert run("apps.private_network", make_ctx(base_settings(), apps=[{"name": "blog", "visibility": "sso"}])).status == "pass"
 
 
 def test_tailscale_checks_skip_when_it_is_off():

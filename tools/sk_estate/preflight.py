@@ -574,6 +574,22 @@ def check_dns_conflicts(ctx: Context) -> CheckResult:
     return _cf_guard("dns.conflicts", title, run)
 
 
+PRIVATE_VISIBILITIES = ("private", "private-sso")
+
+
+def check_apps_private(ctx: Context) -> CheckResult:
+    """A private app needs a private network: `up` refuses it otherwise (app_schema), so say so here first."""
+    s = ctx.settings
+    private = sorted(str(a.get("name")) for a in ctx.load_apps() if a.get("visibility") in PRIVATE_VISIBILITIES)
+    if not private:
+        return _r("apps.private_network", PASS, "No app needs a private network")
+    if not settings_mod.no_private_network(s):
+        return _r("apps.private_network", PASS, f"{len(private)} private app(s) have a private network", apps=private)
+    return _r("apps.private_network", FAIL, "A private app has no private network",
+              ", ".join(f"apps/{n}.yml" for n in private) + " ask for private or private-sso, and `up` refuses them (exit 65)",
+              settings_mod.PRIVATE_APP_FIX + "; or `sk-estate app remove NAME`", apps=private)
+
+
 def check_ts_control(ctx: Context) -> CheckResult:
     ts = ctx.settings["tailscale"]
     if not ts["enabled"]:
@@ -594,6 +610,7 @@ CHECKS: dict[str, Callable[[Context], CheckResult]] = {
     "firewall.ufw": check_ufw, "cf.api_token": check_cf_api_token, "cf.acme_token": check_cf_acme_token,
     "cf.zone": check_cf_zone, "cf.tunnel_access": check_cf_tunnel, "cf.dns_access": check_cf_dns,
     "dns.conflicts": check_dns_conflicts, "tailscale.control": check_ts_control,
+    "apps.private_network": check_apps_private,
 }
 
 

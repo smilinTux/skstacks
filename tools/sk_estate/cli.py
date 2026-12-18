@@ -99,7 +99,7 @@ def _common(p: argparse.ArgumentParser, nested: bool = False) -> None:
 
 
 def _app_args(p: argparse.ArgumentParser) -> None:  # SE-06c
-    sub = p.add_subparsers(dest="app_command", metavar="{add,list,secret}", parser_class=_Parser)
+    sub = p.add_subparsers(dest="app_command", metavar="{add,list,remove,secret}", parser_class=_Parser)
     add = sub.add_parser("add", help="write apps/NAME.yml")
     _common(add, True)
     add.add_argument("name")
@@ -107,6 +107,9 @@ def _app_args(p: argparse.ArgumentParser) -> None:  # SE-06c
         add.add_argument(flag)
     add.add_argument("--force", action="store_true")
     _common(sub.add_parser("list", help="list apps"), True)
+    rm = sub.add_parser("remove", help="delete apps/NAME.yml (`up --execute` then removes the app)")
+    _common(rm, True)
+    rm.add_argument("name")
     sec = sub.add_parser("secret", help="app secrets")
     _common(sec, True)
     sec_sub = sec.add_subparsers(dest="secret_command", parser_class=_Parser)
@@ -212,7 +215,7 @@ COMMANDS: dict[str, Command] = {
     "up": Command(_up_args, _run_up, help="build the estate, step by step (dry run unless --execute)"),
     "doctor": Command(_doctor_args, _run_doctor, help="prove the estate is closed and healthy"),
     "status": Command(_no_args, _run_status, help="show what runs, how to sign in and what is backed up"),
-    "app": Command(_app_args, _run_app, help="add and list apps, set an app secret"),
+    "app": Command(_app_args, _run_app, help="add, list and remove apps, set an app secret"),
     "down": Command(_down_args, _run_down, help="stop the estate's stacks and keep the data (dry run unless --execute)"),
     "reveal": Command(_reveal_args, _run_reveal, help="show the first admin password on a terminal"),
 }

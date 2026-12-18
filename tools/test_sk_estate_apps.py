@@ -150,6 +150,36 @@ def test_a_hand_written_private_app_without_a_tailnet_stops_list_and_up(tmp_path
     assert code == 65 and "tailscale.enabled: true" in obj["error"]
 
 
+def test_app_remove_deletes_only_the_file_and_names_the_next_command(env):
+    assert env.main("app", "add", "notes", "--image", IMG, "--port", "80")[0] == 0
+    before = {p.name for p in (env.inst / "apps").iterdir()}
+    code, obj, _ = env.main("app", "remove", "notes")
+    assert code == 0 and obj["app"] == {"name": "notes", "file": "apps/notes.yml", "removed": True}
+    assert "up --execute" in obj["next_action"]
+    assert {p.name for p in (env.inst / "apps").iterdir()} == before - {"notes.yml"}
+    code, obj, _ = env.main("app", "list")
+    assert code == 0 and "notes" not in [a["name"] for a in obj["apps"]]
+
+
+@pytest.mark.parametrize("name,code", [("nonesuch", 65), ("../estate", 64), ("Notes", 64), ("a/b", 64), ("", 64)])
+def test_app_remove_refuses_an_unknown_or_bad_name_and_touches_nothing(env, name, code):
+    tree = lambda: {k: v for k, v in kit.tree(env.inst).items() if k != ".sk-estate/lock"}  # noqa: E731
+    before = tree()
+    got, obj, _ = env.main("app", "remove", name)
+    assert got == code and tree() == before
+
+
+def test_app_remove_unblocks_up_after_a_private_app_without_a_tailnet(tmp_path, monkeypatch, capsys):
+    e = _cloudflare_only(tmp_path, monkeypatch, capsys)
+    e.app("vault", visibility="private")
+    assert e.main("up")[0] == 65
+    assert e.main("app", "remove", "vault")[0] == 0
+    # the same gate `up` runs before it touches the host (up.run_up: ctx.apps()) now passes
+    from sk_estate.steps.base import load_apps
+    assert [a.name for a in load_apps(e.context())] == ["hello"]
+    assert e.main("app", "list")[0] == 0
+
+
 def test_app_add_waits_for_a_running_up(env):
     lock = env.inst / ".sk-estate" / "lock"
     lock.parent.mkdir(exist_ok=True)

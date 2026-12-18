@@ -174,6 +174,8 @@ sk-estate status --json
   then `sk-estate app list`, then `sk-estate up --execute`. Secrets: declare the names in the
   app file's `secrets:` list, then the human (or you, from a file the human made) runs
   `sk-estate app secret set NAME VAR < FILE`.
+- Remove an app, only when the human names it: `sk-estate app remove NAME`, then
+  `sk-estate up --execute` (it removes the app's stack, route and DNS record).
 - Tear down: `sk-estate down` (dry run), `sk-estate down --execute`, and
   `sk-estate down --execute --teardown-cloudflare` only when the human says to delete the
   tunnel and DNS records.

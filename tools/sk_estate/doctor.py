@@ -85,9 +85,12 @@ def sso_host(ctx: Context) -> str:
     return settings_mod.sso_host(_s(ctx))
 
 
+DASHBOARD_PATH = "/dashboard/"  # skfence's dashboard routers match only /api and /dashboard/: `/` is always a 404
+
+
 def dashboard_app(ctx: Context) -> AppInfo:
     vis = "private-sso" if ts_on(ctx) else "sso"
-    return AppInfo("dashboard", "container", settings_mod.dashboard_host(_s(ctx)), vis, vis, 0, None, "")
+    return AppInfo("dashboard", "container", settings_mod.dashboard_host(_s(ctx)), vis, vis, 0, DASHBOARD_PATH, "")
 
 
 def private_names(ctx: Context) -> list[str]:
@@ -547,7 +550,7 @@ def check_private_refused(ctx: Context, o: Opts) -> CheckResult:
     bad = []
     dash = dashboard_app(ctx).host
     for h in names:
-        path = "/dashboard/" if h == dash else "/"  # skfence's dashboard routers match only /api, /dashboard, /dashboard/
+        path = DASHBOARD_PATH if h == dash else "/"
         code, _ = curl_status(ctx, h, path)
         if code != 404:
             bad.append(f"{h} answered {code} to a client off the tailnet, want 404")

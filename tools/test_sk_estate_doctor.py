@@ -71,6 +71,19 @@ def test_a_healthy_cloudflare_only_estate_passes_or_skips_every_tailnet_row(tmp_
     assert e.run("edge.dashboard_private").status == FAIL
 
 
+def test_the_dashboard_check_probes_the_dashboard_path_not_the_root(tmp_path, monkeypatch, capsys):
+    """SE-27 F5: the dashboard routers match only /api and /dashboard/, so `/` is a 404 even when gated."""
+    e = dk.install(tmp_path, monkeypatch, capsys, tailscale={})
+    e.world.curl_override[("traefik.example.com", "/")] = (404, "")
+    e.world.curl_override[("traefik.example.com", "/dashboard/")] = (302, "https://sso.example.com/application/o/authorize/")
+    r = e.run("edge.dashboard_private")
+    assert r.status == PASS
+    e.world.curl_override[("traefik.example.com", "/dashboard/")] = (302, "https://elsewhere.example.net/")
+    assert e.run("edge.dashboard_private").status == FAIL
+    e.world.curl_override[("traefik.example.com", "/dashboard/")] = (200, "")
+    assert e.run("edge.dashboard_private").status == FAIL
+
+
 # ------------------------------------------------- SSO bootstrap settings --
 
 def test_sso_bootstrap_retired_passes_when_the_specs_carry_none(env):

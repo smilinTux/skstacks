@@ -221,6 +221,7 @@ check ends `pass`, `warn`, `fail` or `skip`; `warn` never fails the run.
 | `cf.dns_access` | the API token can list the zone's DNS records |
 | `dns.conflicts` | no planned name already has a record the kit does not own (only `managed by skdoor <tunnel name>` is ours; `overrides.skdoor.ADOPT_DNS: true` downgrades this to a warning) |
 | `tailscale.control` | the Tailscale control server, or your `login_server`, is reachable |
+| `apps.private_network` | an app asking for `private` or `private-sso` has a private network (Tailscale on, or an explicit `private_client_cidrs`); otherwise it fails, because `up` would refuse the app (exit 65) |
 
 Read-only API calls cannot prove write permission, so `cf.tunnel_access` and
 `cf.dns_access` show read access; `up` exercises writes and names any refusal.
@@ -312,7 +313,7 @@ exception type.
 | `images.pinned` | no running service image has a floating tag (`latest`, no tag, a major-only tag, `alpine`). Swarm stores `name:tag@sha256:...`, so the digest is stripped and the tag judged (`traefik:latest@sha256:...` fails); a digest with no tag, or an exact version, passes; only the framework's own `<stack>-error-pages:<tag>` images (no registry) are exempt. Same rule as `v1/tests/test_no_latest_images.py` apart from that digest case. Warns when no service runs |
 | `pins.framework` | `framework/` is at the commit of `framework_ref` |
 | `tls.certs` | every host (gate, dashboard, apps) serves a valid certificate for its name, not self-signed, with more than 14 days left |
-| `edge.dashboard_private` | the Traefik dashboard answers 404 to a client off the tailnet (Tailscale on) or sends the visitor to the login (Tailscale off) |
+| `edge.dashboard_private` | the Traefik dashboard (`/dashboard/`; its routers match only `/api` and `/dashboard/`) answers 404 to a client off the tailnet (Tailscale on) or redirects to the login host (Tailscale off) |
 | `gate.sso_up` | the SSO services run and its health URL answers 200 through the edge |
 | `gate.closed` | every `sso` app sends an unauthenticated request to the login on `sso.<domain>`, from this machine and (unless `--no-outside`, and not in `tailnet`) through your public name. A 200 here means the gate is open |
 | `gate.admin_group` | the first admin is in the SSO admin group |
@@ -363,6 +364,7 @@ with its replicas, how to sign in (URL, user `akadmin`, the admin email, and whe
 ```
 sk-estate app add NAME --image REF --port N [--kind container|host] [--visibility V] [--health PATH] [--hostname LABEL] [--force]
 sk-estate app list
+sk-estate app remove NAME
 printf %s "$VALUE" | sk-estate app secret set NAME VAR
 ```
 
@@ -371,11 +373,14 @@ printf %s "$VALUE" | sk-estate app secret set NAME VAR
 writes nothing. It refuses to replace a file without `--force` (64), prints where the app will be served and
 the next command (`sk-estate up --execute`). For `--kind host` (no `--image`) it also prints the
 `docker_gwbridge` gateway address the process must listen on. `app list` shows each app, its effective
-visibility and URL, and exits 65 listing any invalid file. `app secret set` reads the value from
+visibility and URL, and exits 65 listing any invalid file. `app remove` deletes `apps/NAME.yml` and nothing
+else (an unknown name is 65, a name that is not a plain app name is 64); the next `up --execute` removes the
+app's stack, route and DNS record, as it does for any app whose file is gone. The app's stored secrets stay in
+`secrets.vault.yml`. `app secret set` reads the value from
 **standard input only** (on a terminal it asks without echo); it is never an argument, it is never printed, it
 must be declared in the app's `secrets:` list, and it is stored in `secrets.vault.yml` (the other secrets
-are kept). `up --execute` then turns it into a Swarm secret. `app add` and `app secret set` take the
-instance lock.
+are kept). `up --execute` then turns it into a Swarm secret. `app add`, `app remove` and `app secret set`
+take the instance lock.
 
 ### down
 

@@ -1,4 +1,4 @@
-"""`sk-estate app add | list | secret set` (DESIGN 4.5, 4.7).
+"""`sk-estate app add | list | remove | secret set` (DESIGN 4.5, 4.7).
 
 The app file schema and the visibility rules are the framework's own
 (`v1/ansible/optional/skapp/app_schema.py`, loaded by file path); nothing here copies them.
@@ -38,9 +38,11 @@ def run_app(args: argparse.Namespace) -> Result:
         return _add(args)
     if sub == "list":
         return _list(args)
+    if sub == "remove":
+        return _remove(args)
     if sub == "secret" and getattr(args, "secret_command", None) == "set":
         return _secret_set(args)
-    raise EstateError("usage: sk-estate app {add NAME | list | secret set NAME VAR}", EXIT_USAGE,
+    raise EstateError("usage: sk-estate app {add NAME | list | remove NAME | secret set NAME VAR}", EXIT_USAGE,
                       "run `sk-estate app --help`")
 
 
@@ -149,6 +151,31 @@ def _list(args: argparse.Namespace) -> Result:
     return Result("app", EXIT_DATA if problems else EXIT_OK, lines=lines,
                   next_action="fix the app file(s) named above" if problems else None,
                   extra={"apps": rows, "problems": problems})
+
+
+# ---------------------------------------------------------------- remove ----
+
+APP_FILE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")  # a file name under apps/, never a path
+
+
+def _remove(args: argparse.Namespace) -> Result:
+    """Delete apps/NAME.yml and nothing else. `up --execute` already removes an app whose file is gone
+    (its stack, route and DNS record, see steps.stacks.Apps); this adds no removal logic of its own."""
+    from .up import Lock
+
+    ctx = _ctx(args)
+    if not APP_FILE_NAME.fullmatch(args.name or ""):
+        raise EstateError(f"{args.name!r} is not an app name", EXIT_USAGE, "run `sk-estate app list` for the names")
+    f = ctx.instance / "apps" / f"{args.name}.yml"
+    with Lock(ctx.instance, exclusive=True):
+        if not f.is_file() or f.is_symlink():
+            raise EstateError(f"no app {args.name} (apps/{args.name}.yml)", EXIT_DATA,
+                              "run `sk-estate app list` for the names")
+        f.unlink()
+    nxt = "run `sk-estate up --execute` to remove its stack, its route and its DNS record"
+    lines = [f"removed apps/{args.name}.yml", "its stored secrets stay in secrets.vault.yml", f"next: {nxt}"]
+    return Result("app", EXIT_OK, next_action=nxt, lines=lines,
+                  extra={"app": {"name": args.name, "file": f"apps/{args.name}.yml", "removed": True}})
 
 
 # ---------------------------------------------------------- secret set ----

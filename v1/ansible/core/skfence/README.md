@@ -157,6 +157,7 @@ with a frozen copy of the old ones, with the one intended change above applied t
 | `SHARED_CHAINS_ENABLED` | `false` | Renders the chains other roles' labels name, as skfenceha does: `default-no-crowdsec`, `default-no-error-pages`, `default-no-crowdsec-no-error-pages`, `error-pages-all`, `large-upload-buffering`, `upload-chain`, `upload-chain-no-crowdsec`, `skport-headers`, `skai-headers`, `skai-chain`. Without them, routers that name one (sksso's API router names `default-no-error-pages@file`) are disabled by Traefik. Rate limiting stays on in every chain. |
 | `SECURITY_HEADERS` | unset | A map of Traefik `headers` options that replaces `default-security-headers` entirely (no per-key merge). Unset keeps skfence's options, including its Content Security Policy. |
 | `EXTRA_NETWORKS` | `[]` | `[{name, subnet}]`: extra overlay networks, created with the others (attachable overlays, never deleted) and joined by the `traefik` service only, for example a tunnel connector's own network. A name may not be one of skfence's three networks. |
+| `DASHBOARD_REDIRECT_FULL_URL` | `false` | Traefik matches a `redirectRegex` against the whole request URL (scheme, host, path), so the default `^/dashboard$` never matches and `/dashboard` (no slash) falls through to `noop@internal` (HTTP 418). True: `dashboard-redirect@file` matches `^https?://<host>/dashboard$` and sends a permanent redirect to `https://<host>/dashboard/`, which also works behind a tunnel. False keeps today's rendering. The starter estate sets it. |
 | `SKAPP_ROUTES_ENABLED` | `false` | Reserves the `skapp-` prefix: an `EXTRA_DYNAMIC_FILES` dest named `skapp-*.yml` is refused, because skapp renders host app routes under that name. Off: `EXTRA_DYNAMIC_FILES` checks are unchanged. |
 
 The play checks the new knobs before it writes anything: an unknown mode, a drop list or
@@ -209,6 +210,7 @@ skfence:
                            X-Forwarded-Prefix, X-Forwarded-Port, X-Forwarded-Server, X-Real-Ip]
   EXTRA_NETWORKS: [{name: cloud-door-prod, subnet: <door subnet>}]
   SKAPP_ROUTES_ENABLED: true
+  DASHBOARD_REDIRECT_FULL_URL: true
 ```
 
 Why the drop list matters: `authentik@file` keeps `trustForwardHeader: true` (as on

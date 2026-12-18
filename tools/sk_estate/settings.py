@@ -304,16 +304,23 @@ def effective_private_client_cidrs(s: dict) -> list[str]:
     return list(TAILNET_CIDRS) if s["tailscale"]["enabled"] else []
 
 
+PRIVATE_APP_FIX = ("Tailscale is off in estate.yml: set tailscale.enabled: true and run `sk-estate up --execute` "
+                   "to serve private apps on your tailnet (docs/starter-estate/TAILSCALE.md), or use visibility sso, "
+                   "which keeps the app behind the login gate on the Cloudflare door")
+
+
+def no_private_network(s: dict) -> bool:
+    """True when nobody can count as private: Tailscale off and no explicit private_client_cidrs."""
+    return not s["tailscale"]["enabled"] and s.get("private_client_cidrs") is None
+
+
 def private_app_hint(s: dict, err: str | None) -> str | None:
     """app_schema's refusal of a private app, with the estate-level fix added when the cause is no tailnet.
 
     Without Tailscale and without an explicit private_client_cidrs list nobody counts as private, so the
     framework refuses `private` and `private-sso` (never opens them to the internet). Say how to fix it here."""
-    if err and "PRIVATE_CLIENT_CIDRS, which is empty" in err and not s["tailscale"]["enabled"] \
-            and s.get("private_client_cidrs") is None:
-        return (err + "; Tailscale is off in estate.yml: set tailscale.enabled: true and run `sk-estate up --execute` "
-                "to serve private apps on your tailnet (docs/starter-estate/TAILSCALE.md), or use visibility sso, "
-                "which keeps the app behind the login gate on the Cloudflare door")
+    if err and "PRIVATE_CLIENT_CIDRS, which is empty" in err and no_private_network(s):
+        return err + "; " + PRIVATE_APP_FIX
     return err
 
 

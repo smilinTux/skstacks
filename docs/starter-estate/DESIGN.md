@@ -291,6 +291,17 @@ How it is done without changing any existing estate:
   already refused by `app_schema.effective_visibility` (nobody would match the rule); it is
   never opened to the internet. `sk-estate` now adds the fix to that message (turn Tailscale
   on, or use `sso`). With explicit `private_client_cidrs` the behaviour is unchanged.
+- Preflight's `apps.private_network` flags such an app before `up` (the SE-09a live run
+  showed preflight passing one that `up` then refused). `sk-estate app remove NAME`
+  deletes the app file; the next `up --execute` removes the app as it already did for a
+  deleted file.
+- With Tailscale off the dashboard is `sso` on the tunnel. Two fixes from the live run:
+  doctor's `edge.dashboard_private` probes `/dashboard/` (the routers match only `/api`
+  and `/dashboard/`, so `/` was a false 404), and `/dashboard` without the slash answered
+  418 because Traefik matches a `redirectRegex` against the full URL and skfence's
+  `^/dashboard$` never matched. The starter sets the new skfence knob
+  `DASHBOARD_REDIRECT_FULL_URL: true`; unset keeps skfence's rendering byte-identical
+  (`test_skfence_legacy_render.py`), and skfenceha is not touched.
 - Every other rule already followed `tailscale.enabled`: `ssh.tailnet_only` requires it, the
   host firewall renders no tailnet rules, the shield's allow list and the edge's private
   ranges hold no tailnet range, preflight skips `net.tun` and `tailscale.control` and probes
@@ -931,7 +942,9 @@ multi-node swarm), `firewall.ufw` (warn when active), `cf.api_token` (active, ha
 scopes the profile needs), `cf.acme_token` (active, can list DNS records in the zone;
 fails when it equals the API token), `cf.zone`,
 `cf.tunnel_access` (tunnel and api), `cf.dns_access`, `dns.conflicts` (planned names
-that already have a record the kit does not own), `tailscale.control`.
+that already have a record the kit does not own), `tailscale.control`, `apps.private_network`
+(a `private` or `private-sso` app without Tailscale or an explicit `private_client_cidrs`
+fails, since `up` refuses it; added with D13).
 Thresholds for `ram.total`, `cpu.count` and `disk.free` come from SE-08's
 measurements (docs/starter-estate/REQUIREMENTS.md): warn below 3.5 GiB RAM, fail below 3 GiB; warn below 4
 CPUs, fail below 2; warn below 20 GiB free, fail below 10 GiB.

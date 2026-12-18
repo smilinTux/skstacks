@@ -36,11 +36,22 @@ Each entry says what an instance must do, if anything.
   (exit 65) instead of guessed.
 - A `private` or `private-sso` app on an estate without a tailnet was already refused; the
   message now says to turn Tailscale on or use `sso`. The door step names the same fix.
+- Fixes from the live Cloudflare-only run: doctor's `edge.dashboard_private` probes
+  `/dashboard/` instead of `/` (a false failure with Tailscale off); preflight gains
+  `apps.private_network`, which fails a `private` or `private-sso` app that `up` would refuse;
+  `sk-estate app remove NAME` deletes an app file (the next `up --execute` removes the app, as it
+  already did for a deleted file).
+- skfence: new knob `DASHBOARD_REDIRECT_FULL_URL` (default `false`, rendering unchanged). True makes
+  `/dashboard` redirect to `https://<host>/dashboard/` (Traefik matches `redirectRegex` against the
+  full URL, so the old `^/dashboard$` never matched and the request answered 418). The starter sets
+  it. skfenceha is unchanged.
 - Docs: the quickstart leads with Cloudflare only and gains "Create your Cloudflare tokens"
   (the ACME token is listed with Zone Read next to DNS Edit); TAILSCALE.md is the add-on guide;
   REQUIREMENTS lists the accounts; DESIGN D13 records the decision.
-- **Instance action**: none for existing estates. A new estate that wants Tailscale uncomments
-  the `tailscale:` block in its answers file. The published config template must be
+- **Instance action**: none for existing estates (an existing starter estate picks up the
+  `/dashboard` redirect fix at its next `up --execute`; other skfence estates are unchanged unless
+  they set the knob). A new estate that wants Tailscale uncomments the `tailscale:` block in its
+  answers file. The published config template must be
   regenerated from `templates/config-repo/` after merge (`config-template-drift`).
 
 ### skvector: update with stop-first, not start-first
