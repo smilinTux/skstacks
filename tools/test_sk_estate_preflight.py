@@ -233,6 +233,11 @@ PRIVATE_CASES = {
     "off, list matching every address": ({"private_client_cidrs": ["0.0.0.0/0"]}, False),
     "on, default ranges": ({"tailscale": {"enabled": True}}, True),
     "off, a documentation range": ({"private_client_cidrs": ["203.0.113.0/24"]}, True),
+    # SE-18: the Swarm pool the estate plans, not a fixed 10/8, decides what a private rule may list
+    "off, a 10.x LAN, default Swarm pool": ({"private_client_cidrs": ["10.20.0.0/16"]}, False),
+    "off, a 10.x LAN, Swarm pool moved": ({"private_client_cidrs": ["10.20.0.0/16"], "swarm": {"default_addr_pool": "172.30.0.0/16"}}, True),
+    "off, the moved Swarm pool itself": ({"private_client_cidrs": ["172.30.8.0/24"], "swarm": {"default_addr_pool": "172.30.0.0/16"}}, False),
+    "off, an IPv4-mapped IPv6 range": ({"private_client_cidrs": ["::ffff:0:0/96"]}, False),
 }
 
 
@@ -245,7 +250,8 @@ def test_preflight_and_up_agree_on_every_private_app(case, vis, tmp_path):
     s = base_settings(**over)
     assert settings.validate({**yaml.safe_load((STARTER / "estate.yml.example").read_text()), **over}) == []
     res = run("apps.private_network", make_ctx(s, apps=[{"name": "vault", "visibility": vis}]))
-    _, up_err = framework.load_app_schema().effective_visibility(vis, False, settings.effective_private_client_cidrs(s))
+    _, up_err = framework.effective_visibility(framework.load_app_schema(), vis, False,
+                                               settings.effective_private_client_cidrs(s), s["swarm"]["default_addr_pool"])
     assert (up_err is None) is ok
     assert res.status == ("pass" if ok else "fail"), (case, res.detail)
     if not ok:
