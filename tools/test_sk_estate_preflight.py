@@ -59,7 +59,9 @@ def base_settings(**over):
 
 
 def make_ctx(s=None, host=None, secrets=None, apps=None):
-    s = s or base_settings()
+    # Most checks are exercised with Tailscale on, so its rows run too. The shipped example has it off since
+    # SE-27 (the Cloudflare door is the default); test_the_default_example_is_the_cloudflare_door_... covers that.
+    s = s or base_settings(tailscale={"enabled": True})
     sec = {"cloudflare_api_token": "test-token-not-real", "cloudflare_acme_token": "test-acme-token-not-real"}
     sec.update(secrets or {})
     return preflight.Context(settings=s, host=host or kit.FakeHost(), load_secrets=lambda: sec,
@@ -211,7 +213,8 @@ def test_tailscale_checks_skip_when_it_is_off():
 # ----------------------------------------------------------------- subnets --
 
 def subnets(nets, **over):
-    s = base_settings(**{k: v for k, v in over.items()})
+    over.setdefault("tailscale", {"enabled": True})  # as make_ctx: the private range rule needs a tailnet
+    s = base_settings(**over)
     return run("net.subnets", make_ctx(s, host(nets=nets)))
 
 
@@ -241,6 +244,8 @@ def test_subnet_in_the_private_client_range_fails_unless_it_is_the_tailnet_inter
     assert subnets([("eth0", inside)]).status == "fail"
     assert "private_client_cidrs" in subnets([("eth0", inside)]).detail
     assert subnets([("tailscale0", inside)]).status == "pass"
+    # without Tailscale nobody counts as private, so a carrier-grade NAT uplink is no conflict (SE-27 default)
+    assert subnets([("eth0", inside)], tailscale={"enabled": False}).status == "pass"
 
 
 def test_subnet_check_uses_an_explicit_private_client_range():
