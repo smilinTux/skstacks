@@ -50,7 +50,8 @@ Each entry says what an instance must do, if anything.
   base networks missing, a network that cannot be inspected, a count that does not match) the fixed
   list applies exactly as before and the play warns.
   The probe task runs in `--check` mode too (`check_mode: false`; it only reads). `sk-estate` checks the
-  app files against the pool it plans (the default Swarm pool, or `swarm.default_addr_pool`).
+  app files against the pool it plans (the default Swarm pool, or `swarm.default_addr_pool`), in `up`,
+  `apps` and the preflight check `apps.private_network`, which all ask the same question.
 - **Newly refused** (all in `private` and `private-sso` apps, at deploy):
   - An IPv6 entry that embeds IPv4 addresses. `::ffff:0:0/96` (IPv4-mapped) is the real bypass: Traefik
     matches it as every IPv4 client, so a "private" app became public. The others are not matched as
