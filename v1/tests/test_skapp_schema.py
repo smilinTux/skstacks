@@ -5,6 +5,8 @@ import stat
 import subprocess
 import sys
 
+from pathlib import Path
+
 import jinja2
 import pytest
 import yaml
@@ -554,7 +556,7 @@ def test_every_env_play_reads_docker_read_only_and_hands_the_probe_to_the_valida
     script = read["shell"]
     assert read["register"] == "skapp_docker_probe" and read["changed_when"] is False and read["failed_when"] is False
     docker_calls = [ln.strip() for ln in script.splitlines() if "docker " in ln]
-    assert docker_calls and all(("docker info" in ln or "docker network inspect" in ln or "docker network ls" in ln) for ln in docker_calls)
+    assert docker_calls and all(("docker info" in ln or "docker network inspect" in ln or "docker network ls" in ln or "docker node ls" in ln) for ln in docker_calls)
     assert not any(w in script for w in (" create", " rm ", " update", " init", " leave", "prune"))
     argv = tasks["Validate the app file and decide its effective visibility"]["command"]["argv"]
     assert argv[argv.index("--docker-probe") + 1] == "{{ skapp_probe_text | default('') }}"
@@ -568,7 +570,7 @@ def test_every_env_play_reads_docker_read_only_and_hands_the_probe_to_the_valida
         names.index("Validate the app file and decide its effective visibility")
 
 
-def fake_docker(tmp_path, swarm_pool='["172.30.0.0/16"]', daemon_pools="null", extra=None):
+def fake_docker(tmp_path, swarm_pool='["172.30.0.0/16"]', daemon_pools="null", extra=None, managers=1):
     """A `docker` that answers only what the probe task asks, from fixed data. No live Docker.
     ``extra`` maps a network id to the IPAM.Config JSON of another network on the manager."""
     named = {"ingress": '[{"Subnet":"172.30.0.0/24","Gateway":"172.30.0.1"}]',
@@ -589,6 +591,8 @@ case "$1 $2" in
       *DefaultAddressPools*) echo '{daemon_pools}' ;;
       *) echo "unexpected info format $3" >&2; exit 2 ;;
     esac ;;
+  "node ls")
+    printf '%s\\n' {" ".join(f"node{i}" for i in range(managers))} ;;
   "network ls")
     printf '%s\\n' {" ".join(every)} ;;
   "network inspect")
@@ -773,10 +777,12 @@ MANAGER_B = probe(swarm_pool='["172.30.0.0/16"]', daemon_pools='[{"Base":"10.10.
                   others=['[{"Subnet":"10.10.250.0/24","Gateway":"10.10.250.1"}]'])   # a compose bridge on that node
 
 
-def managers(*texts, expected=None):
+def managers(*texts, expected=None, actual=None):
     """What the play's join task builds: a header and one section per manager."""
     n = len(texts) if expected is None else expected
-    return f"managers_expected={n}\n" + "\n=== manager ===\n".join(t.rstrip("\n") for t in texts)
+    actual = len(texts) if actual is None else actual
+    tail = f"\nmanagers_actual={actual}" if actual != "absent" else ""
+    return f"managers_expected={n}\n" + "\n=== manager ===\n".join(t.rstrip("\n") + tail if t else t for t in texts)
 
 
 @pytest.mark.parametrize("cidr", ["10.10.0.0/16", "10.10.250.0/25", "10.10.241.0/24"])
@@ -827,21 +833,94 @@ def _join_template(env):
     return task["set_fact"]["skapp_probe_text"]
 
 
+def _ansible_join(env, results, tmp_path):
+    """Run the play's real join task with real ansible-playbook on mocked probe results (Ansible renders
+    with trim_blocks, which a plain jinja2 render does not, and that once glued the sections together)."""
+    import shutil
+    if shutil.which("ansible-playbook") is None:
+        pytest.skip("ansible-playbook is not installed")
+    task = dict(tasks_named(env)["Join the managers' probes into the one text the validator reads"])
+    out = tmp_path / "joined.json"
+    book = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": [
+        task, {"name": "write", "copy": {"content": "{{ skapp_probe_text | to_json }}", "dest": str(out)}}]}]
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(book))
+    (tmp_path / "vars.json").write_text(json.dumps({"skapp_docker_probe": results}))
+    proc = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "play.yml"), "-e", f"@{tmp_path / 'vars.json'}"],
+                          capture_output=True, text=True, cwd=tmp_path,
+                          env={"PATH": "/usr/bin:/bin:" + str(Path(sys.executable).parent), "HOME": str(tmp_path), "ANSIBLE_LOCAL_TEMP": str(tmp_path / "t"),
+                               "ANSIBLE_NOCOLOR": "1", "ANSIBLE_INVENTORY_UNPARSED_WARNING": "False", "ANSIBLE_LOCALHOST_WARNING": "False"})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return json.loads(out.read_text())
+
+
+def _result(text, rc=0):
+    return {"rc": rc, "stdout": text.rstrip("\n")}
+
+
 @pytest.mark.parametrize("env", ["prod", "staging", "dev"])
-def test_every_env_play_reads_every_manager_and_joins_them(env):
+def test_every_env_play_reads_every_manager_and_joins_them(env, tmp_path):
     read = tasks_named(env)["Read the address ranges Docker really uses on every manager (read-only, nothing is changed)"]
     assert read["delegate_to"] == "{{ item }}" and read["ignore_unreachable"] is True
     assert "groups[target_manager_group | default('swarm_managers')]" in read["loop"]
+    a, b = MOVED + "managers_actual=2\n", MANAGER_B + "managers_actual=2\n"
     tpl = _join_template(env)
-    results = [{"rc": 0, "stdout": MOVED.rstrip("\n")}, {"rc": 0, "stdout": MANAGER_B.rstrip("\n")}]
-    text = jinja2.Environment().from_string(tpl).render(skapp_docker_probe={"results": results})
+    # the fast check: jinja2 the way Ansible configures it (trim_blocks), and the real thing below
+    fast = jinja2.Environment(trim_blocks=True).from_string(tpl).render(skapp_docker_probe={"results": [_result(a), _result(b)]})
+    assert fast.count("=== manager ===") == 1 and "\n=== manager ===\n" in fast
+    text = _ansible_join(env, {"results": [_result(a), _result(b)]}, tmp_path)
+    assert text == fast
     assert nets(text) == nets(managers(MOVED, MANAGER_B))
-    assert private("10.10.250.0/24", nets(text))[0] is None
-    # an unreachable manager has no rc and no stdout, a failed one a non-zero rc: both make the text unknown
-    for bad in ({"unreachable": True, "msg": "no route"}, {"rc": 1, "stdout": MANAGER_B.rstrip("\n")}, {"rc": 0}):
-        text = jinja2.Environment().from_string(tpl).render(skapp_docker_probe={"results": [results[0], bad]})
-        assert text.startswith("managers_expected=2\n") and S.docker_nets_from_probe(text) is None
-    # a skipped or empty loop is unknown too, never an empty list of ranges
-    for empty in ({"results": []}, {}):
-        text = jinja2.Environment().from_string(tpl).render(skapp_docker_probe=empty)
-        assert S.docker_nets_from_probe(text) is None
+    assert private("10.10.250.0/24", nets(text))[0] is None and private("10.20.30.0/24", nets(text)) == ("private", None)
+    three = _ansible_join(env, {"results": [_result(MOVED + "managers_actual=3\n"), _result(b.replace("=2", "=3")),
+                                            _result(MOVED + "managers_actual=3\n")]}, tmp_path)
+    assert three.count("=== manager ===") == 2 and nets(three)
+
+
+@pytest.mark.parametrize("bad", [
+    {"unreachable": True, "msg": "no route"},          # an unreachable manager has no rc and no stdout
+    {"rc": 1, "stdout": "managers_actual=2"},          # a failed one has a non-zero rc
+    {"rc": 0},                                          # one that printed nothing
+])
+def test_the_real_join_of_a_failed_manager_is_unknown(bad, tmp_path):
+    good = _result(MOVED + "managers_actual=2\n")
+    text = _ansible_join("prod", {"results": [good, bad]}, tmp_path)
+    assert text.startswith("managers_expected=2\n") and S.docker_nets_from_probe(text) is None
+
+
+@pytest.mark.parametrize("empty", [{"results": []}, {}])
+def test_the_real_join_of_no_manager_is_unknown_never_an_empty_list(empty, tmp_path):
+    assert S.docker_nets_from_probe(_ansible_join("prod", empty, tmp_path)) is None
+
+
+# review round 3, Low 1: the group the play looped over may miss a manager Docker knows about
+@pytest.mark.parametrize("text", [
+    managers(MOVED, MANAGER_B, actual=3),          # Docker lists 3 managers, the play read 2
+    managers(MOVED, actual=2),                     # the fallback to one host on a 2-manager swarm
+    managers(MOVED, MANAGER_B, actual=1),
+    managers(MOVED, MANAGER_B, actual="absent"),   # a play that did not print it
+    managers(MOVED, MANAGER_B, actual=0),          # docker node ls failed
+])
+def test_a_manager_missing_from_the_group_makes_the_probe_unknown(text):
+    assert S.docker_nets_from_probe(text) is None
+
+
+def test_managers_that_docker_and_the_group_agree_on_are_merged():
+    assert nets(managers(MOVED, MANAGER_B, actual=2)) and nets(managers(MOVED, actual=1))
+
+
+def test_the_probe_script_prints_how_many_managers_docker_lists(tmp_path):
+    script = tasks_named("prod")["Read the address ranges Docker really uses on every manager (read-only, nothing is changed)"]["shell"]
+    text = jinja2.Environment().from_string(script).render()
+    for n in (1, 3):
+        (tmp_path / f"m{n}").mkdir()
+        env = {"PATH": f"{fake_docker(tmp_path / f'm{n}', managers=n)}:/usr/bin:/bin"}
+        out = subprocess.run(["/bin/bash", "-c", text], capture_output=True, text=True, env=env, check=True).stdout
+        assert f"managers_actual={n}" in out
+        assert nets(managers(*[out] * n, actual="absent"))      # the script's own line is what the validator checks
+        assert S.docker_nets_from_probe(managers(*[out] * (n + 1), actual="absent")) is None
+
+
+def test_a_planned_range_is_not_described_as_something_already_on_the_host():
+    nets_ = S.planned_docker_nets("172.30.0.0/16")
+    error = private("172.30.8.0/24", nets_)[1]
+    assert "before Docker is installed, will use" in error

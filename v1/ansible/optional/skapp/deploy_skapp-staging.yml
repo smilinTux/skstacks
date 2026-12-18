@@ -161,10 +161,12 @@
           # manager (replicas 1, constraint node.role == manager) and a local bridge or the daemon's
           # pools exist only on their own node, so every manager is read and the ranges are merged.
           # A manager that cannot be reached or read, or output that is missing a part, keeps the
-          # fixed list (the validator warns when it does). Worker nodes are not read: Traefik never
-          # runs on one.
+          # fixed list (the validator warns when it does). Each section also says how many managers
+          # Docker knows (managers_actual), so a manager missing from the inventory group is caught too.
+          # Worker nodes are not read: Traefik never runs on one.
           shell: |
             set -u
+            echo "managers_actual=$(docker node ls --filter role=manager -q 2>/dev/null | grep -c .)"
             echo "swarm_state=$(docker info --format '{{ '{{.Swarm.LocalNodeState}}' }}' 2>/dev/null)"
             echo "swarm_pool=$(docker info --format '{{ '{{with .Swarm.Cluster}}{{json .DefaultAddrPool}}{{else}}null{{end}}' }}' 2>/dev/null)"
             echo "daemon_pools=$(docker info --format '{{ '{{json .DefaultAddressPools}}' }}' 2>/dev/null)"
@@ -191,9 +193,11 @@
         - name: Join the managers' probes into the one text the validator reads
           # One section per manager, a header that says how many were expected. A manager that did not
           # answer (unreachable, or a non-zero exit) contributes an empty section, which the validator
-          # reads as unknown for the whole text.
+          # reads as unknown for the whole text. The separator is printed by an expression, not written
+          # after a block tag: Ansible renders with trim_blocks, which would eat that newline and glue
+          # the sections together (a test renders this with real ansible).
           set_fact:
-            skapp_probe_text: "managers_expected={{ (skapp_docker_probe.results | default([])) | length }}\n{% for r in skapp_docker_probe.results | default([]) %}{{ (r.stdout | default('')) if ((r.rc | default(1)) == 0 and not (r.unreachable | default(false))) else '' }}{% if not loop.last %}\n=== manager ===\n{% endif %}{% endfor %}"
+            skapp_probe_text: "managers_expected={{ (skapp_docker_probe.results | default([])) | length }}\n{% for r in skapp_docker_probe.results | default([]) %}{{ (r.stdout | default('')) if ((r.rc | default(1)) == 0 and not (r.unreachable | default(false))) else '' }}{% if not loop.last %}{{ '\n=== manager ===\n' }}{% endif %}{% endfor %}"
           tags:
             - always
 

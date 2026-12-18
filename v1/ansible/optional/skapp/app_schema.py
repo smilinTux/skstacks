@@ -456,8 +456,8 @@ def effective_visibility(visibility, tailnet_only, private_cidrs, docker_nets=No
                                   "app public; the others are refused as a precaution. List the IPv4 network itself")
             for bad in unsafe:
                 if net.version == bad.version and net.overlaps(bad):
-                    where = ("an address range Docker or the framework uses on this host (Swarm pool, ingress, "
-                             "docker_gwbridge, bridge or the framework's overlay block)" if live
+                    where = ("an address range Docker or the framework uses (or, before Docker is installed, will use) "
+                             "on this host: the Swarm pool, Docker's own networks or the framework's overlay block" if live
                              else "where the tunnel connector, Docker networks and the node itself live")
                     return None, (f"skapp.PRIVATE_CLIENT_CIDRS: {cidr!r} overlaps {bad}, {where}: a request from "
                                   "there would pass the private rule")
@@ -491,7 +491,8 @@ def docker_nets_from_probe(text) -> list[str] | None:
     ``managers_expected=N``, then one section per manager, separated by a line ``=== manager ===``.
     The result is the union of the sections. A section that is empty (a manager that was unreachable
     or exited non-zero) or unreadable, or a section count that differs from the header, makes the
-    whole text unknown. Without the header and the separator the text is one manager's probe (see
+    whole text unknown; so does a section whose ``managers_actual`` (the managers Docker lists) is not
+    the number of sections. Without the header and the separator the text is one manager's probe (see
     ``_probe_nets``). Worker nodes are not read: Traefik never runs on one."""
     body, expected = [], None
     for line in str(text or "").splitlines():
@@ -512,6 +513,14 @@ def docker_nets_from_probe(text) -> list[str] | None:
     sections.append("\n".join(current))
     if expected is not None and (expected < 1 or expected != len(sections)):
         return None
+    if expected is not None:
+        # The count above comes from the list the play looped over. Each section also carries what
+        # Docker itself says (``docker node ls``), so a manager that is missing from the inventory
+        # group (promoted since, or a fallback to one host) makes the probe unknown too.
+        for section in sections:
+            actual = [ln.partition("=")[2].strip() for ln in section.splitlines() if ln.startswith("managers_actual=")]
+            if len(actual) != 1 or not actual[0].isdigit() or int(actual[0]) != len(sections):
+                return None
     nets: list[str] = []
     for section in sections:
         got = _probe_nets(section)
