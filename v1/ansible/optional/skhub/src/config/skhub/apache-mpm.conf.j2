@@ -1,0 +1,6 @@
+# Apache prefork capacity. Defaults match the upstream prefork MPM defaults.
+<IfModule mpm_prefork_module>
+    ServerLimit {{ skhub.APACHE_MPM_SERVER_LIMIT | default(256) }}
+    MaxRequestWorkers {{ skhub.APACHE_MPM_MAX_REQUEST_WORKERS | default(150) }}
+    MaxConnectionsPerChild {{ skhub.APACHE_MPM_MAX_CONNECTIONS_PER_CHILD | default(0) }}
+</IfModule>
