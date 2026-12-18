@@ -213,7 +213,7 @@ def test_estate_example_defaults(estate):
     assert estate["schema"] == 1
     assert estate["profile"] == "tunnel" and estate["hostnames"] == "flat"
     assert estate["firewall"]["enabled"] is True
-    assert estate["tailscale"]["enabled"] is True
+    assert estate["tailscale"]["enabled"] is False  # the Cloudflare door is the default (DESIGN D13)
     assert estate["swarm"]["default_addr_pool"] == ""
     assert "private_client_cidrs" not in estate   # the tool's default applies
 
@@ -225,6 +225,8 @@ def test_each_profile_validates(estate, profile):
     if profile == "direct":
         e["tailscale"]["enabled"] = False
         e["public_address"]["ipv4"] = "192.0.2.10"
+    if profile == "tailnet":
+        e["tailscale"]["enabled"] = True  # required there; the example shows the tunnel default (off)
     assert validate_estate(e) == []
 
 
@@ -247,6 +249,7 @@ def test_tunnel_requires_flat_hostnames(estate):
     e["hostnames"] = "cluster"
     assert any("tunnel requires flat" in x for x in validate_estate(e))
     e["profile"] = "tailnet"
+    e["tailscale"]["enabled"] = True
     assert validate_estate(e) == []
 
 
@@ -305,11 +308,22 @@ ANSWERS_SHAPE = {
     "acme_email": None,
     "sso": {"admin_email", "admin_password_file"},
     "cloudflare": {"api_token_file", "acme_token_file", "tunnel_source", "tunnel_token_file"},
-    "tailscale": {"enabled", "login", "auth_key_file", "login_server"},
     "ssh": {"tailnet_only"},
     "public_address": {"ipv4", "ipv6"},
     "sample_app": None,
 }
+
+
+# The Tailscale add-on block ships commented out (DESIGN D13); uncommented it has exactly these keys.
+ANSWERS_TAILSCALE_ADDON = {"enabled", "login", "auth_key_file"}
+
+
+def test_answers_example_tailscale_block_is_a_commented_add_on():
+    text = (STARTER / "answers.yml.example").read_text()
+    assert "tailscale" not in load(STARTER / "answers.yml.example")
+    block = "\n".join(line[2:] for line in text.splitlines() if line.startswith(("# tailscale:", "#   ")))
+    ts = yaml.safe_load(block)["tailscale"]
+    assert set(ts) == ANSWERS_TAILSCALE_ADDON and ts["enabled"] is True and ts["login"] == "authkey"
 
 
 def test_answers_example_shape():
