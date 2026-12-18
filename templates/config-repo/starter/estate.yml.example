@@ -25,7 +25,13 @@ cloudflare:
   dns_proxied: false                # direct profile only
 
 tailscale:
-  enabled: true                     # default true (tunnel, tailnet), false (direct); must be true for tailnet
+  # Optional add-on for private apps and SSH over your tailnet. `sk-estate init`
+  # always writes this key: false for a new tunnel or direct estate unless the
+  # answers turn Tailscale on, true for tailnet (where it must be true). A file
+  # without the key reads as true in tunnel and tailnet, false in direct (the
+  # meaning before the Cloudflare door became the default), so older estates
+  # never change.
+  enabled: false
   login: authkey                    # authkey | url
   login_server: ""                  # a headscale URL, or empty for Tailscale's own
   hostname: ""                      # empty: the machine's hostname

@@ -101,6 +101,9 @@ def test_invalid_settings_are_refused(raw, mutate, needle):
 def test_profiles_validate(raw, profile):
     e = copy.deepcopy(raw)
     e["profile"] = profile
+    if profile == "tailnet":
+        assert any("must be true for tailnet" in x for x in settings.validate(e))  # the example is the Cloudflare door
+        e["tailscale"]["enabled"] = True
     assert settings.validate(e) == []
 
 
@@ -153,6 +156,9 @@ def test_defaults_follow_the_profile(raw):
 
 def test_private_client_cidrs_default_explicit_and_none(raw):
     s = settings.normalize(raw)
+    assert s["tailscale"]["enabled"] is False  # the shipped example: the Cloudflare door alone
+    assert settings.effective_private_client_cidrs(s) == []  # nobody is private, so private apps are refused
+    s["tailscale"]["enabled"] = True
     assert settings.effective_private_client_cidrs(s) == list(settings.TAILNET_CIDRS)
     s["private_client_cidrs"] = ["203.0.113.0/24"]
     assert settings.effective_private_client_cidrs(s) == ["203.0.113.0/24"]
@@ -195,10 +201,16 @@ def test_valid_answers_load(tmp_path):
     assert "test-token-not-real" not in repr(a)
 
 
-def test_the_shipped_answers_example_is_well_formed(tmp_path):
-    raw = yaml.safe_load((STARTER / "answers.yml.example").read_text())
+@pytest.mark.parametrize("uncomment", [False, True])
+def test_the_shipped_answers_example_is_well_formed(tmp_path, uncomment):
+    text = (STARTER / "answers.yml.example").read_text()
+    if uncomment:  # the Tailscale add-on block, as a user turns it on
+        text = "\n".join(line[2:] if line.startswith(("# tailscale:", "#   ")) else line for line in text.splitlines())
+    raw = yaml.safe_load(text)
     for sect, key in (("cloudflare", "api_token_file"), ("cloudflare", "acme_token_file"),
                       ("tailscale", "auth_key_file")):
+        if sect not in raw:
+            continue
         f = tmp_path / key
         f.write_text("test-token-not-real\n")
         raw[sect][key] = str(f)
@@ -206,6 +218,9 @@ def test_the_shipped_answers_example_is_well_formed(tmp_path):
     raw["cloudflare"]["tunnel_token_file"] = ""
     a = answers.from_mapping(raw, env={})
     assert a.settings["profile"] == "tunnel" and a.sample_app is True
+    assert a.settings["tailscale"]["enabled"] is uncomment and a.tailscale_stated is uncomment
+    assert ("tailscale_auth_key" in a.secrets) is uncomment
+    assert answers.tailscale_unstated_problem(a) is None
 
 
 @pytest.mark.parametrize("key,where", [
@@ -304,8 +319,13 @@ def test_required_secrets_direct_without_tailscale_and_url_login():
     assert "tailscale_auth_key" not in answers.required_secrets(s)
 
 
-def test_interactive_prompt_asks_and_hides_secrets(tmp_path):
-    replies = iter(["example.com", "estate", "tunnel", "admin@example.com", "", "yes", "api"])
+@pytest.mark.parametrize("ts_reply,stated,enabled,want_secrets", [
+    ("", False, False, {"cloudflare_api_token", "cloudflare_acme_token"}),  # Enter: the Cloudflare door alone
+    ("no", True, False, {"cloudflare_api_token", "cloudflare_acme_token"}),
+    ("yes", True, True, {"cloudflare_api_token", "cloudflare_acme_token", "tailscale_auth_key"}),
+])
+def test_interactive_prompt_asks_and_hides_secrets(tmp_path, ts_reply, stated, enabled, want_secrets):
+    replies = iter(["example.com", "estate", "tunnel", "admin@example.com", "", "yes", "api", ts_reply])
     asked_secrets = []
 
     def secret_fn(q):
@@ -314,8 +334,92 @@ def test_interactive_prompt_asks_and_hides_secrets(tmp_path):
 
     a = answers.prompt(input_fn=lambda q: next(replies), secret_fn=secret_fn, env={})
     assert a.settings["acme_email"] == "admin@example.com" == a.settings["sso"]["admin_email"]
-    assert len(asked_secrets) == 3 and all("hidden" in q for q in asked_secrets)
-    assert set(a.secrets) == {"cloudflare_api_token", "cloudflare_acme_token", "tailscale_auth_key"}
+    assert len(asked_secrets) == len(want_secrets) and all("hidden" in q for q in asked_secrets)
+    assert set(a.secrets) == want_secrets
+    assert a.tailscale_stated is stated and a.settings["tailscale"]["enabled"] is enabled
+
+
+# ---- SE-27: the Cloudflare door is the default for a NEW estate, Tailscale is an add-on ----
+
+def _answers_without_tailscale(tmp_path, **over):
+    raw = yaml.safe_load(kit.write_answers(tmp_path, **over).read_text())
+    raw.pop("tailscale")
+    return raw
+
+
+@pytest.mark.parametrize("profile,extra,want", [
+    ("tunnel", {}, False),
+    ("direct", {"public_address": {"ipv4": "192.0.2.10", "ipv6": ""}}, False),
+    ("tailnet", {}, True),
+])
+def test_unstated_tailscale_defaults_by_profile_for_a_new_estate(tmp_path, profile, extra, want):
+    a = answers.from_mapping(_answers_without_tailscale(tmp_path, profile=profile, **extra), env={})
+    assert a.tailscale_stated is False and a.tailscale_intent == []
+    assert a.settings["tailscale"]["enabled"] is want is answers.new_estate_tailscale_default(profile)
+    assert ("tailscale_auth_key" in answers.required_secrets(a.settings)) is want
+    assert answers.tailscale_unstated_problem(a) is None
+
+
+def test_a_stated_value_always_wins(tmp_path):
+    for value in (True, False):
+        raw = _answers_without_tailscale(tmp_path)
+        raw["tailscale"] = {"enabled": value, "auth_key_file": str(tmp_path / "ts-key")}
+        a = answers.from_mapping(raw, env={})
+        assert a.tailscale_stated and a.settings["tailscale"]["enabled"] is value
+        assert answers.tailscale_unstated_problem(a) is None
+
+
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda r, t: r.update(tailscale={"auth_key_file": str(t / "ts-key")}), "tailscale.auth_key_file"),
+    (lambda r, t: r.update(tailscale={"login": "url"}), "tailscale.login: url"),
+    (lambda r, t: r.update(tailscale={"login_server": "https://hs.example.com"}), "tailscale.login_server"),
+    (lambda r, t: r.update(ssh={"tailnet_only": True}), "ssh.tailnet_only"),
+])
+def test_tailscale_set_up_but_not_stated_is_named_not_guessed(tmp_path, mutate, needle):
+    raw = _answers_without_tailscale(tmp_path)
+    mutate(raw, tmp_path)
+    a = answers.from_mapping(raw, env={})  # the shape still parses (an old answers file keeps working)
+    assert a.tailscale_stated is False and needle in a.tailscale_intent
+    problem = answers.tailscale_unstated_problem(a)
+    assert problem and needle in problem and "tailscale.enabled is not set" in problem
+
+
+def test_the_shipped_answers_example_is_the_cloudflare_door_alone():
+    raw = yaml.safe_load((STARTER / "answers.yml.example").read_text())
+    assert raw["profile"] == "tunnel"
+    assert "tailscale" not in raw  # Tailscale is the commented add-on block
+    assert (raw.get("ssh") or {}).get("tailnet_only") in (None, False)
+    text = (STARTER / "answers.yml.example").read_text()
+    assert "# tailscale:" in text and "#   enabled: true" in text
+
+
+def test_an_estate_file_without_the_key_keeps_its_old_meaning(raw):
+    # init always writes tailscale.enabled; a hand-made file without it still reads as before
+    for profile, want in (("tunnel", True), ("tailnet", True), ("direct", False)):
+        r = copy.deepcopy(raw)
+        r["profile"] = profile
+        r["tailscale"].pop("enabled", None)
+        if profile == "direct":
+            r["public_address"]["ipv4"] = "192.0.2.10"
+        assert settings.validate(r) == [], profile
+        assert settings.normalize(r)["tailscale"]["enabled"] is want, profile
+
+
+@pytest.mark.parametrize("cidrs,ts,expect_hint", [
+    (None, False, True),   # no tailnet and no list: Tailscale is the missing piece
+    ([], False, False),    # an explicit empty list is the user's own choice: the framework message stands
+    (None, True, False),
+])
+def test_private_app_hint_names_the_fix_only_when_tailscale_is_the_cause(raw, cidrs, ts, expect_hint):
+    s = settings.normalize(raw)
+    s["tailscale"]["enabled"] = ts
+    s["private_client_cidrs"] = cidrs
+    err = "visibility private needs skapp.PRIVATE_CLIENT_CIDRS, which is empty (this estate has no private network)"
+    out = settings.private_app_hint(s, err)
+    assert out.startswith(err)
+    assert ("tailscale.enabled: true" in out) is expect_hint
+    assert settings.private_app_hint(s, None) is None
+    assert settings.private_app_hint(s, "visibility: must be one of x") == "visibility: must be one of x"
 
 
 def test_interactive_prompt_needs_a_terminal(monkeypatch):

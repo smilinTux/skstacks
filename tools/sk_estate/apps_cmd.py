@@ -51,8 +51,9 @@ def _host_of(ctx: Context, data: dict) -> str:
 
 def _effective(ctx: Context, data: dict) -> tuple[str | None, str | None]:
     s = ctx.settings
-    return ctx.schema().effective_visibility(data.get("visibility", "sso"), s["profile"] == "tailnet",
-                                             settings_mod.effective_private_client_cidrs(s))
+    eff, err = ctx.schema().effective_visibility(data.get("visibility", "sso"), s["profile"] == "tailnet",
+                                                 settings_mod.effective_private_client_cidrs(s))
+    return eff, settings_mod.private_app_hint(s, err)
 
 
 # ------------------------------------------------------------------- add ----

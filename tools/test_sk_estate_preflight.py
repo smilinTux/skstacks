@@ -192,6 +192,16 @@ def test_a_headscale_login_server_is_probed_instead_of_tailscale_control():
     assert run("tailscale.control", make_ctx(s, h2)).status == "fail"
 
 
+def test_the_default_example_is_the_cloudflare_door_and_probes_no_tailscale_host():
+    s = base_settings()  # the shipped estate.yml.example: tunnel, tailscale.enabled false (SE-27)
+    assert s["profile"] == "tunnel" and s["tailscale"]["enabled"] is False
+    h = host(tun=False)
+    ctx = make_ctx(s, h)
+    assert run("net.tun", ctx).status == "skip" and run("tailscale.control", ctx).status == "skip"
+    assert run("net.outbound", make_ctx(s, h)).status == "pass"
+    assert not any("tailscale" in u for u in h.probed)
+
+
 def test_tailscale_checks_skip_when_it_is_off():
     s = base_settings(profile="direct", tailscale={"enabled": False}, public_address={"ipv4": "192.0.2.10"})
     ctx = make_ctx(s, host(tun=False))

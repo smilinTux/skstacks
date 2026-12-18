@@ -390,6 +390,7 @@ def load_apps(ctx: Context) -> list[AppInfo]:
             problems += [f"apps/{f.name}: {e}" for e in errs]
             continue
         eff, err = schema.effective_visibility(data.get("visibility", "sso"), tailnet_only, cidrs)
+        err = settings_mod.private_app_hint(s, err)
         if err:
             problems.append(f"apps/{f.name}: {err}")
             continue

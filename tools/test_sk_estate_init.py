@@ -335,8 +335,8 @@ def test_no_plaintext_secret_is_left_in_the_tree(env):
 
 
 def test_the_instance_matches_the_starter_template(env):
-    """init produces the shapes templates/config-repo/starter documents."""
-    inst, _ = run_init(env)
+    """init produces the shapes templates/config-repo/starter documents (answers without a tailscale block)."""
+    inst, _ = run_init(env, tailscale={})
     starter = HERE.parent / "templates/config-repo/starter"
     ex = yaml.safe_load((starter / "estate.yml.example").read_text())
     est = yaml.safe_load((inst / "estate.yml").read_text())
@@ -602,14 +602,18 @@ def test_a_custom_sso_label_reaches_every_rendered_place(env, hostnames, profile
 # Digests taken from the code as it was BEFORE sso.label existed. With no sso section the rendered role
 # vaults and the written estate.yml must hash the same, so the default is byte-identical.
 # Re-taken 2026-12-11 for the 2026.11.0 starter image only: with the old image they still match.
+# SE-27 (2026-12-17): the example now shows tailscale.enabled false (the new default for a new estate). The
+# tunnel and tailnet cases put back the tailscale block every estate made before then holds, and the hashes
+# are UNCHANGED: an existing estate.yml renders byte-identical role vaults and estate.yml after SE-27.
+OLD_TAILSCALE = {"enabled": True, "login": "authkey", "login_server": "", "hostname": "", "accept_dns": False}
 GOLDEN_DEFAULT = {
-    "tunnel-flat": ({}, "5ae39ae12b6b4f90e0d1b1bac54b963fdd45b7902c6a742b852e08ebc3f76610",
+    "tunnel-flat": ({"tailscale": OLD_TAILSCALE}, "5ae39ae12b6b4f90e0d1b1bac54b963fdd45b7902c6a742b852e08ebc3f76610",
                     "aa415c32eb72ec8e93114d7ec92f7a667f6e579a7fc4392e98d00f2ea876bc51"),
     "direct-cluster": ({"profile": "direct", "hostnames": "cluster", "tailscale": {"enabled": False},
                         "public_address": {"ipv4": "192.0.2.10"}},
                        "02ad5c2dff7d5b9078afa4ffdd3e3e2efaf8ad8f3d8cf0b415ac66b5b7caf783",
                        "4b0e51a64d9181f56c6d22c36654f9940e5399e906c3b277829ea0e937e5fae5"),
-    "tailnet": ({"profile": "tailnet"}, "52447cfa51fe39c2dfbed4a3d2a65b1b580923453746f3721b7e950299265e00",
+    "tailnet": ({"profile": "tailnet", "tailscale": OLD_TAILSCALE}, "52447cfa51fe39c2dfbed4a3d2a65b1b580923453746f3721b7e950299265e00",
                 "f076cd52ec2a0d4d8fe09cfb476d4bb1d1c5e72ff1d20706e7dcd6d920838559"),
 }
 
@@ -634,3 +638,89 @@ def test_default_output_is_byte_identical_to_before_sso_label(case):
                        sort_keys=True)
     assert hashlib.sha256(roles.encode()).hexdigest() == want_roles
     assert hashlib.sha256(settings_mod.dump(s).encode()).hexdigest() == want_dump
+
+
+# ---- SE-27: the Cloudflare door is the default for a NEW estate; existing estates never change ----
+
+def _se27_vaults(inst):
+    g = lambda role, tier: kit.decrypt(inst / f"v1/ansible/{tier}/group_vars/prod/{role}-prod_vault.yml")[role]  # noqa: E731
+    return {r: g(r, "core" if r in ("skfence", "sksec") else "optional")
+            for r in ("skfence", "sksec", "skdoor", "skhostfw", "skapp")}
+
+
+def test_a_new_estate_without_a_tailscale_block_is_the_cloudflare_door_alone(env):
+    (env / "ts-key").unlink(missing_ok=True)
+    inst, _ = run_init(env, tailscale={})
+    est_text = (inst / "estate.yml").read_text()
+    assert "\n  enabled: false\n" in est_text.split("tailscale:", 1)[1]  # written explicitly, never left implicit
+    v = _se27_vaults(inst)
+    assert v["skdoor"]["MODE"] == "tunnel"
+    assert v["skdoor"]["HOSTS"] == [{"name": "sso.example.com", "visibility": "public"},
+                                    {"name": "traefik.example.com", "visibility": "sso"}]  # admin pages behind the gate
+    assert v["skfence"]["DASHBOARD_AUTH_MODE"] == "sso" and v["skfence"]["DASHBOARD_CLIENT_CIDRS"] == []
+    assert v["skfence"]["PRIVATE_CLIENT_CIDRS"] == [] == v["skapp"]["PRIVATE_CLIENT_CIDRS"]
+    assert v["skhostfw"] == {"PUBLIC_TCP_PORTS": [], "SSH_ALLOW_FROM": "any", "TAILNET_ENABLED": False}
+    assert v["sksec"]["ALLOWLIST_CIDRS"] == instance.PRIVATE_RANGES  # no tailnet range is trusted
+    assert kit.decrypt(inst / "secrets.vault.yml")["tailscale_auth_key"] == ""
+
+
+def _old_default_estate(env):
+    """An estate as `init` made it before SE-27: tunnel, Tailscale on by the old default (written explicitly)."""
+    inst, _ = run_init(env)  # the testkit answers state enabled: true, the value the old default wrote
+    est = yaml.safe_load((inst / "estate.yml").read_text())
+    assert est["profile"] == "tunnel" and est["tailscale"]["enabled"] is True
+    return inst
+
+
+@pytest.mark.parametrize("ts_answers", [
+    {},                                                                   # no tailscale block at all
+    {"login": "authkey", "auth_key_file": "TS"},                          # an old answers file without enabled
+])
+def test_rerunning_init_on_an_existing_estate_keeps_tailscale_on(env, ts_answers):
+    inst = _old_default_estate(env)
+    before = kit.tree(inst)
+    ts = {k: (str(env / "ts-key") if v == "TS" else v) for k, v in ts_answers.items()}
+    _, rep = run_init(env, inst=inst, ref=None, tailscale=ts)
+    assert kit.tree(inst) == before  # byte-identical: estate.yml, inventory and every role vault
+    assert not any(s["changed"] for s in rep.steps)
+    # an --update for another answer keeps it on too
+    run_init(env, inst=inst, ref=None, update=True, tailscale=ts, acme_email="ops@example.com")
+    est = yaml.safe_load((inst / "estate.yml").read_text())
+    assert est["tailscale"]["enabled"] is True and est["acme_email"] == "ops@example.com"
+    assert _se27_vaults(inst)["skhostfw"]["TAILNET_ENABLED"] is True
+
+
+def test_switching_tailscale_off_on_an_existing_estate_is_explicit(env):
+    inst = _old_default_estate(env)
+    before = kit.tree(inst)
+    with pytest.raises(EstateError) as exc:
+        run_init(env, inst=inst, ref=None, tailscale={"enabled": False})
+    assert exc.value.code == 65 and "tailscale.enabled" in str(exc.value) and kit.tree(inst) == before
+    run_init(env, inst=inst, ref=None, update=True, tailscale={"enabled": False})
+    assert yaml.safe_load((inst / "estate.yml").read_text())["tailscale"]["enabled"] is False
+
+
+def test_an_existing_cloudflare_only_estate_stays_off(env):
+    inst, _ = run_init(env, tailscale={})
+    before = kit.tree(inst)
+    run_init(env, inst=inst, ref=None, tailscale={})
+    assert kit.tree(inst) == before
+
+
+@pytest.mark.parametrize("over,needle", [
+    ({"tailscale": {"auth_key_file": "TS"}}, "tailscale.auth_key_file"),
+    ({"tailscale": {"login": "url"}}, "tailscale.login: url"),
+    ({"tailscale": {}, "ssh": {"tailnet_only": True}}, "ssh.tailnet_only"),
+])
+def test_a_new_estate_with_tailscale_set_up_but_not_stated_is_refused(env, over, needle):
+    over = {k: ({kk: (str(env / "ts-key") if vv == "TS" else vv) for kk, vv in v.items()} if isinstance(v, dict) else v)
+            for k, v in over.items()}
+    with pytest.raises(EstateError) as exc:
+        run_init(env, **over)
+    assert exc.value.code == 65 and needle in str(exc.value) and "tailscale.enabled: true" in exc.value.next_action
+    assert not (env / "estate").exists()
+
+
+def test_the_tailnet_profile_still_turns_tailscale_on_without_being_told(env):
+    inst, _ = run_init(env, profile="tailnet", tailscale={"auth_key_file": str(env / "ts-key")})
+    assert yaml.safe_load((inst / "estate.yml").read_text())["tailscale"]["enabled"] is True

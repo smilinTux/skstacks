@@ -51,6 +51,26 @@ def test_a_healthy_estate_has_no_failure_and_only_the_backup_warning(env):
     assert by["public.listed"] == PASS and by["host_apps.bind"] == SKIP
 
 
+def test_a_healthy_cloudflare_only_estate_passes_or_skips_every_tailnet_row(tmp_path, monkeypatch, capsys):
+    """SE-27: the default new estate (tunnel, no tailscale block in the answers) has no tailnet at all."""
+    e = dk.install(tmp_path, monkeypatch, capsys, tailscale={})
+    p = e.inst / "estate.yml"
+    d = yaml.safe_load(p.read_text())
+    d.pop("private_client_cidrs", None)
+    p.write_text(yaml.safe_dump(d, sort_keys=False))
+    assert e.settings()["tailscale"]["enabled"] is False
+    res = doctor.run_checks(e.context(), None, e.opts())
+    by = {r.id: r for r in res}
+    assert [k for k, r in by.items() if r.status == FAIL] == []
+    assert [k for k, r in by.items() if r.status == WARN] == ["backups.status"]
+    assert by["private.reachable_tailnet"].status == SKIP and "Tailscale is off" in by["private.reachable_tailnet"].title
+    assert by["private.refused_from_tunnel"].status == SKIP  # the dashboard is behind the gate, not private
+    assert by["edge.dashboard_private"].status == PASS and by["ssh.exposure"].status == PASS
+    assert by["private.ingress_clean"].status == PASS
+    e.world.curl_override["traefik.example.com"] = (200, "")  # an open dashboard is still caught
+    assert e.run("edge.dashboard_private").status == FAIL
+
+
 # ------------------------------------------------- SSO bootstrap settings --
 
 def test_sso_bootstrap_retired_passes_when_the_specs_carry_none(env):

@@ -119,6 +119,37 @@ def test_app_add_applies_the_estates_visibility_rules(tmp_path, monkeypatch, cap
     assert code == 0 and obj["app"]["effective"] == "private-sso"
 
 
+def _cloudflare_only(tmp_path, monkeypatch, capsys):
+    """A new estate made with the default answers (no tailscale block): the Cloudflare door alone."""
+    e = dk.install(tmp_path, monkeypatch, capsys, tailscale={})
+    p = e.inst / "estate.yml"
+    d = yaml.safe_load(p.read_text())
+    d.pop("private_client_cidrs", None)  # the testkit sets a stand-in range; a real new estate has none
+    p.write_text(yaml.safe_dump(d, sort_keys=False))
+    assert d["tailscale"]["enabled"] is False
+    return e
+
+
+@pytest.mark.parametrize("vis", ["private", "private-sso"])
+def test_a_private_app_without_a_tailnet_is_refused_with_the_fix_and_nothing_is_written(tmp_path, monkeypatch, capsys, vis):
+    e = _cloudflare_only(tmp_path, monkeypatch, capsys)
+    code, obj, _ = e.main("app", "add", "vault", "--image", IMG, "--port", "80", "--visibility", vis)
+    assert code == 65 and not (e.inst / "apps" / "vault.yml").exists()
+    assert "tailscale.enabled: true" in obj["error"] and "visibility sso" in obj["error"]
+    # the default visibility still works and stays behind the gate, never public
+    code, obj, _ = e.main("app", "add", "blog", "--image", IMG, "--port", "80")
+    assert code == 0 and obj["app"]["visibility"] == "sso" == obj["app"]["effective"]
+
+
+def test_a_hand_written_private_app_without_a_tailnet_stops_list_and_up(tmp_path, monkeypatch, capsys):
+    e = _cloudflare_only(tmp_path, monkeypatch, capsys)
+    e.app("vault", visibility="private")
+    code, obj, _ = e.main("app", "list")
+    assert code == 65 and any("tailscale.enabled: true" in p for p in obj["problems"])
+    code, obj, _ = e.main("up")
+    assert code == 65 and "tailscale.enabled: true" in obj["error"]
+
+
 def test_app_add_waits_for_a_running_up(env):
     lock = env.inst / ".sk-estate" / "lock"
     lock.parent.mkdir(exist_ok=True)
