@@ -15,7 +15,7 @@ S3-compatible bucket (Backblaze B2, Wasabi, MinIO, AWS and others).
 | The SSO database | a fresh `pg_dump` taken inside its container on every run |
 | Any other Postgres database you list in `backup.databases` | the same, one dump each |
 | The instance directory (`estate.yml`, the encrypted vaults, `apps/`, the state) | files, without `framework/` and the controller venv (both come back from the pinned release tag) |
-| `/var/data` (app volumes, the SSO's media and certificates, the edge's certificates) | files, without the live database directories the dumps replace |
+| `/var/data` (app volumes, the SSO's media and certificates, the edge's certificates) | files, without the SSO's live database directories and the `data_dir` of every database you list (the dumps replace them) |
 | The vault password file | a file. It sits inside the encrypted repository, so keeping it there is no weaker, and without it the vaults cannot be opened after a total loss |
 
 A run takes the dumps first, writes a manifest with their checksums, then takes one snapshot of
@@ -29,6 +29,10 @@ Be honest with yourself about these:
 - Anything outside the instance directory, `/var/data` and the vault password file. A `kind: host` app that
   keeps its data elsewhere: move that data under `/var/data/<name>/` or back it up yourself. (A container
   app's volumes already live under `/var/data/<name>/`.)
+- The live data files of a database you listed. A listed database comes back from its dump only. Give each
+  entry its `data_dir` (the host directory of its data volume, under `/var/data`) so those files are left
+  out of the snapshot: copied while the database writes, they are torn and useless, and they double the size.
+  A run warns when a listed database has no `data_dir`.
 - Databases you did not list. Only Postgres has a built-in dump; for another database, have the app write
   a dump file under `/var/data/<name>/` on a schedule and it is picked up as a file.
 - A database file that is not Postgres (SQLite and similar) is copied while the app may be writing it. Stop
@@ -42,9 +46,12 @@ Be honest with yourself about these:
 1. A target. Pick one:
    - **A local directory** (`target: local`): an external disk, a mounted network share. A directory on the
      same disk as `/var/data` protects you from a mistake (a deleted volume, a bad upgrade), not from losing
-     the disk. `doctor` says so when it sees the same disk.
+     the disk. `doctor` says so when it sees the same disk. A path on the same disk as `/` is refused
+     (`--setup` and every run) unless you set `allow_same_disk: true`: an external disk that is not mounted
+     looks exactly like that, and the backup would silently fill the machine it protects.
    - **An S3 bucket** (`target: s3`): create a bucket and an access key that may read and write only that
-     bucket. This is the one that survives losing the machine.
+     bucket. A bucket is off the machine, so it can survive losing the machine (only the local-directory
+     path and the restore check are proven in the lab; see "Limits").
 2. restic on the machine: `sudo apt-get install -y restic`.
 
 ## Set it up
@@ -70,7 +77,7 @@ or, for a directory:
 backup:
   enabled: true
   target: local
-  path: /mnt/backup-disk/estate
+  path: /mnt/backup-disk/estate    # a mounted disk; on the root disk you must also set allow_same_disk: true
 ```
 
 Store the credentials. They go in a root-only file for one command, never on a command line. For S3, type
@@ -141,7 +148,10 @@ A backup you have never restored is a hope. `sk-estate backup --check`:
 By default it restores only the small parts (dumps, manifest, settings, vaults, apps, the vault password
 file), so it needs almost no disk. `--full` restores everything and needs the disk space for it.
 `--deep` goes further for every Postgres dump: it starts a throwaway database container from the same image
-the running database uses (no network, no volume), loads the dump with `pg_restore` and counts the tables.
+the running database uses, loads the dump with `pg_restore` and counts the tables. The throwaway has no
+network, its data lives in a RAM-only filesystem capped at `backup.deep_tmpfs_mb` (default 1024 MB; the row
+is skipped when the machine has less than twice that free), and it is removed with its volumes when the
+check ends. A database larger than the cap fails the row and says so: raise `deep_tmpfs_mb` if you have the memory.
 Exit 0 means every row passed; 1 means one failed and the output says which. Run `--check` after setup, after
 any change to the target, and about once a month.
 
@@ -154,6 +164,9 @@ is). It fails when it is older than three times that.
 Restores never go over the live data. They go into an empty directory, and you copy back what you need.
 
 ### One volume (an app's files)
+
+This is for file volumes. Never `rsync` the data directory of a database back: that comes from its dump
+(see "A database"), and a listed database's `data_dir` is not in the snapshot.
 
 ```bash
 sudo tools/sk-estate backup --restore-to /root/restore --only /var/data/myapp
@@ -181,6 +194,10 @@ docker service scale sksso-prod_server=1 sksso-prod_worker=1
 
 ### A lost machine
 
+These steps were assembled from parts that were each run in the lab (open a repository by hand, restore a
+snapshot, copy files back, load a dump into a fresh database). The whole rebuild on a new machine was not
+run end to end. Do it once on a spare machine before you need it.
+
 On a new machine with the same name for the instance directory:
 
 1. Install Docker's prerequisites as in the quickstart, and `restic`.
@@ -199,16 +216,20 @@ On a new machine with the same name for the instance directory:
 ## Limits
 
 - One machine, one repository. Two estates must not share a bucket prefix.
+- The S3 target is covered by unit tests of its settings and environment only. The restore check and the
+  disaster drill were run against a local directory repository; nothing was run against a real bucket.
 - The dumps sit in plaintext in `<instance>/.sk-estate/backup/staging/` (root only, mode 0600) for the length
   of a run and are removed afterwards. The repository itself is encrypted; the S3 provider sees only ciphertext.
 - A file that changes while it is read can be inconsistent in the snapshot. That is why databases are dumped
   and why a SQLite file needs a quiet moment. Files restic cannot read are listed as warnings and the run is
-  marked partial (`doctor` warns).
+  marked partial (`doctor` warns). A partial run does not prune old snapshots, so a stretch of partial runs
+  cannot push good snapshots out of the retention counts; fix the unreadable file.
 - The systemd timer runs `sk-estate backup` as root with a random delay of up to 30 minutes and
   `Persistent=true`, so a missed run happens at the next boot.
 - Only Postgres is dumped by the tool. MySQL and others: have the app write a dump file under `/var/data`.
-- `sk-estate backup` takes the instance's shared lock, so it waits (exit 75) while `up`, `down` or a full
-  `doctor` runs.
+- `sk-estate backup` takes the instance's shared lock, so it refuses at once (exit 75) while `up`, `down` or
+  a full `doctor` runs, and a timer run that hits that fails and tries again the next night. Run it again
+  when the other command has finished.
 
 ## Exit codes
 
@@ -216,8 +237,8 @@ On a new machine with the same name for the instance directory:
 |---|---|
 | 0 | done; `--check`: every row passed |
 | 1 | a dump, the snapshot or a check row failed; the output names it |
-| 64 | backups not configured in `estate.yml`, a flag that does not fit the mode, a restore target inside live data |
-| 65 | bad credentials file or vault, a changed repository password, a `backup:` section that is invalid |
+| 64 | backups not configured in `estate.yml`, a flag that does not fit the mode, a restore target inside live data or a symbolic link |
+| 65 | bad credentials file or vault, a changed repository password, a `backup:` section that is invalid, a local target on the disk of `/` |
 | 69 | restic is not installed |
 | 75 | another sk-estate run holds a lock (try again) |
 | 77 / 78 | not root / no instance, as for every command |

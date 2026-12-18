@@ -159,7 +159,8 @@ where backups go (a directory, or an S3 bucket and endpoint) and whether they wa
 the S3 keys or the repository password in chat, never put them in a command line, a file you write or a log: the
 human writes the credentials file at hidden prompts as the guide shows, and runs `sk-estate backup --reveal-key`
 themselves to store the password off the machine. You may add the `backup:` section to `estate.yml`, run `--setup`
-with the file they made, `backup`, `backup --check` and `doctor`. Never run `--reveal-key` yourself.
+with the file they made, `backup`, `backup --check` and `doctor`. Never run `--reveal-key` yourself. A local path on the root disk is refused unless `backup.allow_same_disk: true`; set that only when
+the human says a same-disk copy is what they want. List each extra database with its `data_dir`.
 
 ### Command order
 

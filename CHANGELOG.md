@@ -108,7 +108,9 @@ Each entry says what an instance must do, if anything.
   or removes an optional systemd timer), `--check` (the restore check: `restic check`, a verified restore of the newest
   snapshot into a scratch directory, dump checksums; `--full`, `--deep`), `--restore-to DIR` (never over live data),
   `--status`, `--snapshots`, `--reveal-key`. Retention defaults: 7 daily, 4 weekly, 6 monthly. Guide:
-  `docs/starter-estate/BACKUP.md`.
+  `docs/starter-estate/BACKUP.md`. A listed database is kept out of the snapshot by its `data_dir` and comes back
+  from its dump only; a local target on the disk of `/` needs `backup.allow_same_disk: true`; a partial snapshot
+  prunes nothing; `--deep` runs its throwaway database in a size-limited RAM filesystem and removes it with its volumes.
 - `sk-estate doctor` gains the row `backups.last` (age of the newest backup and of the last restore check), and
   `backups.status` and `status` name the target, only when `backup:` is configured. Without it, doctor, status and
   every settings and vault file are exactly as before; the new `backup` command exits 64 and says how to turn it on.

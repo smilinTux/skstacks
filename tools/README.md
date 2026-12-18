@@ -408,8 +408,10 @@ sk-estate backup [--setup [--credentials-file FILE|-]] [--check [--full] [--deep
 Opt-in backups for a single-machine estate without ZFS (SE-11). Guide: `docs/starter-estate/BACKUP.md`.
 With no mode flag it takes a backup: a fresh `pg_dump` of the SSO database and of each Postgres database in
 `backup.databases`, then one restic snapshot of the instance directory (without `framework/` and the controller
-venv), `/var/data` (without the live database directories) and the vault password file, then it prunes old
-snapshots (`backup.keep`, default 7 daily, 4 weekly, 6 monthly). It stops before the snapshot when a dump fails.
+venv), `/var/data` (without the SSO's live database directories and each listed database's `data_dir`) and the
+vault password file, then it prunes old
+snapshots (`backup.keep`, default 7 daily, 4 weekly, 6 monthly; a partial snapshot prunes nothing). It stops before
+the snapshot when a dump fails, and refuses a local target on the disk of `/` unless `backup.allow_same_disk` is true.
 
 The target is `backup:` in `estate.yml`, a local `path` or an S3-compatible `s3` bucket; an estate without that
 section is unchanged and `backup` exits 64. The restic password and the S3 keys live in `backup.vault.yml` in the
@@ -418,12 +420,13 @@ in every output. `--setup` stores them (from a root-only `--credentials-file`, o
 `restic_password` is generated), creates the repository and installs or removes the systemd timer
 (`backup.timer.enabled`, off by default). `--check` is the restore check (restic check, restore of the newest
 snapshot into a scratch directory with `--verify`, dump checksums against the manifest; `--full` reads and
-restores everything, `--deep` loads each dump into a throwaway Postgres container). `--restore-to` restores into an
-empty directory, never over live data. `--reveal-key` prints the repository password on a terminal only (exit 64
+restores everything, `--deep` loads each dump into a throwaway Postgres container with no network, its data in a
+RAM-only filesystem capped at `backup.deep_tmpfs_mb`, removed with its volumes). `--restore-to` restores into an
+empty directory, never over live data (a symbolic link as the target, or a path through one into live data, is refused). `--reveal-key` prints the repository password on a terminal only (exit 64
 with `--json` or off a terminal). `--status` is offline. The modes are mutually exclusive.
 
 `doctor` gains the row `backups.last` (the age of the newest backup and of the last restore check) only when
-backups are configured. It takes the instance lock shared, so it exits 75 while `up`, `down` or a full `doctor` runs.
+backups are configured (`doctor --check backups.last` on an estate without them prints a "not configured" line). It takes the instance lock shared, so it exits 75 while `up`, `down` or a full `doctor` runs.
 
 ### reveal
 
