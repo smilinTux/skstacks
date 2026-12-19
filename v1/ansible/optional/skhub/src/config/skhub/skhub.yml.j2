@@ -190,7 +190,7 @@ services:
 {% endfor %}
 {%- if _php_mode == 'fpm' %}
   web:
-    image: {{ skhub.NGINX_IMAGE | default('nginx:1.29.3-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de') }}
+    image: {{ skhub.NGINX_IMAGE | default('nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8') }}
     networks:
       - skhub-{{ env }}
       - cloud-public-{{ env }}
@@ -254,7 +254,7 @@ services:
       - docker-entrypoint.sh
     # Room for a slow shutdown on a busy NFS datadir.
     stop_grace_period: {{ skhub.DB_STOP_GRACE_PERIOD | default('120s', true) }}
-    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed') }}
+    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021') }}
     env_file: /var/data/config/skhub-{{ env }}/skhub.env
     command:
       - --wait_timeout=28800
@@ -310,7 +310,7 @@ services:
       start_period: 40s
 
   db-backup:
-    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed') }}
+    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021') }}
     env_file: /var/data/config/skhub-{{ env }}/skhub-db-backup.env
     deploy:
       placement:
@@ -383,7 +383,7 @@ services:
       - skhub-{{ env }}
 
   redis:
-    image: {{ skhub.REDIS_IMAGE | default('redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3') }}
+    image: {{ skhub.REDIS_IMAGE | default('redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2') }}
     # notify-keyspace-events Ex: required for Nextcloud file locking.
     # timeout 0 / tcp-keepalive 300: avoid "Redis went away" on long uploads.
     command: redis-server --notify-keyspace-events Ex --appendonly yes --timeout 0 --tcp-keepalive 300
@@ -672,7 +672,7 @@ services:
     command: -concurrency 50 -enable-url-source -log-level info
 {% if skhub.enable_collabora | default(false) %}
   collabora:
-    image: {{ skhub.COLLABORA_IMAGE | default('collabora/code:26.04.6.1.1@sha256:95f29f1c0a1778999125f53f058d968fe0afb37c95e32ebfb9f3444140faebd2') }}
+    image: {{ skhub.COLLABORA_IMAGE | default('collabora/code:26.04.6.2.1@sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b') }}
     env_file: /var/data/config/skhub-{{ env }}/collabora.env
     networks:
       - skhub-{{ env }}
