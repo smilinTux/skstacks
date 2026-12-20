@@ -25,7 +25,7 @@ secrets:
 services:
   cloudflared:
     # The default is on the image line so Renovate keeps it current.
-    image: {{ door.CLOUDFLARED_IMAGE | default('cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6') }}
+    image: {{ door.CLOUDFLARED_IMAGE | default('cloudflare/cloudflared:2026.12.1@sha256:f982e967f083fdb1c6da08954f21e839e117c269f914ec84bfb364f944788cc7') }}
     command:
       - tunnel
       - --no-autoupdate
