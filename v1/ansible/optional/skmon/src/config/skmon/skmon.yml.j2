@@ -92,7 +92,7 @@ services:
       start_period: 30s
 
   grafana:
-    image: {{ skmon.GRAFANA_IMAGE | default('grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf') }}
+    image: {{ skmon.GRAFANA_IMAGE | default('grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101') }}
     env_file:
       - /var/data/config/skmon-{{ env }}/skmon.env
     secrets:
@@ -146,7 +146,7 @@ services:
       start_period: {{ skmon.GRAFANA_HEALTH_START_PERIOD | default('60s') }}
 
   loki:
-    image: {{ skmon.LOKI_IMAGE | default('grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7') }}
+    image: {{ skmon.LOKI_IMAGE | default('grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e') }}
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
       - {{ data }}/loki:/loki
@@ -225,7 +225,7 @@ services:
       start_period: 30s
 
   alertmanager:
-    image: {{ skmon.ALERTMANAGER_IMAGE | default('prom/alertmanager:v0.35.0@sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c') }}
+    image: {{ skmon.ALERTMANAGER_IMAGE | default('prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36') }}
     command:
       - '--config.file=/etc/alertmanager/config.yml'
       - '--storage.path=/alertmanager'
@@ -403,7 +403,7 @@ services:
   # target parameter. Always present in the stack so a toggle is one redeploy; replicas 0 when
   # PVE is off or skmon is parked.
   pve-exporter:
-    image: {{ skmon.PVE_EXPORTER_IMAGE | default('prompve/prometheus-pve-exporter:3.11.0@sha256:290756c34fd13e1d9972b8e64344d49a15ab99dd0053b29d9716f1ca4ae4c069') }}
+    image: {{ skmon.PVE_EXPORTER_IMAGE | default('prompve/prometheus-pve-exporter:3.12.0@sha256:e49466559449074596e762dd09c9a76c9be9b6a1ffacf7bc8ceb827169cb180e') }}
     command: ["--config.file=/etc/prometheus/pve.yml"]
     user: "{{ pve_uid }}:{{ pve_uid }}"
     secrets:
@@ -432,7 +432,7 @@ services:
   # -compactor.blocks-retention-period is the v1 storage flag, -retention-period the v2 one (both
   # exist in the pinned release; Pyroscope reads the one that matches its storage).
   pyroscope:
-    image: {{ skmon.PYROSCOPE_IMAGE | default('grafana/pyroscope:2.4.5@sha256:eddd9a0150428110d06e2dc3bd72aceba0704945326f5d1540dbf8c139706ede') }}
+    image: {{ skmon.PYROSCOPE_IMAGE | default('grafana/pyroscope:2.5.1@sha256:ffa320ec820b7d0b3c4f043d50c322172a7efad3c66a2eb3e2b3d18b9f58ecbd') }}
     command:
       - '-config.file=/etc/pyroscope/config.yaml'
       - '-server.http-listen-port={{ pyro_port }}'
