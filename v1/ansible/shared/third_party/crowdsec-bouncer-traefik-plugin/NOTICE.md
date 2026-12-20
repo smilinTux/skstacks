@@ -13,7 +13,7 @@ Traefik, so Traefik never downloads plugin code at start (offline-safe).
 - Release tarball `archive/refs/tags/v1.8.2.tar.gz`, sha256
   `8553b722bcd15f0c08bbf5aa1485660686b32033469b1f7c262b02358f3538cf`
 - Upstream tests and examples use Traefik v3.7.17; the framework pins
-  v3.7.19 (same minor, local plugin API unchanged).
+  v3.7.23 (same minor, local plugin API unchanged).
 
 ## What is vendored
 

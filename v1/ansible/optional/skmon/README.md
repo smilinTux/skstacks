@@ -93,6 +93,8 @@ Per-host inventory variables for the agent: `agent_mode` (`container` or `system
 
 The image defaults are the digest-pinned set in `src/config/skmon/pins.yml`. Override one only with an exact version and digest, never a floating tag.
 
+The default VictoriaMetrics and vmalert pin is v1.157.0. vmalert v1.156.0 to v1.157.0 use far more memory when they evaluate recording rules (upstream issue 12067, fixed in v1.158.0). skmon ships alerting rules only, so the default is unaffected. An instance that adds its own recording rules should keep VictoriaMetrics and vmalert on v1.155.0 (its own `VICTORIAMETRICS_IMAGE` and `VMALERT_IMAGE` pins) until the default moves to v1.158.0.
+
 Minimal vault, every key the deploy requires when unparked (placeholders; the render gate uses `v1/tests/render/vars/skmon.example.yml`):
 
 ```yaml

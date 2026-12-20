@@ -1005,7 +1005,7 @@ Every image the starter runs has an arm64 build (registry manifests checked
 
 | Image | Platforms |
 |---|---|
-| `traefik:v3.7.19@sha256:aa942a...` | amd64, arm64, arm, ppc64le, s390x |
+| `traefik:v3.7.23@sha256:a40377...` | amd64, arm64, arm, ppc64le, s390x |
 | `tecnativa/docker-socket-proxy:v0.5.0` | amd64, arm64, arm, 386, ppc64le, s390x |
 | `ldez/traefik-certs-dumper:v2.11.4@sha256:a34b27...` | amd64, arm64, arm, 386 |
 | `python:3.15-slim` (error-pages base, built locally) | amd64, arm64, and others |
@@ -1013,7 +1013,7 @@ Every image the starter runs has an arm64 build (registry manifests checked
 | `postgres:18.6@sha256:e3d24f...`, `postgres:18.7-bookworm@sha256:194e55...` | amd64, arm64, and others |
 | `redis:8.10.3@sha256:1f8829...` | amd64, arm64, and others |
 | `ghcr.io/goauthentik/server` (2024.4.2 and current releases) | amd64, arm64 |
-| `cloudflare/cloudflared:2026.11.2@sha256:55c7e3...` | amd64, arm64 |
+| `cloudflare/cloudflared:2026.12.2@sha256:1984c6...` | amd64, arm64 |
 | `traefik/whoami:v1.12.0@sha256:c4717a...` | amd64, arm64, arm |
 
 The CrowdSec bouncer plugin is vendored Go source run by Traefik's interpreter, so it

@@ -33,7 +33,7 @@ name: {{ app }}-{{ env }}
 
 services:
   gluetun:
-    image: {{ skfetch.GLUETUN_IMAGE | default('qmcgaw/gluetun@sha256:d69507d3b378563ef33ac2c200241179f3d8566fc23548af3c41f60c4fc034a1') }}
+    image: {{ skfetch.GLUETUN_IMAGE | default('qmcgaw/gluetun@sha256:44a82caf5b866193bfdfe8ffffbb11b20ce8138a917466c2c9bff9a52861c1a5') }}
     restart: on-failure
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     cap_add: [NET_ADMIN]

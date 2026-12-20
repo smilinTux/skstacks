@@ -737,7 +737,7 @@ services:
     supervisord for any other pinned image (the pre-v2.26.3 default). -#}
 {#- The default is captured once, on an `image:` line so Renovate's regex manager
     rewrites it; the image line and the dinit check both read it from here. -#}
-{% set _talk_hpb_default_line %}image: ghcr.io/nextcloud-releases/aio-talk:latest@sha256:80e1d03c7a3eaca78de17fef419928978ad3eb77c5980373712a01a6495f1712{% endset %}
+{% set _talk_hpb_default_line %}image: ghcr.io/nextcloud-releases/aio-talk:latest@sha256:907ee720df0dd346c738bad2525945c4c408b2af0d21975a4c6cfb199edeed22{% endset %}
 {% set _talk_hpb_default = _talk_hpb_default_line | trim | replace('image: ', '') %}
 {% set _talk_hpb_dinit = (not (skhub.TALK_HPB_IMAGE | default('', true))) or (('@' ~ (_talk_hpb_default.split('@') | last)) in (skhub.TALK_HPB_IMAGE | string)) %}
 {% set _talk_hpb_cmd = skhub.TALK_HPB_CMD | default((['dinit', '--system', '--container', 'nats-server', 'eturnal', 'janus', 'signaling'] if _talk_hpb_dinit else ['supervisord', '-c', '/supervisord.conf']), true) %}
