@@ -228,15 +228,21 @@ Moving an estate to `verify`, in this order (each step under the usual deploy ga
 4. Set `BACKEND_TLS_VERIFY: verify` and redeploy skfenceha. Check SSO, the gated apps and
    the Traefik log for `x509` errors.
 
-Each play checks the other role's rendered files, on the node it runs on (as sksso's
-CrowdSec check reads the edge's middlewares; where a file is missing it does not check):
+Each play checks the other role, on the node it runs on (as sksso's CrowdSec check reads
+the edge's middlewares; where nothing can be read it does not check):
 
-- the skfenceha play refuses `verify` while `/var/data/config/sksso-<env>/sksso.yml`
-  reaches Authentik over `https` with no `serverstransport` label;
+- the skfenceha play refuses `verify` while sksso reaches Authentik over `https` with no
+  `serverstransport` label. It reads the live labels of `sksso-<env>_server`
+  (`docker service inspect`, read-only), and only when that service cannot be inspected
+  the rendered `/var/data/config/sksso-<env>/sksso.yml`;
 - the sksso play refuses `SERVER_BACKEND_SCHEME: https` with no transport when
   `/var/data/config/skfenceha-<env>/traefik-worker.yml` verifies;
-- the sksso play refuses a `SERVER_BACKEND_TRANSPORT` that the edge's rendered
-  `dynamic/services.yml` does not define (sksso deployed before the edge).
+- the sksso play refuses a `SERVER_BACKEND_TRANSPORT` that no file in the edge's rendered
+  `dynamic/` directory (the framework's `services.yml` and any `EXTRA_DYNAMIC_FILES`)
+  defines under `http` `serversTransports` (sksso deployed before the edge).
+
+The sksso checks run before its stack file is written, so a refused sksso run leaves the
+previous file in place.
 
 Rollback: set
 `BACKEND_TLS_VERIFY: skip` and redeploy skfenceha (a rolling worker restart); for one

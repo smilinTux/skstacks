@@ -203,29 +203,46 @@
     # BACKEND_TLS_VERIFY: verify makes Traefik check every https backend that has no
     # transport of its own. sksso with SERVER_BACKEND_SCHEME: https (Authentik's own
     # certificate) needs SERVER_BACKEND_TRANSPORT first, or every SSO login fails with
-    # an x509 error. Vaults are per role, so read the sksso stack file this env rendered
-    # (<config root>/sksso-<env>/sksso.yml). No file (no sksso here, another node,
-    # --check on a first deploy): no refusal. The sksso play checks the other order.
+    # an x509 error. Vaults are per role, so read what sksso runs: the live labels of
+    # the sksso-<env>_server service (read-only docker service inspect), or, when it
+    # cannot be inspected, the stack file this env rendered
+    # (<config root>/sksso-<env>/sksso.yml). Neither (no sksso here, another node):
+    # no refusal. The sksso play checks the other order.
+    - name: Read the live sksso server labels for the backend TLS check
+      command: >-
+        {{ skfenceha_docker_bin | default('docker', true) }} service inspect
+        --format '{{ '{{json .Spec.Labels}}' }}' sksso-{{ env }}_server
+      register: skfenceha_sksso_live_labels
+      failed_when: false
+      changed_when: false
+      check_mode: false
+      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'verify'
+
     - name: Read the rendered sksso stack for the backend TLS check
       slurp:
         src: "{{ skfenceha_sksso_config_root | default('/var/data/config', true) }}/sksso-{{ env }}/sksso.yml"
       register: skfenceha_sksso_stack_slurp
       failed_when: false
       changed_when: false
-      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'verify'
+      when:
+        - (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'verify'
+        - (skfenceha_sksso_live_labels.rc | default(1)) != 0
 
     - name: Refuse verify while sksso reaches Authentik over https with no transport
       vars:
-        _sksso_stack: "{{ skfenceha_sksso_stack_slurp.content | default('') | b64decode }}"
+        _sksso_live: "{{ (skfenceha_sksso_live_labels.rc | default(1)) == 0 }}"
+        _sksso_labels: "{{ skfenceha_sksso_live_labels.stdout | default('') if _sksso_live else (skfenceha_sksso_stack_slurp.content | default('') | b64decode) }}"
+        # a label in the stack file (name=value) or in the inspect JSON ("name":"value")
         _https_re: >-
-          (?m)traefik[.]http[.]services[.][A-Za-z0-9-]*-server[.]loadbalancer[.]server[.]scheme=https
+          traefik[.]http[.]services[.][A-Za-z0-9-]*-server[.]loadbalancer[.]server[.]scheme(=|"\s*:\s*")https
         _transport_re: >-
-          (?m)traefik[.]http[.]services[.][A-Za-z0-9-]*-server[.]loadbalancer[.]serverstransport=
+          traefik[.]http[.]services[.][A-Za-z0-9-]*-server[.]loadbalancer[.]serverstransport(=|"\s*:)
       assert:
         that:
-          - (_sksso_stack is not search(_https_re)) or (_sksso_stack is search(_transport_re))
+          - (_sksso_labels is not search(_https_re)) or (_sksso_labels is search(_transport_re))
         fail_msg: >-
-          ERROR: skfenceha.BACKEND_TLS_VERIFY is verify, but the rendered sksso stack reaches
+          ERROR: skfenceha.BACKEND_TLS_VERIFY is verify, but sksso
+          ({{ 'the running service' if _sksso_live else 'the rendered stack file' }}) reaches
           Authentik over https with no serverstransport label, so Traefik would refuse
           Authentik's own certificate and SSO login would fail. Deploy sksso with
           sksso.SERVER_BACKEND_TRANSPORT: backend-selfsigned first (this edge defines it,

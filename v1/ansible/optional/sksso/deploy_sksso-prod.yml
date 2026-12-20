@@ -492,16 +492,9 @@
         - templates
         - deploy
 
-    - name: Process {{ app }} Docker Compose template
-      template:
-        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
-        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
-        owner: root
-        group: root
-        mode: '0644'
-      tags:
-        - compose
-
+    # The backend TLS guards below run before the compose file is written: a refused
+    # run must leave the previous sksso.yml in place, because the skfenceha play reads
+    # it (when the live service cannot be inspected) to decide whether verify is safe.
     # An https Authentik backend (sksso.SERVER_BACKEND_SCHEME: https) has its own
     # self-signed certificate. Behind a skfenceha edge with
     # skfenceha.BACKEND_TLS_VERIFY: verify, it needs sksso.SERVER_BACKEND_TRANSPORT
@@ -540,18 +533,31 @@
 
     # A serverstransport label naming a transport the edge does not define breaks the
     # server service (Traefik: servers transport not found), for example when sksso is
-    # deployed before an edge that has the named transports. Read the edge's rendered
-    # dynamic/services.yml (<config root>/skfence-<env> or skfenceha-<env>) and refuse
-    # an @file transport that no readable edge file defines under http serversTransports.
-    # No readable edge file (another node, --check on a first deploy): no refusal. The
-    # name is only lowercase letters, digits and hyphens (the when below), so it is
-    # used in the pattern as is.
-    - name: Read the edge's rendered services for the backend transport check
+    # deployed before an edge that has the named transports. Read every file in the
+    # edge's rendered dynamic directory (<config root>/skfence-<env> or skfenceha-<env>,
+    # the framework's services.yml and any EXTRA_DYNAMIC_FILES) and refuse an @file
+    # transport that none of them defines under http serversTransports. No readable
+    # file (another node, --check on a first deploy): no refusal. The name is only
+    # lowercase letters, digits and hyphens (the when below), so it is used in the
+    # pattern as is.
+    - name: Find the edge's rendered dynamic files for the backend transport check
+      find:
+        paths:
+          - "{{ sksso_edge_config_root }}/skfence-{{ env }}/dynamic"
+          - "{{ sksso_edge_config_root }}/skfenceha-{{ env }}/dynamic"
+        patterns: "*.yml,*.yaml"
+        file_type: file
+      register: sksso_edge_dynamic_find
+      failed_when: false
+      changed_when: false
+      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    - name: Read the edge's rendered dynamic files for the backend transport check
       slurp:
-        src: "{{ sksso_edge_config_root }}/{{ item }}-{{ env }}/dynamic/services.yml"
-      loop:
-        - skfence
-        - skfenceha
+        src: "{{ item }}"
+      loop: "{{ sksso_edge_dynamic_find.files | default([]) | map(attribute='path') | list }}"
       register: sksso_edge_services_slurp
       failed_when: false
       changed_when: false
@@ -564,7 +570,7 @@
         _transport: "{{ sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | regex_replace('@file$', '') }}"
         _edge_files: "{{ sksso_edge_services_slurp.results | default([]) | selectattr('content', 'defined') | map(attribute='content') | select | map('b64decode') | select | list }}"
         _defined_in: >-
-          {% set ns = namespace(n=0) %}{% for f in _edge_files %}{% set h = f | regex_search('(?ms)^http:\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% set t = h | regex_search('(?ms)^  serversTransports:\n.*?(?=^  [^\s#]|\Z)') | default('', true) %}{% if t | regex_search('(?m)^    ' ~ _transport ~ ':\s*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}{{ ns.n }}
+          {% set ns = namespace(n=0) %}{% for f in _edge_files %}{% set h = f | regex_search('(?ms)^http:[ \t]*\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% if h | regex_search('(?m)^([ \t]+)serversTransports:[ \t]*\n(?:\\1[ \t]+[^\n]*\n|[ \t]*\n|[ \t]*#[^\n]*\n)*?\\1[ \t]+' ~ _transport ~ ':[ \t]*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}{{ ns.n }}
       assert:
         that:
           - (_edge_files | length == 0) or (_defined_in | int > 0)
@@ -575,6 +581,16 @@
           or list the transport in the edge's BACKEND_TRANSPORTS (backend-ca-<name>).
       when:
         - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    - name: Process {{ app }} Docker Compose template
+      template:
+        src: "{{ playbook_dir }}/src/config/{{ app }}/{{ app }}.yml.j2"
+        dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.yml"
+        owner: root
+        group: root
+        mode: '0644'
       tags:
         - compose
 

@@ -18,6 +18,7 @@ Backend TLS (no behaviour change by default):
   unset, the sksso stack is unchanged. The sksso play refuses an https backend with no
   transport when the skfenceha worker static file it can read verifies.
 """
+import json
 import os
 import pathlib
 import shutil
@@ -273,10 +274,28 @@ HA_CHECKS = ["Validate the skfenceha docker provider knobs (true or false)",
              "Validate skfenceha.BACKEND_TLS_VERIFY (skip or verify)",
              "Validate skfenceha.BACKEND_TRANSPORTS (a map)",
              "Validate each skfenceha.BACKEND_TRANSPORTS entry",
+             "Read the live sksso server labels for the backend TLS check",
              "Read the rendered sksso stack for the backend TLS check",
              "Refuse verify while sksso reaches Authentik over https with no transport",
              "Warn while skfenceha.BACKEND_TLS_VERIFY is skip"]
 FENCE_CHECKS = ["Validate skfence.BACKEND_TRANSPORTS (a map)", "Validate each skfence.BACKEND_TRANSPORTS entry"]
+
+
+def _fake_docker(tmp, labels=None):
+    """A docker stand-in: `service inspect` prints `labels` as JSON, or fails (no such service)."""
+    path = tmp / "fake-docker"
+    if labels is None:
+        path.write_text("#!/bin/sh\necho 'Error: no such service' >&2\nexit 1\n")
+    else:
+        (tmp / "labels.json").write_text(json.dumps(labels))
+        path.write_text(f"#!/bin/sh\ncat {tmp / 'labels.json'}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _ha_vars(tmp, env, knobs, labels=None):
+    return {"env": env, "skfenceha": knobs, "skfenceha_sksso_config_root": str(tmp / "cfg"),
+            "skfenceha_docker_bin": _fake_docker(tmp, labels)}
 
 
 def _checks(role, env):
@@ -314,8 +333,7 @@ BAD = [{"BACKEND_TLS_VERIFY": "strict"}, {"WORKER_DOCKER_PROVIDER_ENABLED": "may
 @needs_ansible
 @pytest.mark.parametrize("knobs", GOOD, ids=[str(k) for k in GOOD])
 def test_skfenceha_checks_accept(tmp_path, knobs):
-    proc = _run(tmp_path, _checks("skfenceha", "prod"),
-                {"env": "prod", "skfenceha": knobs, "skfenceha_sksso_config_root": str(tmp_path / "cfg")})
+    proc = _run(tmp_path, _checks("skfenceha", "prod"), _ha_vars(tmp_path, "prod", knobs))
     assert proc.returncode == 0, proc.stdout
     assert ("WARNING: skfenceha.BACKEND_TLS_VERIFY is skip" in proc.stdout) is (
         knobs.get("BACKEND_TLS_VERIFY") != "verify")
@@ -324,8 +342,7 @@ def test_skfenceha_checks_accept(tmp_path, knobs):
 @needs_ansible
 @pytest.mark.parametrize("knobs", BAD, ids=[str(k) for k in BAD])
 def test_skfenceha_checks_refuse(tmp_path, knobs):
-    proc = _run(tmp_path, _checks("skfenceha", "prod"),
-                {"env": "prod", "skfenceha": knobs, "skfenceha_sksso_config_root": str(tmp_path / "cfg")})
+    proc = _run(tmp_path, _checks("skfenceha", "prod"), _ha_vars(tmp_path, "prod", knobs))
     assert proc.returncode != 0, proc.stdout
     assert "ERROR: skfenceha." in proc.stdout
 
@@ -347,7 +364,9 @@ def _sksso_checks(env):
     tasks = {t.get("name"): t for t in play["tasks"]}
     order = [t.get("name") for t in play["tasks"]]
     assert all(n in tasks for n in SKSSO_CHECKS)
-    assert order.index(SKSSO_CHECKS[0]) < order.index(SKSSO_CHECKS[1]) < order.index("Deploy {{ app }} stack")
+    # before the compose file is written: a refused run leaves the previous sksso.yml in place
+    assert order.index(SKSSO_CHECKS[0]) < order.index(SKSSO_CHECKS[1]) < order.index(
+        "Process {{ app }} Docker Compose template")
     assert tasks[SKSSO_CHECKS[0]].get("failed_when") is False
     pre = [t.get("name") for t in play["pre_tasks"]]
     assert "Fail closed on an invalid sksso.SERVER_BACKEND_TRANSPORT" in pre
@@ -417,15 +436,14 @@ def _sksso_stack(tmp, env, **over):
 def test_skfenceha_refuses_verify_while_sksso_has_no_transport(tmp_path, env, verify, sksso, ok):
     if sksso is not None:
         _sksso_stack(tmp_path, env, **sksso)
-    proc = _run(tmp_path, _checks("skfenceha", env),
-                {"env": env, "skfenceha": {"BACKEND_TLS_VERIFY": verify},
-                 "skfenceha_sksso_config_root": str(tmp_path / "cfg")})
+    proc = _run(tmp_path, _checks("skfenceha", env), _ha_vars(tmp_path, env, {"BACKEND_TLS_VERIFY": verify}))
     assert (proc.returncode == 0) is ok, proc.stdout
     if not ok:
         assert "SERVER_BACKEND_TRANSPORT: backend-selfsigned first" in proc.stdout
 
 
-TRANSPORT_CHECKS = ["Read the edge's rendered services for the backend transport check",
+TRANSPORT_CHECKS = ["Find the edge's rendered dynamic files for the backend transport check",
+                    "Read the edge's rendered dynamic files for the backend transport check",
                     "Refuse a backend transport the edge does not define"]
 # What services.yml looked like before the named transports (an edge not yet at this release).
 OLD_SERVICES = """http:
@@ -447,9 +465,10 @@ def _transport_checks(env):
     play = _play(SKSSO / f"deploy_sksso-{env}.yml")
     tasks = {t.get("name"): t for t in play["tasks"]}
     order = [t.get("name") for t in play["tasks"]]
-    assert order.index("Process {{ app }} Docker Compose template") < order.index(TRANSPORT_CHECKS[0])
-    assert order.index(TRANSPORT_CHECKS[0]) < order.index(TRANSPORT_CHECKS[1]) < order.index("Deploy {{ app }} stack")
+    idx = [order.index(n) for n in TRANSPORT_CHECKS]
+    assert idx == sorted(idx) and idx[-1] < order.index("Process {{ app }} Docker Compose template")
     assert tasks[TRANSPORT_CHECKS[0]].get("failed_when") is False
+    assert tasks[TRANSPORT_CHECKS[1]].get("failed_when") is False
     return [tasks[n] for n in TRANSPORT_CHECKS]
 
 
@@ -488,3 +507,72 @@ def test_sksso_refuses_a_transport_the_edge_does_not_define(tmp_path, env, edge,
     assert (proc.returncode == 0) is ok, proc.stdout
     if not ok:
         assert "does not define it" in proc.stdout
+
+
+# ---------------------------------------------------------------- live labels win over the file
+
+def _live(env, https=True, transport=False):
+    svc = "sksso" if env == "prod" else f"sksso-{env}"
+    labels = {f"traefik.http.services.{svc}-server.loadbalancer.server.scheme": "https" if https else "http",
+              f"traefik.http.services.{svc}-server.loadbalancer.server.port": "9443" if https else "9000"}
+    if transport:
+        labels[f"traefik.http.services.{svc}-server.loadbalancer.serverstransport"] = "backend-selfsigned@file"
+    return labels
+
+
+@needs_ansible
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("live,file_sksso,ok", [
+    # the stack file was rendered with the transport but never deployed: the live service decides
+    ("https-none", {"SERVER_BACKEND_SCHEME": "https", "SERVER_BACKEND_TRANSPORT": "backend-selfsigned"}, False),
+    ("transport", {"SERVER_BACKEND_SCHEME": "https"}, True),
+    ("http", {"SERVER_BACKEND_SCHEME": "https"}, True),
+    ("transport", None, True),
+], ids=["live-https-none-file-has-transport", "live-transport-file-none", "live-http", "live-transport-no-file"])
+def test_skfenceha_reads_the_live_sksso_labels_first(tmp_path, env, live, file_sksso, ok):
+    if file_sksso is not None:
+        _sksso_stack(tmp_path, env, **file_sksso)
+    labels = {"https-none": _live(env), "transport": _live(env, transport=True), "http": _live(env, https=False)}[live]
+    proc = _run(tmp_path, _checks("skfenceha", env), _ha_vars(tmp_path, env, {"BACKEND_TLS_VERIFY": "verify"}, labels))
+    assert (proc.returncode == 0) is ok, proc.stdout
+    if not ok:
+        assert "the running service" in proc.stdout
+
+
+# ---------------------------------------------------------------- instance dynamic files count
+
+INSTANCE_FILE = """# instance-owned (EXTRA_DYNAMIC_FILES), four-space indentation
+http:
+    serversTransports:
+        # the hypervisor's own CA
+        pve-own:
+            serverName: pve.example.com
+            rootCAs:
+                - /etc/traefik/backend-ca/pve.pem
+    services:
+        sso-like:
+            loadBalancer:
+                servers:
+                    - url: https://198.51.100.10:9443
+"""
+TCP_ONLY_FILE = """tcp:
+  serversTransports:
+    tcp-only:
+      proxyProtocol:
+        version: 2
+"""
+
+
+@needs_ansible
+@pytest.mark.parametrize("transport,ok", [("pve-own", True), ("pve-own@file", True), ("sso-like", False),
+                                          ("tcp-only", False), ("backend-selfsigned", True), ("nowhere", False)])
+def test_sksso_accepts_a_transport_from_any_edge_dynamic_file(tmp_path, transport, ok):
+    d = tmp_path / "cfg" / "skfenceha-prod" / "dynamic"
+    _edge_services(tmp_path, "prod", "skfenceha", ha("services.yml.j2", "prod"))
+    (d / "pve.yml").write_text(INSTANCE_FILE)
+    (d / "tcp-extra.yaml").write_text(TCP_ONLY_FILE)
+    (d / "middlewares.yml").write_text("http:\n  middlewares:\n    nowhere-mw:\n      headers: {}\n")
+    proc = _run(tmp_path, _transport_checks("prod"),
+                {"app": "sksso", "env": "prod", "sksso": {"SERVER_BACKEND_TRANSPORT": transport},
+                 "sksso_edge_config_root": str(tmp_path / "cfg")})
+    assert (proc.returncode == 0) is ok, proc.stdout
