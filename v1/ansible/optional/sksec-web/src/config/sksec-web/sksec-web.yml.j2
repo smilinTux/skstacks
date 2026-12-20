@@ -20,7 +20,7 @@ networks:
 services:
   app:
     # Default = sksw_default_image in the playbook (a test keeps them equal).
-    image: {{ sksec_web.CROWDSEC_WEB_UI_IMAGE | default('ghcr.io/theduffman85/crowdsec-web-ui:2026.11.12@sha256:5bc8a0bdb6350101bce07f1db55df9784b27f6f2ff49cc1316bd67988628558e', true) }}
+    image: {{ sksec_web.CROWDSEC_WEB_UI_IMAGE | default('ghcr.io/theduffman85/crowdsec-web-ui:2026.12.11@sha256:bb3ef50904a113e350a9b918fecf355300f082309a848625ba55cd9c10377260', true) }}
     env_file:
       - /var/data/config/sksec-web-{{ env }}/sksec-web.env
     volumes:

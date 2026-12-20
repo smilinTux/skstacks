@@ -42,7 +42,7 @@ def test_sksso_and_skreg_default_images():
     sksso = _render_plain("sksso", sksso={"DOMAIN": "example.test", "CLUSTERNAME": "demo"})
     assert sksso["redis"]["image"].startswith("docker.io/library/redis:8.10.3" + DIGEST)
     skreg = _render_plain("skreg", vault_skreg_registry_http_secret="x")
-    assert skreg["registry"]["image"].startswith("registry:3.1.2" + DIGEST)
+    assert skreg["registry"]["image"].startswith("registry:3.1.4" + DIGEST)
 
 
 def test_operator_can_stay_on_the_old_major_with_a_vault_pin():

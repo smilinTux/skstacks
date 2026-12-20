@@ -175,7 +175,7 @@ Compatibility checked for 35 (app store and image, 2026-11): MariaDB 10.11 is
 still supported (10.11, 11.4, 11.8, 12.3), so `MARIADB_IMAGE` stays; PHP is
 bundled in the image (8.3 to 8.5 supported, the image ships 8.5.12). The
 Nextcloud apps the deploy enables all have 35 releases: `notify_push` 1.4.2,
-`whiteboard` 2.1.2 (matches the default `WHITEBOARD_IMAGE` v2.1.2),
+`whiteboard` 2.1.3 (matches the default `WHITEBOARD_IMAGE` v2.1.3),
 `spreed` 25.0.7, `richdocuments` 12.0.1, `recognize` 13.2.0,
 `files_antivirus` 6.5.0. `aio-imaginary` is a stateless image-preview service
 with no Nextcloud version coupling. Keep `WHITEBOARD_IMAGE` in step with the
@@ -189,7 +189,7 @@ when missing or not an ELF executable).
 | `REDIS_IMAGE` | `redis:8.10.2-alpine@sha256:3811787313eba226a2ef38658c6ccb91cd5e110edc89c37767de373120a0e5a0` | Image for `redis`. Stays on the 8.x line for the same reason as `MARIADB_IMAGE`. |
 | `CLAMAV_IMAGE` | `clamav/clamav:latest@sha256:ebec5bc138401b36ae987caa1a3fa3c3b2a21ed3d51f0bfa5852825e663e67b0` | Image for `clamav`. Stateless (signature database only), so tracking upstream `latest` and re-pinning the digest here is fine. |
 | `COLLABORA_IMAGE` | `collabora/code:26.04.5.1.1@sha256:bb8f3c9c5c9016045f25fccb5f0649be94469ebc7c7cc379f3576e470cccf33d` | Image for `collabora` (with `enable_collabora`). Stateless; tracking upstream `latest` is fine. |
-| `WHITEBOARD_IMAGE` | `ghcr.io/nextcloud-releases/whiteboard:v2.0.0@sha256:059596633333d009890c64858f89f133ccd973a2e0823ad960a0cc05cf8657f1` | Image for `whiteboard`. Keep this in step with the installed `whiteboard` Nextcloud app version (`occ app:list`): the v2.0.0 backend speaks a different protocol/auth handshake than v1.x and an instance whose app is already on 2.x will not work correctly against an older backend. |
+| `WHITEBOARD_IMAGE` | `ghcr.io/nextcloud-releases/whiteboard:v2.1.3@sha256:7707215ccdec3e6ec9868e6fa8ecbc60512542fac50e716848ab347d5f440d30` | Image for `whiteboard`. Keep this in step with the installed `whiteboard` Nextcloud app version (`occ app:list`): the v2.0.0 backend speaks a different protocol/auth handshake than v1.x and an instance whose app is already on 2.x will not work correctly against an older backend. |
 | `IMAGINARY_IMAGE` | `nextcloud/aio-imaginary:latest@sha256:15d3b439849a675d7b646db6796654ae238dd9c84ea089258d19c2fa69999cdf` | Image for `imaginary`. Stateless; tracking upstream `latest` is fine. |
 
 ## ClamAV tuning
@@ -789,7 +789,7 @@ Recordings land in the call starter's Talk folder (Talk's own default).
 | Key | Default | Meaning |
 |---|---|---|
 | `TALK_RECORDING_ENABLED` | `false` | Adds the `talk-recording` service and registers it with Talk. |
-| `TALK_RECORDING_IMAGE` | `ghcr.io/nextcloud-releases/aio-talk-recording:20261119_161514@sha256:b4223cfd039640ef38d3b5b63c0024f81ebfe7fab8c28d144cfe43a4309e7ad0` | Pin a digest (`docker buildx imagetools inspect ghcr.io/nextcloud-releases/aio-talk-recording:<tag>`, or the registry API). |
+| `TALK_RECORDING_IMAGE` | `ghcr.io/nextcloud-releases/aio-talk-recording:20261218_164617@sha256:7b9337e9834e3c926bd476e39d2845a2e271cd6981c86b0ad00c983bafb6ff3d` | Pin a digest (`docker buildx imagetools inspect ghcr.io/nextcloud-releases/aio-talk-recording:<tag>`, or the registry API). |
 | `TALK_RECORDING_NODE` | none, required when enabled | Pins `talk-recording` (`node.hostname == <node>`). **Must differ from `APP_NODE`**: recording CPU must not compete with Nextcloud's own node; the deploy refuses the combination. |
 | `TALK_RECORDING_SECRET` | none, required when enabled | Shared secret (vault, 32+ characters) between Nextcloud and the recording backend (`RECORDING_SECRET` on the container, `secret` in Talk's `recording_servers`). Generate with `openssl rand -base64 32`. |
 | `TALK_RECORDING_CPUS_LIMIT`, `TALK_RECORDING_CPUS_RESERVATION`, `TALK_RECORDING_MEMORY_LIMIT`, `TALK_RECORDING_MEMORY_RESERVATION` | `2.0`, `1.0`, `4G`, `1G` | Swarm resources of `talk-recording` (limits and reservations; CPUs as a decimal string, memory as a Docker size such as `4G`). The recorder encodes with software ffmpeg, so the CPU limit sets the recorded frame rate: on an older-generation Xeon without AVX2 a 1080p recording at the default 2.0 CPUs records at about 2 fps. Raise `TALK_RECORDING_CPUS_LIMIT` (about 4-6 on such CPUs) on a `TALK_RECORDING_NODE` that has the cores. |

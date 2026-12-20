@@ -92,5 +92,5 @@ def test_header_comment_does_not_swallow_the_tls_key(svc, trim_blocks):
 def test_pinned_traefik_knows_every_default_name(svc):
     # The image the role ships must be new enough for the names it writes.
     tpl = (V1 / "ansible" / "core" / svc / "src" / "config" / svc / f"{svc}.yml.j2").read_text()
-    assert "traefik:v3.7.19@" in tpl
+    assert "traefik:v3.7.23@" in tpl
     assert set(DEFAULT_CURVES) <= TRAEFIK_CURVE_NAMES_V3_7_10

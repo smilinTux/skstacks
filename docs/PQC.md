@@ -54,7 +54,7 @@ skfence:
 
 **Traefik version:** every name must be one the running Traefik knows, or Traefik rejects the
 whole TLS option. `X25519MLKEM768` needs Traefik v3.5 or newer; `SecP256r1MLKEM768` and
-`SecP384r1MLKEM1024` need v3.7.10 or newer. The framework pins v3.7.19. An instance that
+`SecP384r1MLKEM1024` need v3.7.10 or newer. The framework pins v3.7.23. An instance that
 overrides `TRAEFIK_IMAGE` with an older Traefik must set `TLS_CURVE_PREFERENCES: []`.
 
 ## Verify it (the self-report)
@@ -126,10 +126,10 @@ Every Postgres server the framework runs, with the client stack checked against 
 | Role | Default server image | Server TLS library | Data mount | Major guard | DB TLS knob | Client TLS stack | Status |
 |---|---|---|---|---|---|---|---|
 | skpods | `postgres:18.7-alpine` | OpenSSL 3.5.9 | follows the image major | yes, before any file is rendered | `skpods.DB_TLS` | Nextcloud (Debian, OpenSSL 3.5); `pgdump` alpine, OpenSSL 3.5.9 | on 18 (moved from 17.7, [runbook](../v1/ansible/optional/skpods/README.md#upgrading-postgres-to-18)) |
-| skgit | `postgres:18.6` (Debian 13) | OpenSSL 3.5.7 | follows the image major | yes | none | Forgejo 17.0.2, Go 1.26.11 `crypto/tls` | on 18 |
+| skgit | `postgres:18.6` (Debian 13) | OpenSSL 3.5.7 | follows the image major | yes | none | Forgejo 17.0.4, Go 1.26.12 `crypto/tls` | on 18 |
 | skmesh | `postgres:18.7-alpine` | OpenSSL 3.5.9 | follows the image major | yes | none (`sslmode=disable`) | NetBird management 0.83.2, Go 1.26.10 | on 18 |
 | sksso | `postgres:18.6` (Debian 13) | OpenSSL 3.5.7 | follows the image major | yes | none | Authentik (psycopg and libpq; the image is instance-pinned, not checked) | on 18 |
-| skorch | `pgvector/pgvector:pg18` (Debian 12) | **OpenSSL 3.0.22: cannot offer the hybrid** | follows the image major | yes | none | n8n 2.49.5, Node 26.13, OpenSSL 3.5.9 | on 18; the hybrid needs the `-trixie` variant (same major, but a glibc change, so reindex) |
+| skorch | `pgvector/pgvector:pg18` (Debian 12) | **OpenSSL 3.0.22: cannot offer the hybrid** | follows the image major | yes | none | n8n 2.50.16, Node 26.15, OpenSSL 3.5.10 | on 18; the hybrid needs the `-trixie` variant (same major, but a glibc change, so reindex) |
 | skflow | `postgres:18.7-alpine` | OpenSSL 3.5.9 | follows the image major | yes, before any file is rendered | none (`sslmode=disable`) | Windmill 1.882.0 links OpenSSL 3.5.7 (also ships rustls; which one its Postgres driver uses is not checked) | on 18 (moved from 17.12, [runbook](../v1/ansible/optional/skflow/README.md#upgrading-postgres-to-18)) |
 | skbom | `postgres:18.7-alpine` | OpenSSL 3.5.9 | follows the image major | yes, before any file is rendered | none | Dependency-Track 4.14.7, Temurin JRE 25.0.5: JSSE offers X25519MLKEM768 first (handshake against a hybrid-only Postgres checked) | on 18 (moved from 17.12, [runbook](../v1/ansible/optional/skbom/README.md#upgrading-postgres-to-18)) |
 | skai | `pgvector/pgvector:0.8.7-pg18-trixie` (Debian 13) | OpenSSL 3.5.7 | follows the image major (`PGDATA` left to the image on 18) | yes, before any file is rendered | none | Open WebUI v0.13.4 (psycopg and libpq, not checked) | on 18 (moved from `0.8.7-pg17-bookworm`, [runbook](../v1/ansible/optional/skai/README.md#upgrading-postgres-to-18)) |

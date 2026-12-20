@@ -49,15 +49,15 @@
     env: staging
     service_name: skaegis
     service_type: optional
-    # Wazuh 4.14.10 (upstream release 2026-11-05, current stable 4.x),
+    # Wazuh 4.14.11 (upstream release 2026-11-25, current stable 4.x),
     # multi-arch amd64/arm64, pinned by the manifest-LIST digest (checked with
     # `docker buildx imagetools inspect`). The compose template writes the same
     # literals so v1/scripts/list_images.py sees the pins;
     # test_skaegis_render.py keeps the two equal.
-    ska_default_indexer_image: "wazuh/wazuh-indexer:4.14.10@sha256:e56f85ed9e79f113c0f2d2a7965171cd8e063262ec88e110086acdb1f69f2240"
-    ska_default_manager_image: "wazuh/wazuh-manager:4.14.10@sha256:dcda4869e2f792e92f03bce93f85b4bdf103756ea61cfca8ba9f3eabeb05365b"
-    ska_default_dashboard_image: "wazuh/wazuh-dashboard:4.14.10@sha256:0eebab19802342b841a258f56d6fa0fb085cdae08ab5eb2e45f9455c906d719a"
-    # The upstream certificate tool image wazuh-docker 4.14.10 itself uses.
+    ska_default_indexer_image: "wazuh/wazuh-indexer:4.14.11@sha256:d7ebaad728e966403060912bc015a2618e152ac0459b66e8cc91db9ef06eeaea"
+    ska_default_manager_image: "wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2"
+    ska_default_dashboard_image: "wazuh/wazuh-dashboard:4.14.11@sha256:af5d20412a212fe26cabce3e25325ed374d878c5a394524870709697d437d3b4"
+    # The upstream certificate tool image wazuh-docker 4.14.11 itself uses.
     ska_default_certs_image: "wazuh/wazuh-certs-generator:0.0.5@sha256:1be9f9abfb6a37ac7bd3d6d707e1b43589c2b81b23c01a46992e93832795abf9"
   pre_tasks:
     - name: Select vault file based on domain and cluster

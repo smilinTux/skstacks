@@ -1,6 +1,6 @@
 # skaegis
 
-**Deploys continuous CVE detection on the swarm: an unmodified upstream [Wazuh](https://github.com/wazuh/wazuh-docker) 4.14.10 stack (GPL-2.0) of indexer, manager, dashboard and a backup sidecar, every image pinned by digest, with an OpenID login against sksso.** skaegis is the Detect step of the suite: Defend (sksec), Detect (skaegis), Remediate ([skpatch](../../../../docs/skpatch-program.md)). **Maturity tier:** T0, Classical (standard TLS and the upstream product's own security plugin; no hybrid-KEM or post-quantum claim). **Version phase:** framework `v1` tree (this repo's [Versions table](../../../../README.md#versions): "Published, one service at a time").
+**Deploys continuous CVE detection on the swarm: an unmodified upstream [Wazuh](https://github.com/wazuh/wazuh-docker) 4.14.11 stack (GPL-2.0) of indexer, manager, dashboard and a backup sidecar, every image pinned by digest, with an OpenID login against sksso.** skaegis is the Detect step of the suite: Defend (sksec), Detect (skaegis), Remediate ([skpatch](../../../../docs/skpatch-program.md)). **Maturity tier:** T0, Classical (standard TLS and the upstream product's own security plugin; no hybrid-KEM or post-quantum claim). **Version phase:** framework `v1` tree (this repo's [Versions table](../../../../README.md#versions): "Published, one service at a time").
 
 Opt-in: nothing renders or changes for an instance that never runs
 `deploy_skaegis-<env>.yml`.
@@ -15,7 +15,7 @@ Opt-in: nothing renders or changes for an instance that never runs
 
 ## What is deployed
 
-| Service | Image (Wazuh 4.14.10, pinned by manifest-list digest) | Role | Reachable from |
+| Service | Image (Wazuh 4.14.11, pinned by manifest-list digest) | Role | Reachable from |
 |---|---|---|---|
 | `indexer` | `wazuh/wazuh-indexer` | OpenSearch: stores inventory, alerts and CVE findings; validates OIDC tokens | `skaegis-<env>` network only |
 | `manager` | `wazuh/wazuh-manager` | Agent enrolment (1515), agent events (1514), vulnerability detector, API (55000, internal) | agents on 1514/1515 (published); services on `skaegis-<env>` |
@@ -81,7 +81,7 @@ Every other key is optional. Defaults are the playbook's own.
 | `CLUSTERNAME`, `DOMAIN` | inventory `cluster_name`, `domain` | Base domain: `<cluster>.<domain>`. |
 | `CLOUDFLARED` | `false` | When true the base domain is `DOMAIN` alone (no cluster label). |
 | `HOSTNAME` | `skaegis[-<env>].<base domain>` | Public host name of the dashboard. |
-| `INDEXER_IMAGE`, `MANAGER_IMAGE`, `DASHBOARD_IMAGE` | Wazuh 4.14.10 digests | Override only with another `@sha256:` pinned reference. A floating tag is refused. |
+| `INDEXER_IMAGE`, `MANAGER_IMAGE`, `DASHBOARD_IMAGE` | Wazuh 4.14.11 digests | Override only with another `@sha256:` pinned reference. A floating tag is refused. |
 | `CERTS_GENERATOR_IMAGE` | `wazuh/wazuh-certs-generator:0.0.5` by digest | The certificate tool. Must be digest-pinned. |
 | `CERT_TOOL_VERSION` | `4.14` | Passed to the generator as `CERT_TOOL_VERSION`. |
 | `DATA_NODE` | empty | Hostname of the node holding local data. Required when any data path is outside `/var/data`. Also pins the indexer, manager and backup to that node and sets `vm.max_map_count` there. |
@@ -103,7 +103,7 @@ Every other key is optional. Defaults are the playbook's own.
 | `AGENT_PUBLISH_MODE` | `ingress` | `ingress` or `host`. |
 | `AGENT_PORT`, `ENROLMENT_PORT` | `1514`, `1515` | Published ports (the container side is fixed at 1514 and 1515). |
 | `AGENT_MANAGER_ADDRESS` | none | Address of a swarm node the agents reach on the two ports. Required by the agent playbook, never a public edge. Not read by the deploy. |
-| `AGENT_VERSION` | `4.14.10-1` | Pinned Linux agent package version (`4.x.y-n`). Keep it equal to the manager's version. |
+| `AGENT_VERSION` | `4.14.11-1` | Pinned Linux agent package version (`4.x.y-n`). Keep it equal to the manager's version. |
 | `AGENT_GROUP` | `default` | Default Wazuh agent group for enrolment (a per-host `skaegis_agent_group` wins). |
 | `OIDC_CLIENT_ID` | `skaegis` (`skaegis-<env>` outside prod) | Must equal sksso's provider client id. |
 | `OIDC_SCOPE` | `openid profile email groups` | Requested scopes. |

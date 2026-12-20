@@ -32,10 +32,10 @@ param(
     [string]$AgentName = $env:COMPUTERNAME,
     [int]$AgentPort = 1514,
     [int]$EnrolmentPort = 1515,
-    # Keep these two in step with the skaegis manager images (4.14.10) and
+    # Keep these two in step with the skaegis manager images (4.14.11) and
     # the Linux AGENT_VERSION default. The hash is of the published MSI.
-    [string]$Version = '4.14.10-1',
-    [string]$Sha256 = '446bd5434a463f64c498f31240caabbb654091ea461131a31e71821a0261e823',
+    [string]$Version = '4.14.11-1',
+    [string]$Sha256 = '6927d6579a87c8ad2de09dec99bfbfb233271260bc670fba6199555313ebbb4b',
     [switch]$Remove
 )
 

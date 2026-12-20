@@ -108,6 +108,49 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. Starter estates only (`sk-estate`); no role, play or template changes
   beyond the skapp probe above.
 
+### Image bumps for application-level CVEs (Go, Node, Python, Java and .NET libraries)
+
+- skpatch (Copacetic) only patches OS packages, so HIGH and CRITICAL CVEs in the libraries inside an
+  image need an upstream release. A Trivy library scan (`--scanners vuln --pkg-types library`, fixed
+  CVEs only) of every v1 template image found these defaults fixable by a patch, minor or same-tag
+  rebuild. Each new pin was scanned before adoption. No major version changes.
+  - skaegis: Wazuh dashboard, indexer and manager `4.14.10` -> `4.14.11` (all three move together; the
+    upstream wazuh-docker configs are unchanged between the two). The agent version that must match the
+    manager moves with them: `AGENT_VERSION` default `4.14.11-1`, and the Windows installer's pinned MSI
+    version and SHA-256.
+  - skhub: Talk recording `20261119_161514` -> `20261218_164617`, whiteboard `v2.1.2` -> `v2.1.3`,
+    Collabora `26.04.6.1.1` -> `26.04.7.1.1`. The Talk HPB image is not moved: the newer `aio-talk`
+    build stops giving Janus a TURN server and needs its own change.
+  - skorch: n8n `2.49.5` -> `2.50.16`.
+  - skpeek: SearXNG digest moved to the `2026.12.19-d32e8c0b9` build.
+  - skfetch: Prowlarr and Radarr rebuilt digests (ASP.NET Core runtime).
+  - skfence, skfenceha: Traefik `v3.7.19` -> `v3.7.23` (same minor).
+  - skdoor: cloudflared `2026.11.2` -> `2026.12.2`.
+  - skgit: Forgejo `17.0.2` -> `17.0.4`; runner sidecars `docker:29.10.0-dind`/`-cli` -> `29.10.2`.
+  - skmon: VictoriaMetrics and vmalert (and the vmalert-tool pin) `v1.155.0` -> `v1.157.0`,
+    Pyroscope `2.4.3` -> `2.4.5` (both meet the role's 14-day pin age rule). vmalert v1.156.0 to
+    v1.157.0 use far more memory on recording rules (fixed in v1.158.0); skmon ships none, see the
+    skmon README if you add your own.
+  - skport: Portainer CE `2.45.4` -> `2.45.6`. skreg: registry `3.1.2` -> `3.1.4`.
+    skform: OpenTofu `1.13.9` -> `1.13.12`. sksec-web: crowdsec-web-ui `2026.11.12` -> `2026.12.11`.
+- The bumped images run their unpatched upstream OS packages until the next skpatch override PR
+  (`v1/ansible/shared/vars/skpatch_patched_images.yml`) maps them to patched builds.
+- **Instance action**: none for instances that use the defaults; the next deploy of each role pulls
+  the new image. An instance that overrides one of these image knobs keeps its own pin. Back up skorch
+  and skaegis data before their deploy as usual (n8n and Wazuh may run their own schema updates on
+  start). skhub: update the Nextcloud `whiteboard` app to 2.1.3 together with the websocket server
+  image (upstream upgrade note; with the 2.1.2 app, boards and recordings work as in 2.1.2). skaegis:
+  Linux agents move to `4.14.11-1` when `provision_skaegis_agents.yml` runs again after the manager
+  deploy; Windows agents move only when `install-wazuh-agent.ps1` is run again through skrac (SOP
+  "Windows agents").
+- **After deploy, check**:
+  - skgit: Forgejo 17.0.4 creates a user's SSH keys only with basic auth, not with a `write:user`
+    token, and 17.0.3 and later refuse `ssh-dss` keys.
+  - skdoor: on the first deploy, the cloudflared 2026.12 tunnel connects with `--token-file`.
+  - skport: the Portainer console WebSocket opens once (Origin check since 2.45.5).
+  - skfence, skfenceha: Traefik 3.7.21 and later log one post-quantum warning per TLS option on
+    reload; this is expected.
+
 ### skhub: make Nextcloud and cron memory limits configurable
 
 - The Nextcloud and cron service memory limits and reservations can now be set

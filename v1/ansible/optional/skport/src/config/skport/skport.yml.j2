@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   portainer:
-    image: portainer/portainer-ce:{{ skport.portainer_version | default('2.45.4@sha256:18616fff2998f8ca0e8ebe7f028658ae1682859cf43f212f81a849c1093ad639') }}
+    image: portainer/portainer-ce:{{ skport.portainer_version | default('2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f') }}
     # Portainer takes its Docker endpoint from -H (not from DOCKER_HOST), and only
     # when no environment is registered yet. See README.md "Security".
     command: ["-H", "tcp://socket-proxy:2375"]

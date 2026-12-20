@@ -93,7 +93,7 @@ does not run this playbook is unaffected.
 | `PUBLIC_ADDRESS_V4` / `PUBLIC_ADDRESS_V6` | string | `""` | Target of `public` and `sso` records in `dns` mode. |
 | `DNS_PROXIED` | bool | `false` | `dns` mode: proxy `public` and `sso` records through Cloudflare. |
 | `ADOPT_DNS` | bool | `false` | Allow taking over records skdoor did not create (see [DNS ownership](#dns-records-and-ownership)). |
-| `CLOUDFLARED_IMAGE` | string | `cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8...` | Pinned multi-arch image (amd64, arm64). Must be a tag that is not `latest`, or a digest. |
+| `CLOUDFLARED_IMAGE` | string | `cloudflare/cloudflared:2026.12.2@sha256:1984c699...` | Pinned multi-arch image (amd64, arm64). Must be a tag that is not `latest`, or a digest. |
 | `REPLICAS` | int | `1` | Connector replicas. |
 | `PLACEMENT_CONSTRAINTS` | list | `["node.role == manager"]` | Where the connector runs. |
 | `STATE` | `present`, `absent` | `present` | `absent` tears down. `-e skdoor_state=absent` does the same for one run. |

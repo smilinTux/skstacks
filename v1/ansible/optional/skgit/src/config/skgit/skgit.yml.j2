@@ -9,7 +9,7 @@ networks:
 
 services:
   forgejo:
-    image: {{ skgit.FORGEJO_IMAGE | default('code.forgejo.org/forgejo/forgejo') }}:{{ skgit.FORGEJO_VERSION | default('17.0.2') }}
+    image: {{ skgit.FORGEJO_IMAGE | default('code.forgejo.org/forgejo/forgejo') }}:{{ skgit.FORGEJO_VERSION | default('17.0.4') }}
     user: "1000:1000"
     working_dir: /data
     entrypoint: /usr/local/bin/forgejo

@@ -55,12 +55,12 @@ password/inventory) for the other environments.
 skport:
   CLUSTERNAME: "cluster1"
   DOMAIN: "example.com"
-  portainer_version: "2.45.4"   # exact Portainer CE LTS release (may carry @sha256:...); never a moving tag
+  portainer_version: "2.45.6"   # exact Portainer CE LTS release (may carry @sha256:...); never a moving tag
   TZ: "America/New_York"
   TRAEFIK_MIDDLEWARES: ""       # optional, router middleware chain (default default-no-crowdsec@file)
 ```
 
-`portainer_version` defaults to `2.45.4@sha256:18616fff...` (Portainer CE, the tag pinned to its multi-arch index digest; bump deliberately), the
+`portainer_version` defaults to `2.45.6@sha256:5f54937b...` (Portainer CE, the tag pinned to its multi-arch index digest; bump deliberately), the
 tag, so a fresh deploy never pulls a moving `:latest` image.
 
 ## Upgrading an existing install

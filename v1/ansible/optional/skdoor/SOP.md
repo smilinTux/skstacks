@@ -135,4 +135,4 @@ Record file `/var/data/config/skdoor-<env>/cloudflare-record.json` (0600):
 New in the starter estate work (Unreleased). Tested by unit and render tests; the live
 checks (connector up against a real tunnel, origin wiring, `ClientAddr` in the door
 subnet) run in the starter estate lab pass before the role is called production ready.
-Image: `cloudflare/cloudflared:2026.11.2` by digest.
+Image: `cloudflare/cloudflared:2026.12.2` by digest.
