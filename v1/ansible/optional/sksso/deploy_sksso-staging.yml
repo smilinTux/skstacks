@@ -216,7 +216,7 @@
         fail_msg: >-
           sksso.SERVER_BACKEND_TRANSPORT must be empty (the default) or a Traefik
           serversTransport name such as backend-selfsigned (read as
-          backend-selfsigned@file), got {{ sksso.SERVER_BACKEND_TRANSPORT }}.
+          backend-selfsigned@file), got {{ sksso.SERVER_BACKEND_TRANSPORT | default('') }}.
 
     - name: Fail closed on an invalid sksso.SSO_LABEL
       assert:

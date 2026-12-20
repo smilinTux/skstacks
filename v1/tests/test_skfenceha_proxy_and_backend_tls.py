@@ -379,10 +379,11 @@ def test_sksso_refuses_https_without_transport_behind_a_verifying_edge(tmp_path,
 
 
 @needs_ansible
-@pytest.mark.parametrize("value,ok", [("", True), ("backend-selfsigned", True), ("backend-selfsigned@file", True),
+@pytest.mark.parametrize("value,ok", [(None, True), ("", True), ("backend-selfsigned", True), ("backend-selfsigned@file", True),
                                       ("Backend Selfsigned", False), ("a@b@c", False)])
 def test_sksso_transport_value_check(tmp_path, value, ok):
     play = _play(SKSSO / "deploy_sksso-prod.yml")
     (task,) = [t for t in play["pre_tasks"] if t.get("name") == "Fail closed on an invalid sksso.SERVER_BACKEND_TRANSPORT"]
-    proc = _run(tmp_path, [task], {"sksso": {"SERVER_BACKEND_TRANSPORT": value}})
+    # None: the knob unset (ansible-core 2.21 resolves fail_msg even when the assert passes)
+    proc = _run(tmp_path, [task], {"sksso": {} if value is None else {"SERVER_BACKEND_TRANSPORT": value}})
     assert (proc.returncode == 0) is ok, proc.stdout
