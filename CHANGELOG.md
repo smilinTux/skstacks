@@ -5,6 +5,70 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skfenceha: no docker provider by default, so the Traefik socket proxy drops CONTAINERS and EVENTS (security; the default changes)
+
+- skfenceha's workers ran Traefik's docker provider beside the swarm provider, so `socket-proxy` allowed
+  `CONTAINERS` and `EVENTS`. In this proxy image `CONTAINERS` opens every GET under `/containers`: env, logs,
+  files (`/archive`) and whole filesystems (`/export`) of every container on a manager, for anything on
+  `cloud-socket-proxy-<env>`. Nothing in the framework routes through the docker provider (every role uses
+  swarm deploy labels), and on HA it was never reliable (the proxy name spans managers).
+- New knob `skfenceha.WORKER_DOCKER_PROVIDER_ENABLED`, default `false`, beside the existing
+  `ACME_DOCKER_PROVIDER_ENABLED` (default `false`). The worker static file renders the docker provider only with
+  the knob on (then byte-identical to before). The proxy turns `CONTAINERS` and `EVENTS` on only while either
+  knob is true, derived in the stack template from the same two knobs, so the proxy and the providers cannot
+  drift. Otherwise the proxy carries skfence's set: `POST` 0, `EVENTS` 0, GET on `SERVICES`, `TASKS`,
+  `NETWORKS`, `NODES`, with `VERSION` and `PING` on (the swarm provider calls `/version` every poll). Both knobs
+  must be true or false; anything else fails the play. `ACME_DOCKER_PROVIDER_ENABLED` now reads a string
+  `"false"` or `"no"` as false (it was truthy before).
+- Still readable to anything on the proxy network: `SERVICES` is a path prefix, so full service specs
+  (`ContainerSpec.Env` included) and `/services/<id>/logs` stay readable, and `TASKS` serves task specs. The
+  swarm provider needs the service list, so this image cannot narrow it further (README, "Docker socket proxy").
+- `providers.swarm.network` is unchanged (still the socket-proxy network); moving it is a later option.
+- **Instance action for skfenceha estates**: before deploying, check read-only that nothing uses the docker
+  provider: in the Traefik API of a worker (`/api/http/routers`, `/api/tcp/routers`) no router name ends in
+  `@docker`, and on each manager no container with Traefik labels lacks the `com.docker.swarm.service.id` label
+  (`docker ps --filter label=traefik.enable=true --format '{{.Names}} {{.Label "com.docker.swarm.service.id"}}'`).
+  An estate that needs the docker provider sets `WORKER_DOCKER_PROVIDER_ENABLED: true` (and keeps
+  `ACME_DOCKER_PROVIDER_ENABLED` as it was). The deploy restarts the workers one by one, then the proxy.
+  **Rollback**: set the knob(s) to `true` and redeploy skfenceha. skfence (single node) is unchanged.
+
+### skfence, skfenceha, sksso: named backend transports and a staged backend TLS verify switch (no change by default)
+
+- New knob `skfenceha.BACKEND_TLS_VERIFY`: `skip` (default) renders today's global
+  `serversTransport.insecureSkipVerify: true` byte-identical in both static files (ACME master and worker);
+  `verify` drops it and keeps the forwarding timeouts. Any other value fails the play. The play prints a
+  warning on every deploy while it is `skip`; it does not stop the deploy.
+- Both edges now render named transports into `dynamic/services.yml`: `backend-selfsigned@file` (scoped
+  `insecureSkipVerify`) and `backend-ca-<name>@file` from the new map
+  `skfenceha.BACKEND_TRANSPORTS` / `skfence.BACKEND_TRANSPORTS` (`{<name>: {ca_file, server_name}}`; the play
+  copies each CA file next to the config and mounts the directory read-only at `/etc/traefik/backend-ca/`, the
+  mount only when the map is set). Every named transport carries the same `forwardingTimeouts` as the default
+  transport (`WORKER_FORWARDING_TIMEOUTS` / `FORWARDING_TIMEOUTS` or the defaults); a named transport does not
+  inherit them. Unused transports change nothing.
+- New knob `sksso.SERVER_BACKEND_TRANSPORT` (default empty: no label, the stack is byte-identical). Set, it adds
+  `loadbalancer.serverstransport=<name>@file` to the Authentik server service (for example
+  `backend-selfsigned` with `SERVER_BACKEND_SCHEME: https`). The sksso play refuses `https` with no transport
+  when it can read the skfenceha edge's rendered worker static file and that file verifies.
+- skfence never had the global skip, so sksso with `SERVER_BACKEND_SCHEME: https` behind skfence needs
+  `SERVER_BACKEND_TRANSPORT: backend-selfsigned` (reasoned from the config, not lab-tested).
+- **Instance action**: none. To move an estate to `verify`, follow the staged steps in the skfenceha README,
+  "Backend TLS": pre-check the https services in the Traefik API, deploy the edge (still `skip`), give sksso its
+  transport, then flip to `verify`.
+
+### skfence, skfenceha: error-pages debug panel follow-ups (only with `ERROR_PAGES_DEBUG: on`)
+
+- The server filled its template with chained replacements, request fields first, so a User-Agent of
+  `{{ debug_json }}` expanded later placeholders (a page many times its size). It now fills every placeholder
+  in one pass; request values are never expanded.
+- With the panel on, the error-pages Docker proxy no longer allows `SERVICES` (a path prefix that also served
+  every service's full spec, env included, and `/services/<id>/logs`); the panel no longer lists services or
+  stacks. It reads `NODES` and `NETWORKS` only.
+- The `Server` header is now `error-pages` instead of `BaseHTTP/0.6 Python/3.x`.
+- **Instance action**: none. Note for any error-pages change: do not run
+  `docker service rollback <stack>-<env>_error-pages` after a deploy, it restores the previous service spec,
+  which can be the old debug panel (image, `ERROR_PAGES_DEBUG=on`, `SOCKET_PROXY_URL`). Redeploy the previous
+  framework pin or knob value instead.
+
 ### skfence, skfenceha: error pages no longer expose swarm inventory (security fix; the default changes)
 
 - **Security fix.** The error-pages service rendered a debug panel, hidden by CSS only, into every error

@@ -119,6 +119,27 @@ skfence:
   ERROR_PAGES_DEBUG: off   # off | on
 ```
 
+**Backend transports (`BACKEND_TRANSPORTS`)**: skfence has no global
+`insecureSkipVerify`, so Traefik already verifies every HTTPS backend that has no transport
+of its own. That includes sksso with `SERVER_BACKEND_SCHEME: https` (Authentik's own
+self-signed certificate on 9443), which needs a named transport here. skfence renders the
+same named transports as skfenceha into `dynamic/services.yml`: `backend-selfsigned@file`
+(skips verification for one backend) and one `backend-ca-<name>@file` per
+`BACKEND_TRANSPORTS` entry (verifies against `ca_file`, absolute or relative to the
+inventory directory, copied to `backend-ca/<name>.pem` and mounted read-only at
+`/etc/traefik/backend-ca/`, and `server_name`). Each carries the same `forwardingTimeouts`
+as the default transport (`FORWARDING_TIMEOUTS` or the defaults). A service opts in with
+the label `traefik.http.services.<svc>.loadbalancer.serverstransport=<name>@file` (sksso:
+`SERVER_BACKEND_TRANSPORT: backend-selfsigned`). See the skfenceha README, "Backend TLS".
+
+```yaml
+skfence:
+  BACKEND_TRANSPORTS:        # optional
+    pve:
+      ca_file: traefik/pve-root-ca.crt
+      server_name: pve.example.com
+```
+
 **Deploy**:
 
 ```bash
