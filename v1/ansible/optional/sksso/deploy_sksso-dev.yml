@@ -502,16 +502,6 @@
       tags:
         - compose
 
-    # The SSO machine router (sksso-server-api) gets the CrowdSec bouncer through the
-    # default chains. Two settings replace that chain and can leave it out:
-    # sksso.API_MIDDLEWARES and a router_middlewares with no default chain in it (or none
-    # at all, which renders no -api router). The bouncer is not forced (a middleware the
-    # edge does not define disables the router), so say so instead. Vaults are per role,
-    # so CrowdSec state is read from what the edge rendered
-    # (<config root>/skfence-<env> or skfenceha-<env>/dynamic/middlewares.yml): CrowdSec is
-    # on when its default-no-error-pages chain holds crowdsec-bouncer@file. These tasks only
-    # read: they never fail the play (also under --check, or when a file is missing or not
-    # parseable), change nothing, and print nothing unless the warning applies.
     # An https Authentik backend (sksso.SERVER_BACKEND_SCHEME: https) has its own
     # self-signed certificate. Behind a skfenceha edge with
     # skfenceha.BACKEND_TLS_VERIFY: verify, it needs sksso.SERVER_BACKEND_TRANSPORT
@@ -548,6 +538,54 @@
       tags:
         - compose
 
+    # A serverstransport label naming a transport the edge does not define breaks the
+    # server service (Traefik: servers transport not found), for example when sksso is
+    # deployed before an edge that has the named transports. Read the edge's rendered
+    # dynamic/services.yml (<config root>/skfence-<env> or skfenceha-<env>) and refuse
+    # an @file transport that no readable edge file defines under http serversTransports.
+    # No readable edge file (another node, --check on a first deploy): no refusal.
+    - name: Read the edge's rendered services for the backend transport check
+      slurp:
+        src: "{{ sksso_edge_config_root }}/{{ item }}-{{ env }}/dynamic/services.yml"
+      loop:
+        - skfence
+        - skfenceha
+      register: sksso_edge_services_slurp
+      failed_when: false
+      changed_when: false
+      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    - name: Refuse a backend transport the edge does not define
+      vars:
+        _transport: "{{ sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | regex_replace('@file$', '') }}"
+        _edge_files: "{{ sksso_edge_services_slurp.results | default([]) | selectattr('content', 'defined') | map(attribute='content') | map('b64decode') | list }}"
+        _defined_in: >-
+          {% set ns = namespace(n=0) %}{% for f in _edge_files %}{% set h = f | regex_search('(?ms)^http:\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% set t = h | regex_search('(?ms)^  serversTransports:\n.*?(?=^  [^\s#]|\Z)') | default('', true) %}{% if t is search('(?m)^    ' ~ (_transport | regex_escape) ~ ':\s*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}{{ ns.n }}
+      assert:
+        that:
+          - (_edge_files | length == 0) or (_defined_in | int > 0)
+        fail_msg: >-
+          sksso.SERVER_BACKEND_TRANSPORT names {{ _transport }}@file, but the edge's rendered
+          dynamic/services.yml does not define it, so Traefik would drop the SSO server
+          service. Deploy the edge (skfence or skfenceha) at this framework release first,
+          or list the transport in the edge's BACKEND_TRANSPORTS (backend-ca-<name>).
+      when:
+        - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    # The SSO machine router (sksso-server-api) gets the CrowdSec bouncer through the
+    # default chains. Two settings replace that chain and can leave it out:
+    # sksso.API_MIDDLEWARES and a router_middlewares with no default chain in it (or none
+    # at all, which renders no -api router). The bouncer is not forced (a middleware the
+    # edge does not define disables the router), so say so instead. Vaults are per role,
+    # so CrowdSec state is read from what the edge rendered
+    # (<config root>/skfence-<env> or skfenceha-<env>/dynamic/middlewares.yml): CrowdSec is
+    # on when its default-no-error-pages chain holds crowdsec-bouncer@file. These tasks only
+    # read: they never fail the play (also under --check, or when a file is missing or not
+    # parseable), change nothing, and print nothing unless the warning applies.
     - name: Read the rendered {{ app }} compose file for the CrowdSec check
       slurp:
         src: "{{ sksso_compose_file }}"

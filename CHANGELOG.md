@@ -47,23 +47,26 @@ Each entry says what an instance must do, if anything.
   inherit them. Unused transports change nothing.
 - New knob `sksso.SERVER_BACKEND_TRANSPORT` (default empty: no label, the stack is byte-identical). Set, it adds
   `loadbalancer.serverstransport=<name>@file` to the Authentik server service (for example
-  `backend-selfsigned` with `SERVER_BACKEND_SCHEME: https`). The sksso play refuses `https` with no transport
-  when it can read the skfenceha edge's rendered worker static file and that file verifies.
+  `backend-selfsigned` with `SERVER_BACKEND_SCHEME: https`). Both orders are guarded, from what the other
+  role rendered on the node the play runs on: the sksso play refuses `https` with no transport when the
+  skfenceha worker static file verifies, and refuses a transport that the edge's rendered `services.yml` does
+  not define (sksso deployed before the edge); the skfenceha play refuses `verify` while the rendered sksso
+  stack reaches Authentik over `https` with no transport label.
 - skfence never had the global skip, so sksso with `SERVER_BACKEND_SCHEME: https` behind skfence needs
   `SERVER_BACKEND_TRANSPORT: backend-selfsigned` (reasoned from the config, not lab-tested).
 - **Instance action**: none. To move an estate to `verify`, follow the staged steps in the skfenceha README,
   "Backend TLS": pre-check the https services in the Traefik API, deploy the edge (still `skip`), give sksso its
   transport, then flip to `verify`.
 
-### skfence, skfenceha: error-pages debug panel follow-ups (only with `ERROR_PAGES_DEBUG: on`)
+### skfence, skfenceha: error-pages follow-ups (one-pass page fill, generic Server header, narrower debug proxy)
 
-- The server filled its template with chained replacements, request fields first, so a User-Agent of
-  `{{ debug_json }}` expanded later placeholders (a page many times its size). It now fills every placeholder
-  in one pass; request values are never expanded.
+- The server filled its template with chained replacements, request fields first, so with
+  `ERROR_PAGES_DEBUG: on` a User-Agent of `{{ debug_json }}` expanded later placeholders (a page many times its
+  size). It now fills every placeholder in one pass, panel on or off; request values are never expanded.
 - With the panel on, the error-pages Docker proxy no longer allows `SERVICES` (a path prefix that also served
   every service's full spec, env included, and `/services/<id>/logs`); the panel no longer lists services or
   stacks. It reads `NODES` and `NETWORKS` only.
-- The `Server` header is now `error-pages` instead of `BaseHTTP/0.6 Python/3.x`.
+- The `Server` header is now `error-pages` instead of `BaseHTTP/0.6 Python/3.x`, on every response.
 - **Instance action**: none. Note for any error-pages change: do not run
   `docker service rollback <stack>-<env>_error-pages` after a deploy, it restores the previous service spec,
   which can be the old debug panel (image, `ERROR_PAGES_DEBUG=on`, `SOCKET_PROXY_URL`). Redeploy the previous

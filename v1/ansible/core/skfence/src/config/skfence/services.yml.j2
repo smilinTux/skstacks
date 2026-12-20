@@ -13,7 +13,8 @@ http:
         servers:
           - url: "http://127.0.0.1:0"
 
-{# Named backend transports (skfenceha.BACKEND_TLS_VERIFY, BACKEND_TRANSPORTS).
+{# Named backend transports (skfence.BACKEND_TRANSPORTS). skfence has no global
+   insecureSkipVerify, so every HTTPS backend without one of these is verified.
    A service opts in with the label
    traefik.http.services.<svc>.loadbalancer.serverstransport=<name>@file, or
    serversTransport: <name>@file on a file-provider service.

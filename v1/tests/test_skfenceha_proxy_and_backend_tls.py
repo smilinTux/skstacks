@@ -273,6 +273,8 @@ HA_CHECKS = ["Validate the skfenceha docker provider knobs (true or false)",
              "Validate skfenceha.BACKEND_TLS_VERIFY (skip or verify)",
              "Validate skfenceha.BACKEND_TRANSPORTS (a map)",
              "Validate each skfenceha.BACKEND_TRANSPORTS entry",
+             "Read the rendered sksso stack for the backend TLS check",
+             "Refuse verify while sksso reaches Authentik over https with no transport",
              "Warn while skfenceha.BACKEND_TLS_VERIFY is skip"]
 FENCE_CHECKS = ["Validate skfence.BACKEND_TRANSPORTS (a map)", "Validate each skfence.BACKEND_TRANSPORTS entry"]
 
@@ -304,13 +306,16 @@ BAD = [{"BACKEND_TLS_VERIFY": "strict"}, {"WORKER_DOCKER_PROVIDER_ENABLED": "may
        {"BACKEND_TRANSPORTS": ["pve"]}, {"BACKEND_TRANSPORTS": {"PVE": CA["pve"]}},
        {"BACKEND_TRANSPORTS": {"pve": {"ca_file": "x.crt"}}},
        {"BACKEND_TRANSPORTS": {"pve": {"ca_file": "", "server_name": "pve.example.com"}}},
-       {"BACKEND_TRANSPORTS": {"pve": {"ca_file": "x.crt", "server_name": "pve.example.com\" x"}}}]
+       {"BACKEND_TRANSPORTS": {"pve": {"ca_file": "x.crt", "server_name": "pve.example.com\" x"}}},
+       # Go cannot verify a wildcard serverName
+       {"BACKEND_TRANSPORTS": {"pve": {"ca_file": "x.crt", "server_name": "*.example.com"}}}]
 
 
 @needs_ansible
 @pytest.mark.parametrize("knobs", GOOD, ids=[str(k) for k in GOOD])
 def test_skfenceha_checks_accept(tmp_path, knobs):
-    proc = _run(tmp_path, _checks("skfenceha", "prod"), {"skfenceha": knobs})
+    proc = _run(tmp_path, _checks("skfenceha", "prod"),
+                {"env": "prod", "skfenceha": knobs, "skfenceha_sksso_config_root": str(tmp_path / "cfg")})
     assert proc.returncode == 0, proc.stdout
     assert ("WARNING: skfenceha.BACKEND_TLS_VERIFY is skip" in proc.stdout) is (
         knobs.get("BACKEND_TLS_VERIFY") != "verify")
@@ -319,7 +324,8 @@ def test_skfenceha_checks_accept(tmp_path, knobs):
 @needs_ansible
 @pytest.mark.parametrize("knobs", BAD, ids=[str(k) for k in BAD])
 def test_skfenceha_checks_refuse(tmp_path, knobs):
-    proc = _run(tmp_path, _checks("skfenceha", "prod"), {"skfenceha": knobs})
+    proc = _run(tmp_path, _checks("skfenceha", "prod"),
+                {"env": "prod", "skfenceha": knobs, "skfenceha_sksso_config_root": str(tmp_path / "cfg")})
     assert proc.returncode != 0, proc.stdout
     assert "ERROR: skfenceha." in proc.stdout
 
@@ -387,3 +393,98 @@ def test_sksso_transport_value_check(tmp_path, value, ok):
     # None: the knob unset (ansible-core 2.21 resolves fail_msg even when the assert passes)
     proc = _run(tmp_path, [task], {"sksso": {} if value is None else {"SERVER_BACKEND_TRANSPORT": value}})
     assert (proc.returncode == 0) is ok, proc.stdout
+
+
+# ---------------------------------------------------------------- both rollout orders
+
+def _sksso_stack(tmp, env, **over):
+    d = tmp / "cfg" / f"sksso-{env}"
+    d.mkdir(parents=True)
+    (d / "sksso.yml").write_text(ep.render("sksso", env, **over))
+
+
+@needs_ansible
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("verify,sksso,ok", [
+    ("verify", {"SERVER_BACKEND_SCHEME": "https"}, False),
+    ("verify", {"SERVER_BACKEND_SCHEME": "https", "SERVER_BACKEND_TRANSPORT": "backend-selfsigned"}, True),
+    ("verify", {"SERVER_BACKEND_SCHEME": "http"}, True),
+    ("verify", {}, True),
+    ("verify", None, True),
+    ("skip", {"SERVER_BACKEND_SCHEME": "https"}, True),
+], ids=["verify-https-none", "verify-https-transport", "verify-http", "verify-default", "verify-no-sksso-file",
+        "skip-https-none"])
+def test_skfenceha_refuses_verify_while_sksso_has_no_transport(tmp_path, env, verify, sksso, ok):
+    if sksso is not None:
+        _sksso_stack(tmp_path, env, **sksso)
+    proc = _run(tmp_path, _checks("skfenceha", env),
+                {"env": env, "skfenceha": {"BACKEND_TLS_VERIFY": verify},
+                 "skfenceha_sksso_config_root": str(tmp_path / "cfg")})
+    assert (proc.returncode == 0) is ok, proc.stdout
+    if not ok:
+        assert "SERVER_BACKEND_TRANSPORT: backend-selfsigned first" in proc.stdout
+
+
+TRANSPORT_CHECKS = ["Read the edge's rendered services for the backend transport check",
+                    "Refuse a backend transport the edge does not define"]
+# What services.yml looked like before the named transports (an edge not yet at this release).
+OLD_SERVICES = """http:
+  services:
+    error-pages:
+      loadBalancer:
+        servers:
+          - url: "http://skfenceha-prod_error-pages:8080"
+
+tcp:
+  serversTransports:
+    skmail-proxy-v2:
+      proxyProtocol:
+        version: 2
+"""
+
+
+def _transport_checks(env):
+    play = _play(SKSSO / f"deploy_sksso-{env}.yml")
+    tasks = {t.get("name"): t for t in play["tasks"]}
+    order = [t.get("name") for t in play["tasks"]]
+    assert order.index("Process {{ app }} Docker Compose template") < order.index(TRANSPORT_CHECKS[0])
+    assert order.index(TRANSPORT_CHECKS[0]) < order.index(TRANSPORT_CHECKS[1]) < order.index("Deploy {{ app }} stack")
+    assert tasks[TRANSPORT_CHECKS[0]].get("failed_when") is False
+    return [tasks[n] for n in TRANSPORT_CHECKS]
+
+
+def _edge_services(tmp, env, flavour, text):
+    d = tmp / "cfg" / f"{flavour}-{env}" / "dynamic"
+    d.mkdir(parents=True)
+    (d / "services.yml").write_text(text)
+
+
+@needs_ansible
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("edge,transport,ok", [
+    ("skfenceha", "backend-selfsigned", True),
+    ("skfence", "backend-selfsigned@file", True),
+    ("skfenceha", "backend-ca-pve", False),
+    ("skfenceha-ca", "backend-ca-pve", True),
+    ("skfence-ca", "backend-ca-pve@file", True),
+    ("old", "backend-selfsigned", False),
+    ("old", "skmail-proxy-v2", False),
+    (None, "backend-selfsigned", True),
+    ("old", "", True),
+    ("old", "my-transport@internal", True),
+], ids=["ha-selfsigned", "fence-selfsigned", "ha-missing-ca", "ha-ca", "fence-ca", "old-edge", "tcp-name-only",
+        "no-edge-file", "unset", "not-file-provider"])
+def test_sksso_refuses_a_transport_the_edge_does_not_define(tmp_path, env, edge, transport, ok):
+    if edge == "old":
+        _edge_services(tmp_path, env, "skfenceha", OLD_SERVICES)
+    elif edge:
+        flavour = edge.split("-")[0]
+        knobs = {"BACKEND_TRANSPORTS": {"pve": CA["pve"]}} if edge.endswith("-ca") else {}
+        text = (ha if flavour == "skfenceha" else fence)("services.yml.j2", env, MAIL_ENTRYPOINTS=True, **knobs)
+        _edge_services(tmp_path, env, flavour, text)
+    proc = _run(tmp_path, _transport_checks(env),
+                {"app": "sksso", "env": env, "sksso": {"SERVER_BACKEND_TRANSPORT": transport},
+                 "sksso_edge_config_root": str(tmp_path / "cfg")})
+    assert (proc.returncode == 0) is ok, proc.stdout
+    if not ok:
+        assert "does not define it" in proc.stdout

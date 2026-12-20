@@ -127,7 +127,9 @@ same named transports as skfenceha into `dynamic/services.yml`: `backend-selfsig
 (skips verification for one backend) and one `backend-ca-<name>@file` per
 `BACKEND_TRANSPORTS` entry (verifies against `ca_file`, absolute or relative to the
 inventory directory, copied to `backend-ca/<name>.pem` and mounted read-only at
-`/etc/traefik/backend-ca/`, and `server_name`). Each carries the same `forwardingTimeouts`
+`/etc/traefik/backend-ca/`, and `server_name`; the first time the map is set Traefik logs a
+missing CA file error until the stack update adds the mount, harmless since nothing uses
+the transport yet). Each carries the same `forwardingTimeouts`
 as the default transport (`FORWARDING_TIMEOUTS` or the defaults). A service opts in with
 the label `traefik.http.services.<svc>.loadbalancer.serverstransport=<name>@file` (sksso:
 `SERVER_BACKEND_TRANSPORT: backend-selfsigned`). See the skfenceha README, "Backend TLS".

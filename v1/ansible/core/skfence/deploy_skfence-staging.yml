@@ -109,12 +109,12 @@
           - (item.key | string) is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z')
           - item.value is mapping
           - (item.value.ca_file | default('', true) | string | length) > 0
-          - (item.value.server_name | default('', true) | string) is match('^[A-Za-z0-9*]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z')
+          - (item.value.server_name | default('', true) | string) is match('^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z')
         fail_msg: >-
           ERROR: skfence.BACKEND_TRANSPORTS entry {{ item.key }} is invalid: the name must be
           lowercase letters, digits and hyphens (it becomes the transport backend-ca-<name>),
           ca_file a path (absolute, or relative to the inventory directory) and server_name
-          the DNS name in the backend's certificate.
+          the DNS name in the backend's certificate (not a wildcard: Go cannot verify one as serverName).
         quiet: true
       loop: "{{ (skfence.BACKEND_TRANSPORTS | default({}, true)) | dict2items }}"
       loop_control:

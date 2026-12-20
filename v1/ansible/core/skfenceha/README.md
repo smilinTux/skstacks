@@ -193,7 +193,9 @@ them into `dynamic/services.yml`:
   which a certificate rarely lists). The play copies each `ca_file` (absolute, or relative
   to the inventory directory) to `backend-ca/<name>.pem` beside the config, mounted
   read-only into both Traefik roles at `/etc/traefik/backend-ca/`. Removing an entry does
-  not delete its file.
+  not delete its file. The first time the map is set, Traefik loads the new transport from
+  the dynamic file before the stack update adds the mount, and logs an error about the
+  missing CA file until it does; harmless, because nothing uses the transport yet.
 - Every named transport carries the same `forwardingTimeouts` as the default transport
   (`WORKER_FORWARDING_TIMEOUTS` or the framework defaults): a named transport does not
   inherit them.
@@ -226,10 +228,17 @@ Moving an estate to `verify`, in this order (each step under the usual deploy ga
 4. Set `BACKEND_TLS_VERIFY: verify` and redeploy skfenceha. Check SSO, the gated apps and
    the Traefik log for `x509` errors.
 
-The sksso play refuses `SERVER_BACKEND_SCHEME: https` with no transport when it can read
-this edge's rendered worker static file and that file verifies (it reads
-`/var/data/config/skfenceha-<env>/traefik-worker.yml`, as its CrowdSec check reads the
-edge's middlewares; on a node without that file it does not check). Rollback: set
+Each play checks the other role's rendered files, on the node it runs on (as sksso's
+CrowdSec check reads the edge's middlewares; where a file is missing it does not check):
+
+- the skfenceha play refuses `verify` while `/var/data/config/sksso-<env>/sksso.yml`
+  reaches Authentik over `https` with no `serverstransport` label;
+- the sksso play refuses `SERVER_BACKEND_SCHEME: https` with no transport when
+  `/var/data/config/skfenceha-<env>/traefik-worker.yml` verifies;
+- the sksso play refuses a `SERVER_BACKEND_TRANSPORT` that the edge's rendered
+  `dynamic/services.yml` does not define (sksso deployed before the edge).
+
+Rollback: set
 `BACKEND_TLS_VERIFY: skip` and redeploy skfenceha (a rolling worker restart); for one
 broken service, point it at `backend-selfsigned@file`.
 
