@@ -543,7 +543,9 @@
     # deployed before an edge that has the named transports. Read the edge's rendered
     # dynamic/services.yml (<config root>/skfence-<env> or skfenceha-<env>) and refuse
     # an @file transport that no readable edge file defines under http serversTransports.
-    # No readable edge file (another node, --check on a first deploy): no refusal.
+    # No readable edge file (another node, --check on a first deploy): no refusal. The
+    # name is only lowercase letters, digits and hyphens (the when below), so it is
+    # used in the pattern as is.
     - name: Read the edge's rendered services for the backend transport check
       slurp:
         src: "{{ sksso_edge_config_root }}/{{ item }}-{{ env }}/dynamic/services.yml"
@@ -560,9 +562,9 @@
     - name: Refuse a backend transport the edge does not define
       vars:
         _transport: "{{ sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | regex_replace('@file$', '') }}"
-        _edge_files: "{{ sksso_edge_services_slurp.results | default([]) | selectattr('content', 'defined') | map(attribute='content') | map('b64decode') | list }}"
+        _edge_files: "{{ sksso_edge_services_slurp.results | default([]) | selectattr('content', 'defined') | map(attribute='content') | select | map('b64decode') | select | list }}"
         _defined_in: >-
-          {% set ns = namespace(n=0) %}{% for f in _edge_files %}{% set h = f | regex_search('(?ms)^http:\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% set t = h | regex_search('(?ms)^  serversTransports:\n.*?(?=^  [^\s#]|\Z)') | default('', true) %}{% if t is search('(?m)^    ' ~ (_transport | regex_escape) ~ ':\s*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}{{ ns.n }}
+          {% set ns = namespace(n=0) %}{% for f in _edge_files %}{% set h = f | regex_search('(?ms)^http:\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% set t = h | regex_search('(?ms)^  serversTransports:\n.*?(?=^  [^\s#]|\Z)') | default('', true) %}{% if t | regex_search('(?m)^    ' ~ _transport ~ ':\s*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}{{ ns.n }}
       assert:
         that:
           - (_edge_files | length == 0) or (_defined_in | int > 0)
