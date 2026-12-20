@@ -222,6 +222,17 @@ Each entry says what an instance must do, if anything.
   published config template must be
   regenerated from `templates/config-repo/` after merge (`config-template-drift`).
 
+### renovate: open every pending update each week (no PR cap)
+
+- `renovate.json` sets `prConcurrentLimit` and `prHourlyLimit` to `0` for
+  this repo. The shared preset's limits (10 open, 4 per hour) had left most
+  updates rate-limited on the Dependency Dashboard.
+- `docs/dependency-updates.md` describes the cadence: one release a week
+  with every update, critical CVE fixes released at once, and which CVEs the
+  daily patched-image job covers (OS packages) versus image bumps
+  (application code and libraries).
+- Instance action: none.
+
 ### skvector: update with stop-first, not start-first
 
 - `update_config.order` for the Qdrant service is now `stop-first`. skvector runs one replica on shared

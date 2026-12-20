@@ -85,6 +85,28 @@ is a single `AGENTS.md` placeholder with nothing to pin.
 - Everything else (minor/patch, or majors not on that list) opens as a
   normal PR for review.
 
+## Cadence: weekly release, critical fixes at once
+
+- **Every update opens, every week.** `renovate.json` sets
+  `prConcurrentLimit` and `prHourlyLimit` to `0` (no cap) for this repo, so
+  Renovate's Monday run opens every pending update instead of holding most
+  of them back as "rate-limited" on the Dependency Dashboard. The shared
+  preset's cap of 10 open PRs let a backlog build up (9 PRs open for weeks,
+  about 27 more never opened).
+- **One release a week.** The week's Renovate PRs and the daily patched-image
+  PRs (`skpatch-images.yml`) are reviewed and merged, the full lab gate runs
+  on the result, and the release is tagged from the exact tested commit.
+  Majors that need a migration (the `dependencyDashboardApproval` list
+  above) move one at a time with their own notes.
+- **Critical CVEs do not wait for the week.** Renovate's security PRs (from
+  GitHub's Dependabot alerts, which must be enabled on the repo, and from
+  OSV) are created at once with the `security` label and get their own
+  release, still through the full gate.
+- Operating-system package CVEs inside pinned images are patched daily by
+  `skpatch-images.yml` (Trivy plus Copacetic). CVEs in application code or
+  libraries inside an image are fixed only by moving to a newer image, which
+  is what the Renovate PRs do.
+
 ## How an update actually ships
 
 1. Renovate opens a PR against `main` (or updates the Dependency Dashboard

@@ -12,6 +12,8 @@
   "schedule": [
     "before 6am on monday"
   ],
+  "prConcurrentLimit": 0,
+  "prHourlyLimit": 0,
   "docker-compose": {
     "enabled": false
   },
