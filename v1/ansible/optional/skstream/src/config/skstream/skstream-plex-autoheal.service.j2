@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# Restarts skstream-plex{{ skstream_sfx }}.service when Plex hangs (Docker says
+# unhealthy and /identity does not answer; see skstream-plex-autoheal).
+# Triggered by skstream-plex-autoheal{{ skstream_sfx }}.timer.
+[Unit]
+Description=skstream Plex hang watchdog ({{ env }})
+After=skstream-plex{{ skstream_sfx }}.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/skstream-plex-autoheal skstream-plex{{ skstream_sfx }} skstream-plex{{ skstream_sfx }}.service {{ skstream.PLEX_AUTOHEAL_GRACE | default(600) | int }} /var/data/{{ app }}-{{ env }}/plex/hang-logs
+TimeoutStartSec=3min

@@ -1,0 +1,48 @@
+#!/bin/bash
+# skstream-plex-autoheal: restart host-level Plex when it hangs.
+#
+# Usage: skstream-plex-autoheal <container> <unit> <grace-seconds> <log-dir>
+#
+# Docker marks the container unhealthy but never restarts it, and the unit's
+# Restart=always only fires when the process exits. A hung Plex keeps running
+# with every request stuck, so clients see a server with no libraries until
+# someone notices (2026-12-19). Run every minute by skstream-plex-autoheal.timer.
+#
+# It restarts the unit only when ALL of these hold:
+#   * the container is running (a stopped one is Restart=always's job)
+#   * it has been up longer than <grace-seconds> (start-up and DB upgrades)
+#   * Docker says "unhealthy" (the image probes /identity every 5 s and needs
+#     20 straight failures, so this is already about two minutes of silence)
+#   * our own /identity probe inside the container, with a long timeout,
+#     fails too (so a slow but working Plex is left alone)
+# Before restarting it keeps a copy of the Plex server log in <log-dir>
+# (newest 5), because the hang is gone once Plex restarts.
+set -u
+c=${1:?container}
+unit=${2:?unit}
+grace=${3:?grace seconds}
+logdir=${4:?log dir}
+
+state=$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null) || exit 0
+read -r running started health <<<"$state"
+[ "$running" = true ] || exit 0
+[ "$health" = unhealthy ] || exit 0
+
+up=$(( $(date +%s) - $(date -d "$started" +%s) ))
+if [ "$up" -lt "$grace" ]; then
+    echo "$c unhealthy but only up ${up}s (grace ${grace}s); waiting"
+    exit 0
+fi
+
+if docker exec "$c" curl -q -fsS --connect-timeout 10 --max-time 30 -o /dev/null http://localhost:32400/identity; then
+    echo "$c marked unhealthy but answers /identity; leaving it alone"
+    exit 0
+fi
+
+echo "$c is hung (unhealthy, /identity does not answer, up ${up}s); restarting $unit"
+mkdir -p "$logdir"
+docker cp "$c:/config/Library/Application Support/Plex Media Server/Logs/Plex Media Server.log" \
+    "$logdir/pms-hang-$(date -u +%Y%m%dT%H%M%SZ).log" || true
+# shellcheck disable=SC2012 # our own timestamped names, no spaces
+ls -1t "$logdir"/pms-hang-*.log 2>/dev/null | tail -n +6 | xargs -r rm -f
+exec systemctl restart "$unit"
