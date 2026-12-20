@@ -58,7 +58,7 @@ secrets:
 {% endif %}
 services:
   garage:
-    image: dxflrs/garage:{{ skstor.GARAGE_IMAGE_REF | default('v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5') }}
+    image: dxflrs/garage:{{ skstor.GARAGE_IMAGE_REF | default('v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013') }}
     env_file: /var/data/config/skstor-{{ env }}/skstor.env
     volumes:
       - /var/data/config/skstor-{{ env }}/garage.toml:/etc/garage.toml:ro
