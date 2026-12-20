@@ -264,6 +264,8 @@
       when: (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
       tags:
         - compose
+        - templates
+        - deploy
 
     - name: Refuse an https Authentik backend with no transport behind an edge that verifies backend TLS
       vars:
@@ -282,6 +284,8 @@
         - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | length) == 0
       tags:
         - compose
+        - templates
+        - deploy
 
     # A serverstransport label naming a transport the edge does not define breaks the
     # server service (Traefik: servers transport not found), for example when sksso is
@@ -305,17 +309,22 @@
       when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
       tags:
         - compose
+        - templates
+        - deploy
 
     - name: Read the edge's rendered dynamic files for the backend transport check
       slurp:
         src: "{{ item }}"
       loop: "{{ sksso_edge_dynamic_find.files | default([]) | map(attribute='path') | list }}"
       register: sksso_edge_services_slurp
+      no_log: true  # edge dynamic files hold basicAuth hashes; keep them out of -v output
       failed_when: false
       changed_when: false
       when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
       tags:
         - compose
+        - templates
+        - deploy
 
     - name: Parse the edge's rendered dynamic files for the backend transport check
       # One file per item: a file that does not parse fails only its own item (ignored,
@@ -326,10 +335,13 @@
       loop_control:
         label: "{{ item.item | default('') }}"
       register: sksso_edge_parsed
+      no_log: true  # parsed edge files hold basicAuth hashes
       ignore_errors: true
       when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
       tags:
         - compose
+        - templates
+        - deploy
 
     - name: Refuse a backend transport the edge does not define
       vars:
@@ -351,6 +363,8 @@
         - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
       tags:
         - compose
+        - templates
+        - deploy
 
     - name: Create the {{ app }} directories
       file:

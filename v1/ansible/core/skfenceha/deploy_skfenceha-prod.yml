@@ -232,6 +232,8 @@
         # the one server service sksso renders per env (sksso.yml.j2)
         _svc_key: "traefik.http.services.{{ 'sksso' if env == 'prod' else 'sksso-' ~ env }}-server.loadbalancer"
         _live_out: "{{ (skfenceha_sksso_live_labels.stdout | default('', true) | trim) if (skfenceha_sksso_live_labels.rc | default(1)) == 0 else '' }}"
+        # Output that is not an object reads as no labels (the file side still decides);
+        # an object that is not valid JSON stops the play (fails closed).
         _live: "{{ (_live_out | from_json) if _live_out.startswith('{') else {} }}"
         _live_unsafe: "{{ (_live[_svc_key ~ '.server.scheme'] | default('')) == 'https' and (_live[_svc_key ~ '.serverstransport'] | default('') | trim | length) == 0 }}"
         _stack: "{{ skfenceha_sksso_stack_slurp.content | default('') | b64decode }}"
