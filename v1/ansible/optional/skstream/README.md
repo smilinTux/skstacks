@@ -114,6 +114,8 @@ Namespace `skstream`. Required: `RD_API_KEY`, `PLEX_TOKEN`, `MEDIA_NODE`.
 | `TRAEFIK_DYNAMIC_DIR` | | `host` mode: Traefik file-provider directory on the managers (as in skfetch); the play writes `skstream[-env].yml` there |
 | `PLEX_TRANSCODE_DIR` | `/var/data/skstream-<env>/plex/transcode` | `host` mode: host path for Plex's transcode scratch; a local disk path keeps transcode writes off NFS |
 | `PLEX_RENDER_GID` | from `/dev/dri/renderD128` | `host` mode: group Plex joins to open the render node; found automatically |
+| `PLEX_AUTOHEAL` | `true` | `host` mode: install `skstream-plex-autoheal.timer`, which restarts a hung Plex (see "Plex hang watchdog") |
+| `PLEX_AUTOHEAL_GRACE` | `600` | seconds after a Plex start before the watchdog may restart it (start-up and database upgrades) |
 | `DUMB_EXTRA_BINDS` | `[]` | list of `{source, target, read_only}` binds into the DUMB container (`read_only` default `true`), rendered as `-v source:target[:ro]` after the `/data` bind. The source file is yours to place on `MEDIA_NODE`; absolute paths without spaces or colons (the play checks). The play refuses a bind over `/cli_debrid/content_checkers/plex_watchlist.py` while `CLI_DEBRID_VERSION` pins a release: the managed Plex Home fix it once carried is upstream now |
 | `CLI_DEBRID_VERSION` | `67f0603d9202d82ee47cb7a8841adfde0b7bee12` (clyde `main`, v0.9.3) | full 40-hex commit of [godver3/clyde](https://github.com/godver3/clyde) (cli_debrid's new name) that DUMB installs, as a `commit_sha` pin with `repo_name: clyde` and release and branch mode off (set in `dumb_config.json` on every deploy; a change restarts `skstream-dumb`). `''` leaves DUMB's own selection alone. Release tags are refused: every clyde release ships only a Windows PyInstaller zip, DUMB installs that asset instead of the source, finds no `main.py` and never starts cli_debrid (one estate, 2026-11-28 to 11-30, on `v0.7.81`). To upgrade, take the head of clyde `main` (`gh api repos/godver3/clyde/commits/main --jq .sha`). DUMB images up to at least 2.23.0 bake cli_debrid 0.7.23, and the container runs with `--rm`, so the pinned source is downloaded from GitHub on each start of `skstream-dumb`. A pin also sets `cli_battery.enabled: false`: cli_debrid v0.7.29 and later run CLI Battery in-process and ship no `cli_battery/main.py`, so DUMB's standalone battery service crashes and holds cli_debrid back. It also points cli_debrid's data paths (`USER_CONFIG`, `USER_LOGS`, `USER_DB_CONTENT`, `config_file`, `log_file`) at `/data/cli_debrid` directly: DUMB reinstalls the pinned source into `/cli_debrid` on every start and its `/cli_debrid/data` symlink did not survive that |
 | `PLEX_OTHER_WATCHLISTS` | `[]` | list of `{username, token, display_name}`: one "Other Plex Watchlist" source per viewer, each with that viewer's own plex.tv token. `username` is the plex.tv username, or the profile title for a managed Plex Home user. Tokens are secrets: vault only (see [Viewers](#viewers-and-their-watchlists)) |
@@ -259,6 +261,20 @@ group. Turn on "Use hardware acceleration when available" in Plex
 (Settings > Transcoder) once. On a Proxmox VM the GPU has to be passed through
 first (`hostpci0`), and the VM CPU type should be `host` so software
 transcodes get AVX2. Passthrough pins all of the VM's RAM on the host.
+
+## Plex hang watchdog
+
+Plex can hang with the process still running: every request stays open, nothing
+answers, and clients show the server with no libraries (2026-12-19). Docker marks
+the container unhealthy but never restarts it, and the unit's `Restart=always`
+only fires when the process exits. In `host` mode `skstream-plex-autoheal.timer`
+checks every minute and restarts `skstream-plex.service` only when the container
+has been up longer than `PLEX_AUTOHEAL_GRACE`, Docker says `unhealthy` (about two
+minutes of failed probes), and a 30 s `/identity` probe inside the container
+fails too. Before it restarts it copies the Plex server log to
+`/var/data/skstream-<env>/plex/hang-logs/` (newest 5 kept), since the hang is gone
+after the restart. `journalctl -u skstream-plex-autoheal` shows each decision.
+Swarm mode has no watchdog: a swarm Plex is handled by the swarm.
 
 ## Using it
 

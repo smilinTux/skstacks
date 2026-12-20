@@ -406,6 +406,34 @@
       delegate_to: "{{ skstream.MEDIA_NODE }}"
       tags: [host, deploy]
 
+    - name: Install the Plex hang watchdog on the media node (PLEX_MODE host)
+      # Docker marks a hung Plex unhealthy but never restarts it, and the unit's
+      # Restart=always only sees a process that exits (2026-12-19: Plex hung and
+      # every client saw no libraries). See src/skstream/skstream-plex-autoheal.
+      copy: { src: "{{ playbook_dir }}/src/{{ app }}/skstream-plex-autoheal", dest: /usr/local/sbin/skstream-plex-autoheal, owner: root, group: root, mode: '0755' }
+      when: skstream_plex_host | bool and (skstream.PLEX_AUTOHEAL | default(true) | bool)
+      delegate_to: "{{ skstream.MEDIA_NODE }}"
+      tags: [host, autoheal]
+
+    - name: Install the skstream-plex-autoheal service and timer
+      template: { src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item }}.j2", dest: "/etc/systemd/system/{{ item | replace('skstream-plex-autoheal', 'skstream-plex-autoheal' + skstream_sfx) }}", owner: root, group: root, mode: '0644' }
+      loop: [skstream-plex-autoheal.service, skstream-plex-autoheal.timer]
+      when: skstream_plex_host | bool and (skstream.PLEX_AUTOHEAL | default(true) | bool)
+      delegate_to: "{{ skstream.MEDIA_NODE }}"
+      tags: [host, autoheal]
+
+    - name: Enable the skstream-plex-autoheal timer (or stop it when PLEX_MODE is swarm or PLEX_AUTOHEAL is false)
+      systemd:
+        name: "skstream-plex-autoheal{{ skstream_sfx }}.timer"
+        enabled: "{{ skstream_plex_host | bool and (skstream.PLEX_AUTOHEAL | default(true) | bool) }}"
+        state: "{{ 'started' if (skstream_plex_host | bool and (skstream.PLEX_AUTOHEAL | default(true) | bool)) else 'stopped' }}"
+        daemon_reload: true
+      register: skstream_autoheal_timer
+      # Disabling on a node that never had the timer is fine; enabling must work.
+      failed_when: (skstream_autoheal_timer.failed | default(false)) and (skstream_plex_host | bool and (skstream.PLEX_AUTOHEAL | default(true) | bool))
+      delegate_to: "{{ skstream.MEDIA_NODE }}"
+      tags: [host, autoheal]
+
     - name: Restart only cli_debrid when only its sources changed (the rclone mount stays up)
       command:
         argv: [docker, exec, "skstream-dumb{{ skstream_sfx }}", curl, -fsS, -X, POST, "http://127.0.0.1:8000/process/restart-service",

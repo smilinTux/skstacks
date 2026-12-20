@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Check skstream Plex for a hang every minute ({{ env }})
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
