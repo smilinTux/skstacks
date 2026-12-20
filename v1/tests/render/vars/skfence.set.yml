@@ -4,6 +4,10 @@ skfence:
   ACME_ENABLED: true
   CROWDSEC_ENABLED: true
   ERROR_PAGES_DEBUG: 'on'
+  BACKEND_TRANSPORTS:
+    example:
+      ca_file: backend-ca/example-ca.crt
+      server_name: backend.example.test
   DASHBOARD_HOST: traefik.render.example.test
   EXTRA_DYNAMIC_FILES:
   - src: extra-dynamic/example.yml.j2

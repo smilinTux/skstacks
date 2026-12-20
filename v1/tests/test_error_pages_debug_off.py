@@ -10,8 +10,12 @@ proxy that also had SWARM (full join tokens) and CONTAINERS (env, logs and files
 
 * off: the stack has no error-pages Docker API proxy and no network for it; the
   server makes no Docker API call and the page is status, title and message only;
-* on: the panel is back, and on skfenceha the proxy allows GET on NODES, SERVICES
-  and NETWORKS only. Join tokens, the cluster ID and volumes never reach the page.
+* on: the panel is back, and on skfenceha the proxy allows GET on NODES and NETWORKS
+  only. Join tokens, the cluster ID, volumes and services never reach the page
+  (SERVICES is a path prefix that also serves full service specs and service logs).
+
+The server fills its template in one pass, so a request field that looks like a
+placeholder is never expanded, and its Server header names no Python version.
 """
 import http.client
 import importlib.util
@@ -33,7 +37,7 @@ ENVS = ("dev", "staging", "prod")
 # YAML 1.1 reads a bare off/on as a boolean, so both spellings must work.
 OFF = [None, "off", False, "false", ""]
 ON = ["on", True, "true"]
-PANEL_ON_PROXY = {"NODES", "SERVICES", "NETWORKS"}
+PANEL_ON_PROXY = {"NODES", "NETWORKS"}
 NOT_SECTIONS = {"API_VERSION", "POST", "LOG_LEVEL"}
 
 
@@ -94,7 +98,8 @@ def test_skfenceha_on_runs_a_narrow_read_only_proxy(env, debug):
     assert {k for k, v in proxy.items() if k not in NOT_SECTIONS and v == "1"} == PANEL_ON_PROXY, proxy
     # on by default in the proxy image, and error-pages never calls them
     assert proxy["EVENTS"] == proxy["VERSION"] == proxy["PING"] == "0"
-    for never in ("SWARM", "CONTAINERS", "VOLUMES", "SECRETS", "CONFIGS", "EXEC", "IMAGES", "INFO"):
+    for never in ("SWARM", "CONTAINERS", "VOLUMES", "SERVICES", "TASKS", "SECRETS", "CONFIGS", "EXEC", "IMAGES",
+                  "INFO"):
         assert proxy.get(never, "0") == "0", never
     net = doc["networks"]["error-pages-docker"]
     assert net["internal"] is True and not net.get("attachable")
@@ -232,10 +237,13 @@ def test_on_reads_only_what_the_narrow_proxy_allows_and_never_shows_tokens(serve
     monkeypatch.setenv("NODE_ID", "nodeid0000001")
     status, body = get("/error/404", {"User-Agent": "<script>alert(1)</script>"})
     assert status == 404
-    assert 'class="debug-info"' in body and "web-01" in body and "example/web:1.0" in body
+    assert 'class="debug-info"' in body and "web-01" in body and "app_default" in body
     paths = {c.split(":2375", 1)[-1] for c in calls}
-    assert paths <= {"/nodes", "/nodes/nodeid0000001", "/services", "/networks"}, paths
+    assert paths <= {"/nodes", "/nodes/nodeid0000001", "/networks"}, paths
     assert "SECRET" not in body
+    # no service list: SERVICES is off on the proxy
+    assert "example/web" not in body and "app_web" not in body
+    assert "Total Services" not in body and "All Stacks" not in body
     assert "<script>alert(1)" not in body
     assert "{{" not in body
 
@@ -247,3 +255,46 @@ def test_on_without_a_proxy_url_calls_nothing(server, monkeypatch):
     status, body = get("/error/500")
     assert status == 500 and 'class="debug-info"' in body
     assert calls == []
+
+
+# ---------------------------------------------------------------- fill and headers
+
+def test_fill_template_is_one_pass(server):
+    mod, _, _ = server
+    out = mod.fill_template("<p>{{ user_agent }}</p><pre>{{ debug_json }}</pre><i>{{ unknown }}</i>",
+                            {"user_agent": "{{ debug_json }}", "debug_json": "BIG" * 1000})
+    assert out == "<p>{{ debug_json }}</p><pre>" + "BIG" * 1000 + "</pre><i></i>"
+
+
+def test_on_never_expands_placeholders_in_request_fields(server, monkeypatch):
+    """A User-Agent full of placeholders stays text: no size blow-up, no expansion."""
+    mod, get, _ = server
+    monkeypatch.setenv("ERROR_PAGES_DEBUG", "on")
+    monkeypatch.setenv("SOCKET_PROXY_URL", "http://tasks.error-pages-docker-proxy:2375")
+    monkeypatch.setenv("NODE_ID", "nodeid0000001")
+    _, base = get("/error/404", {"User-Agent": "x"})
+    ua = "{{ debug_json }}{{ cluster_nodes_json }}{{ node_hostname }}" * 20
+    status, body = get("/error/404", {"User-Agent": ua})
+    assert status == 404
+    assert ua in body  # the literal text, once in the request section
+    # Twice the UA (request section, plus once inside the escaped JSON dump) plus slack:
+    # a re-expanding fill would paste the whole JSON dump 20 times per occurrence.
+    assert len(body) < len(base) + 3 * len(ua) + 200, (len(base), len(body))
+
+
+@pytest.mark.parametrize("value", ["off", "on"])
+def test_server_header_is_generic(server, monkeypatch, value):
+    mod, _, _ = server
+    monkeypatch.setenv("ERROR_PAGES_DEBUG", value)
+    httpd = mod.HTTPServer(("127.0.0.1", 0), mod.ErrorPageHandler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+        c.request("GET", "/error/502")
+        r = c.getresponse()
+        r.read()
+        assert r.getheader("Server") == "error-pages"
+        assert "Python" not in str(r.getheaders()) and "BaseHTTP" not in str(r.getheaders())
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

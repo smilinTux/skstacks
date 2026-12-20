@@ -122,6 +122,20 @@ DEBUG_BLOCK_RE = re.compile(
     r'[ \t]*(?:<!--|/\*) debug-panel (?:-->|\*/).*?(?:<!--|/\*) /debug-panel (?:-->|\*/)[ \t]*\n?',
     re.S)
 
+# A placeholder in error.html, filled by fill_template().
+PLACEHOLDER_RE = re.compile(r'\{\{ (\w+) \}\}')
+
+
+def fill_template(html, values):
+    """Fill every {{ name }} placeholder in one pass.
+
+    One pass, so a value is never searched for placeholders again: a request
+    field such as a User-Agent of "{{ debug_json }}" stays that text instead of
+    expanding into a later placeholder. A name with no value is left empty.
+    """
+    return PLACEHOLDER_RE.sub(lambda m: str(values.get(m.group(1), '')), html)
+
+
 # Default error message
 DEFAULT_ERROR = {
     'title': 'Error',
@@ -276,12 +290,11 @@ def get_node_info():
 
 def get_cluster_info():
     """Get comprehensive cluster information using docker-socket-proxy"""
-    # No /swarm (it returns the join tokens), no /volumes, no /containers:
-    # the proxy does not allow them, and the panel does not show them.
+    # No /swarm (it returns the join tokens), no /volumes, no /containers and no
+    # /services (that section also serves full service specs, env included, and
+    # service logs): the proxy does not allow them, and the panel does not show them.
     cluster_info = {
         'all_nodes': [],
-        'all_services': [],
-        'all_stacks': [],
         'all_networks': []
     }
     
@@ -307,20 +320,6 @@ def get_cluster_info():
                 }
                 cluster_info['all_nodes'].append(node_info)
         
-        # Get all services
-        services_data = docker_api_request('/services')
-        if services_data:
-            for service in services_data:
-                spec = service.get('Spec', {})
-                service_info = {
-                    'id': service.get('ID', 'unknown')[:12],
-                    'name': spec.get('Name', 'unknown'),
-                    'mode': 'replicated' if spec.get('Mode', {}).get('Replicated') else 'global',
-                    'replicas': spec.get('Mode', {}).get('Replicated', {}).get('Replicas', 'N/A'),
-                    'image': spec.get('TaskTemplate', {}).get('ContainerSpec', {}).get('Image', 'unknown')
-                }
-                cluster_info['all_services'].append(service_info)
-        
         # Get all networks
         networks_data = docker_api_request('/networks')
         if networks_data:
@@ -333,15 +332,6 @@ def get_cluster_info():
                     'internal': network.get('Internal', False)
                 }
                 cluster_info['all_networks'].append(network_info)
-        
-        # Extract stack names from services (services are named like stack-name_service-name)
-        stacks = set()
-        for service in cluster_info['all_services']:
-            service_name = service.get('name', '')
-            if '_' in service_name:
-                stack_name = service_name.split('_')[0]
-                stacks.add(stack_name)
-        cluster_info['all_stacks'] = sorted(list(stacks))
         
     except Exception as e:
         pass
@@ -389,6 +379,10 @@ def get_env_info():
 
 
 class ErrorPageHandler(BaseHTTPRequestHandler):
+    def version_string(self):
+        """The Server header: no Python or http.server version."""
+        return 'error-pages'
+
     def do_GET(self):
         """Handle GET requests"""
         parsed_path = urlparse(self.path)
@@ -421,9 +415,11 @@ class ErrorPageHandler(BaseHTTPRequestHandler):
             try:
                 with open(template_path, 'r') as f:
                     html = DEBUG_BLOCK_RE.sub('', f.read())
-                html = html.replace('{{ status_code }}', status_code)
-                html = html.replace('{{ error_title }}', error_info['title'])
-                html = html.replace('{{ error_message }}', error_info['message'])
+                html = fill_template(html, {
+                    'status_code': status_code,
+                    'error_title': error_info['title'],
+                    'error_message': error_info['message'],
+                })
                 self._send(int(status_code), 'text/html; charset=utf-8', html)
             except Exception:
                 self._send(500, 'text/plain; charset=utf-8', 'Error generating error page')
@@ -473,52 +469,39 @@ class ErrorPageHandler(BaseHTTPRequestHandler):
             with open(template_path, 'r') as f:
                 html = f.read()
             
-            # Replace template variables
-            html = html.replace('{{ status_code }}', status_code)
-            html = html.replace('{{ error_title }}', error_info['title'])
-            html = html.replace('{{ error_message }}', error_info['message'])
-            html = html.replace('{{ request_path }}', request_path)
-            html = html.replace('{{ request_method }}', request_method)
-            html = html.replace('{{ client_ip }}', client_ip)
-            html = html.replace('{{ user_agent }}', user_agent)
-            html = html.replace('{{ timestamp }}', timestamp)
-            html = html.replace('{{ container_id }}', container_info['container_id'])
-            html = html.replace('{{ container_name }}', container_info['container_name'])
-            html = html.replace('{{ service_name }}', container_info['service_name'])
-            html = html.replace('{{ container_image }}', container_info['container_image'])
-            html = html.replace('{{ hostname }}', container_info['hostname'])
-            html = html.replace('{{ node_id }}', node_info['node_id'])
-            html = html.replace('{{ node_hostname }}', node_info['node_hostname'])
-            html = html.replace('{{ node_role }}', node_info['node_role'])
-            html = html.replace('{{ node_name }}', node_info['node_name'])
-            html = html.replace('{{ node_labels }}', node_info['node_labels'])
-            html = html.replace('{{ node_address }}', node_info['node_address'])
-            html = html.replace('{{ app_env }}', env_info['app_env'])
-            html = html.replace('{{ cluster_name }}', env_info['cluster_name'])
-            html = html.replace('{{ domain }}', env_info['domain'])
-            html = html.replace('{{ uptime }}', system_metrics['uptime'])
-            html = html.replace('{{ memory_usage }}', system_metrics['memory_usage'])
-            html = html.replace('{{ cpu_usage }}', system_metrics['cpu_usage'])
-            
-            # Cluster information replacements
-            cluster_nodes_count = str(len(cluster_info.get('all_nodes', [])))
-            cluster_services_count = str(len(cluster_info.get('all_services', [])))
-            cluster_stacks_count = str(len(cluster_info.get('all_stacks', [])))
-            cluster_networks_count = str(len(cluster_info.get('all_networks', [])))
-            cluster_nodes_json = json.dumps(cluster_info.get('all_nodes', []), indent=2)
-            cluster_services_json = json.dumps(cluster_info.get('all_services', []), indent=2)
-            cluster_stacks_json = json.dumps(cluster_info.get('all_stacks', []), indent=2)
-            cluster_networks_json = json.dumps(cluster_info.get('all_networks', []), indent=2)
-            
-            html = html.replace('{{ cluster_nodes_count }}', cluster_nodes_count)
-            html = html.replace('{{ cluster_services_count }}', cluster_services_count)
-            html = html.replace('{{ cluster_stacks_count }}', cluster_stacks_count)
-            html = html.replace('{{ cluster_networks_count }}', cluster_networks_count)
-            html = html.replace('{{ cluster_nodes_json }}', cluster_nodes_json)
-            html = html.replace('{{ cluster_services_json }}', cluster_services_json)
-            html = html.replace('{{ cluster_stacks_json }}', cluster_stacks_json)
-            html = html.replace('{{ cluster_networks_json }}', cluster_networks_json)
-            html = html.replace('{{ debug_json }}', esc(json.dumps(debug_data, indent=2)))
+            # Fill every placeholder in one pass (request values are never re-expanded)
+            html = fill_template(html, {
+                'status_code': status_code,
+                'error_title': error_info['title'],
+                'error_message': error_info['message'],
+                'request_path': request_path,
+                'request_method': request_method,
+                'client_ip': client_ip,
+                'user_agent': user_agent,
+                'timestamp': timestamp,
+                'container_id': container_info['container_id'],
+                'container_name': container_info['container_name'],
+                'service_name': container_info['service_name'],
+                'container_image': container_info['container_image'],
+                'hostname': container_info['hostname'],
+                'node_id': node_info['node_id'],
+                'node_hostname': node_info['node_hostname'],
+                'node_role': node_info['node_role'],
+                'node_name': node_info['node_name'],
+                'node_labels': node_info['node_labels'],
+                'node_address': node_info['node_address'],
+                'app_env': env_info['app_env'],
+                'cluster_name': env_info['cluster_name'],
+                'domain': env_info['domain'],
+                'uptime': system_metrics['uptime'],
+                'memory_usage': system_metrics['memory_usage'],
+                'cpu_usage': system_metrics['cpu_usage'],
+                'cluster_nodes_count': str(len(cluster_info.get('all_nodes', []))),
+                'cluster_networks_count': str(len(cluster_info.get('all_networks', []))),
+                'cluster_nodes_json': json.dumps(cluster_info.get('all_nodes', []), indent=2),
+                'cluster_networks_json': json.dumps(cluster_info.get('all_networks', []), indent=2),
+                'debug_json': esc(json.dumps(debug_data, indent=2)),
+            })
             self._send(int(status_code), 'text/html; charset=utf-8', html)
         except Exception:
             self._send(500, 'text/plain; charset=utf-8', 'Error generating error page')

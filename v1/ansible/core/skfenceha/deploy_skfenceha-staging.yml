@@ -142,6 +142,126 @@
           see the skfenceha README, "Error pages".
         quiet: true
 
+    - name: Validate the skfenceha docker provider knobs (true or false)
+      # WORKER_DOCKER_PROVIDER_ENABLED (workers) and ACME_DOCKER_PROVIDER_ENABLED
+      # (ACME master), default false: standalone-container label discovery. The
+      # socket-proxy opens CONTAINERS and EVENTS only while one of them is true.
+      vars:
+        _docker_provider_knobs:
+          WORKER_DOCKER_PROVIDER_ENABLED: "{{ skfenceha.WORKER_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower }}"
+          ACME_DOCKER_PROVIDER_ENABLED: "{{ skfenceha.ACME_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower }}"
+      assert:
+        that:
+          - _docker_provider_knobs.values() | reject('in', ['true', 'false', 'yes', 'no', '1', '0', 'on', 'off']) | list | length == 0
+        fail_msg: >-
+          ERROR: skfenceha.WORKER_DOCKER_PROVIDER_ENABLED and ACME_DOCKER_PROVIDER_ENABLED
+          must be true or false (got {{ _docker_provider_knobs }}). Default false;
+          see the skfenceha README, "Docker socket proxy".
+        quiet: true
+
+    - name: Validate skfenceha.BACKEND_TLS_VERIFY (skip or verify)
+      vars:
+        _backend_tls_verify: "{{ skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower }}"
+      assert:
+        that:
+          - _backend_tls_verify in ['skip', 'verify']
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TLS_VERIFY must be skip or verify
+          (got {{ _backend_tls_verify }}). Default skip;
+          see the skfenceha README, "Backend TLS".
+        quiet: true
+
+    - name: Validate skfenceha.BACKEND_TRANSPORTS (a map)
+      # Named CA transports backend-ca-<name>@file (README, "Backend TLS").
+      vars:
+        _backend_transports: "{{ skfenceha.BACKEND_TRANSPORTS | default({}, true) }}"
+      assert:
+        that:
+          - _backend_transports is mapping
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TRANSPORTS must be a map of
+          name: {ca_file: <path>, server_name: <name in the certificate>}.
+        quiet: true
+
+    - name: Validate each skfenceha.BACKEND_TRANSPORTS entry
+      assert:
+        that:
+          - (item.key | string) is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z')
+          - item.value is mapping
+          - (item.value.ca_file | default('', true) | string | length) > 0
+          - (item.value.server_name | default('', true) | string) is match('^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z')
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TRANSPORTS entry {{ item.key }} is invalid: the name must be
+          lowercase letters, digits and hyphens (it becomes the transport backend-ca-<name>),
+          ca_file a path (absolute, or relative to the inventory directory) and server_name
+          the DNS name in the backend's certificate (not a wildcard: Go cannot verify one as serverName).
+        quiet: true
+      loop: "{{ (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    # BACKEND_TLS_VERIFY: verify makes Traefik check every https backend that has no
+    # transport of its own. sksso with SERVER_BACKEND_SCHEME: https (Authentik's own
+    # certificate) needs SERVER_BACKEND_TRANSPORT first, or every SSO login fails with
+    # an x509 error. Vaults are per role, so read both what sksso runs (the live labels
+    # of sksso-<env>_server, read-only docker service inspect) and what its next deploy
+    # would run (the stack file this env rendered, <config root>/sksso-<env>/sksso.yml),
+    # and refuse when either reaches Authentik over https with no transport. Neither
+    # readable (no sksso here, another node): no refusal. The sksso play checks the
+    # other order.
+    - name: Read the live sksso server labels for the backend TLS check
+      command: >-
+        {{ skfenceha_docker_bin | default('docker', true) }} service inspect
+        --format '{{ '{{json .Spec.Labels}}' }}' sksso-{{ env }}_server
+      register: skfenceha_sksso_live_labels
+      failed_when: false
+      changed_when: false
+      check_mode: false
+      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'verify'
+
+    - name: Read the rendered sksso stack for the backend TLS check
+      slurp:
+        src: "{{ skfenceha_sksso_config_root | default('/var/data/config', true) }}/sksso-{{ env }}/sksso.yml"
+      register: skfenceha_sksso_stack_slurp
+      failed_when: false
+      changed_when: false
+      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'verify'
+
+    - name: Refuse verify while sksso reaches Authentik over https with no transport
+      vars:
+        # the one server service sksso renders per env (sksso.yml.j2)
+        _svc_key: "traefik.http.services.{{ 'sksso' if env == 'prod' else 'sksso-' ~ env }}-server.loadbalancer"
+        _live_out: "{{ (skfenceha_sksso_live_labels.stdout | default('', true) | trim) if (skfenceha_sksso_live_labels.rc | default(1)) == 0 else '' }}"
+        # Output that is not an object reads as no labels (the file side still decides);
+        # an object that is not valid JSON stops the play (fails closed).
+        _live: "{{ (_live_out | from_json) if _live_out.startswith('{') else {} }}"
+        _live_unsafe: "{{ (_live[_svc_key ~ '.server.scheme'] | default('')) == 'https' and (_live[_svc_key ~ '.serverstransport'] | default('') | trim | length) == 0 }}"
+        _stack: "{{ skfenceha_sksso_stack_slurp.content | default('') | b64decode }}"
+        _stack_https: "{{ _stack | regex_search('(?m)^[ \\t]*-[ \\t]*\"?' ~ (_svc_key | regex_replace('[.]', '[.]')) ~ '[.]server[.]scheme=https\"?[ \\t]*$') | default('', true) | length > 0 }}"
+        _stack_transport: "{{ _stack | regex_search('(?m)^[ \\t]*-[ \\t]*\"?' ~ (_svc_key | regex_replace('[.]', '[.]')) ~ '[.]serverstransport=[^\"\\s]+\"?[ \\t]*$') | default('', true) | length > 0 }}"
+        _stack_unsafe: "{{ _stack_https | bool and not (_stack_transport | bool) }}"
+      assert:
+        that:
+          - not (_live_unsafe | bool)
+          - not (_stack_unsafe | bool)
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TLS_VERIFY is verify, but sksso
+          ({{ ([_live_unsafe | bool | ternary('the running service', ''), _stack_unsafe | bool | ternary('the rendered stack file', '')] | select | join(' and ')) }})
+          reaches Authentik over https with no serverstransport label, so Traefik would
+          refuse Authentik's own certificate and SSO login would fail. Deploy sksso with
+          sksso.SERVER_BACKEND_TRANSPORT: backend-selfsigned first (this edge defines it,
+          deploy it once with skip), then set verify. See the skfenceha README, "Backend TLS".
+        quiet: true
+      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'verify'
+
+    - name: Warn while skfenceha.BACKEND_TLS_VERIFY is skip
+      debug:
+        msg: >-
+          WARNING: skfenceha.BACKEND_TLS_VERIFY is skip (the default), so Traefik does not
+          verify the certificate of any HTTPS backend that has no transport of its own.
+          Move to verify in stages (skfenceha README, "Backend TLS"). The deploy is not stopped.
+      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'skip'
+
     - name: Define default network variables when not provided in vault
       set_fact:
         app_networks: "{{ skfenceha_staging_networks | default([
@@ -464,6 +584,34 @@
       tags:
         - config
         - dynamic
+
+    # skfenceha.BACKEND_TRANSPORTS: the CA file of each backend-ca-<name>@file
+    # transport, mounted read-only into Traefik at /etc/traefik/backend-ca/.
+    # Removing an entry leaves its file; delete it by hand.
+    - name: Place the CA files of the skfenceha.BACKEND_TRANSPORTS transports
+      when: (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | length > 0
+      tags:
+        - config
+        - dynamic
+      block:
+        - name: Create the backend CA directory
+          file:
+            path: "/var/data/config/{{ app }}-{{ env }}/backend-ca"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Copy each backend CA file
+          copy:
+            src: "{{ item.value.ca_file if item.value.ca_file is abs else inventory_dir ~ '/' ~ item.value.ca_file }}"
+            dest: "/var/data/config/{{ app }}-{{ env }}/backend-ca/{{ item.key }}.pem"
+            owner: root
+            group: root
+            mode: '0644'
+          loop: "{{ (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
 
     - name: Deploy dynamic config (routers, services, middlewares, TLS options) to both the worker and ACME-master directories
       template:

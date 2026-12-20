@@ -28,23 +28,28 @@ or the toggle button. It holds:
 - Node: ID, hostname, role, node name, labels, address
 - Environment: app env, cluster name, domain
 - System: uptime, memory usage, CPU usage
-- Cluster (skfenceha only, read through the Docker API proxy): all nodes, all
-  services with their images, stacks (from service names), all networks
+- Cluster (skfenceha only, read through the Docker API proxy): all nodes and
+  all networks
 - A JSON dump of the above
 
 Never in the panel: swarm join tokens or their prefixes, the swarm cluster ID,
-volumes, or anything read from other containers.
+volumes, services or stacks, or anything read from other containers.
 
 ## Architecture
 
-- **Service**: a Python `http.server` that fills `error.html` per request
+- **Service**: a Python `http.server` that fills `error.html` per request, in one
+  pass, so a request field that looks like a placeholder (a User-Agent of
+  `{{ debug_json }}`) is shown as text and never expanded. Its `Server` header is
+  `error-pages`, with no Python version.
 - **Template**: `error.html.j2`, copied as is (not rendered by Ansible). The
   debug panel's CSS, markup and script sit between `debug-panel` marker
   comments; the server cuts them out when the panel is off.
 - **Docker API access (skfenceha, panel on only)**: `error-pages-docker-proxy`,
   a read-only docker-socket-proxy on a private internal network shared with
-  error-pages alone. Allowed: GET on `NODES`, `SERVICES`, `NETWORKS`. Off:
-  `POST`, `SWARM`, `CONTAINERS`, `VOLUMES`, `EVENTS`, `VERSION`, `PING`. The
+  error-pages alone. Allowed: GET on `NODES`, `NETWORKS`. Off: `POST`, `SWARM`,
+  `CONTAINERS`, `SERVICES`, `VOLUMES`, `EVENTS`, `VERSION`, `PING`. `SERVICES`
+  is off because each section is a path prefix: it would also serve every
+  service's full spec (env included) and `/services/<id>/logs`. The
   server finds its own node from `NODE_ID` (the Swarm template `{{.Node.ID}}`),
   so it needs no container inspect. With the panel off, the proxy and its
   network are not deployed.
@@ -67,6 +72,12 @@ Deployed by the skfence or skfenceha playbook. The image is built on the node
 that runs it and tagged with a hash of this directory, so a change here rolls
 the service on the next deploy. Files land in
 `/var/data/config/<stack>-{env}/error-pages/`.
+
+## Rollback
+
+Do not `docker service rollback <stack>-{env}_error-pages` after a deploy that
+changed the panel: it restores the previous service spec, which can bring the old
+debug panel back. Redeploy the previous framework pin or knob value instead.
 
 ## Troubleshooting (panel on)
 

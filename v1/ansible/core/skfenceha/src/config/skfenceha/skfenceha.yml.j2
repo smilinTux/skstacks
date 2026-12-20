@@ -14,6 +14,17 @@
 
 version: '3.9'
 
+{# The docker provider (standalone-container label discovery) runs only where
+   skfenceha.WORKER_DOCKER_PROVIDER_ENABLED (workers) or
+   skfenceha.ACME_DOCKER_PROVIDER_ENABLED (ACME master) is true, default false
+   for both. The socket-proxy below opens CONTAINERS and EVENTS from the same
+   two knobs, with the same test as traefik.yml.j2 and traefik-worker.yml.j2,
+   so the proxy and the providers cannot drift apart. #}
+{% set _truthy = ['true', 'yes', '1', 'on'] %}
+{% set _docker_provider = ((skfenceha.WORKER_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower) in _truthy) or ((skfenceha.ACME_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower) in _truthy) %}
+{# skfenceha.BACKEND_TRANSPORTS (default empty): CA files for the
+   backend-ca-<name>@file transports in services.yml, mounted read-only. #}
+{% set _backend_ca = skfenceha.BACKEND_TRANSPORTS | default({}, true) %}
 services:
 
   # ACME master: certificate renewal only. Exactly one replica, pinned to
@@ -74,6 +85,10 @@ services:
       - /var/data/config/{{ app }}-{{ env }}/entrypoint.sh:/entrypoint.sh:ro
       - /var/data/config/{{ app }}-{{ env }}/dynamic_acme:/etc/traefik/dynamic:ro
       - /var/data/config/{{ app }}-{{ env }}/traefik.yml:/etc/traefik/traefik.yml:ro
+{% if _backend_ca %}
+      # CA files for the backend-ca-<name>@file transports (skfenceha.BACKEND_TRANSPORTS).
+      - /var/data/config/{{ app }}-{{ env }}/backend-ca:/etc/traefik/backend-ca:ro
+{% endif %}
 {% if (skfenceha.CROWDSEC_PLUGIN_ENABLED | default(true) | string | lower) in ["true", "yes", "1", "on"] %}
       # CrowdSec bouncer local plugin (shared/tasks/traefik_crowdsec_plugin.yml);
       # the versioned source dir rolls the tasks when the plugin is bumped.
@@ -176,6 +191,10 @@ services:
       - /var/data/config/{{ app }}-{{ env }}/entrypoint.sh:/entrypoint.sh:ro
       - /var/data/config/{{ app }}-{{ env }}/dynamic:/etc/traefik/dynamic:ro
       - /var/data/config/{{ app }}-{{ env }}/traefik-worker.yml:/etc/traefik/traefik.yml:ro
+{% if _backend_ca %}
+      # CA files for the backend-ca-<name>@file transports (skfenceha.BACKEND_TRANSPORTS).
+      - /var/data/config/{{ app }}-{{ env }}/backend-ca:/etc/traefik/backend-ca:ro
+{% endif %}
 {% if (skfenceha.CROWDSEC_PLUGIN_ENABLED | default(true) | string | lower) in ["true", "yes", "1", "on"] %}
       # CrowdSec bouncer local plugin (shared/tasks/traefik_crowdsec_plugin.yml);
       # the versioned source dir rolls the tasks when the plugin is bumped.
@@ -206,10 +225,27 @@ services:
           memory: 32M
     environment:
       API_VERSION: "1.44"
-      # Read-only: Traefik only reads Swarm state. Only the sections its providers call
-      # are on (swarm and docker providers); VERSION and EVENTS are on by default in the proxy image.
+      # Read-only (POST 0): Traefik only reads. The swarm provider polls every 15 s and
+      # calls /version (every poll), /services, /tasks, /networks and /nodes/<id>; it
+      # never calls /events. VERSION and PING stay on (the image's default).
+      #
+      # CONTAINERS and EVENTS are on only while a docker provider runs
+      # (skfenceha.WORKER_DOCKER_PROVIDER_ENABLED or ACME_DOCKER_PROVIDER_ENABLED, default
+      # false): that provider lists and inspects every container and watches /events.
+      # CONTAINERS opens every GET under /containers in this image, so with it on, anything
+      # on cloud-socket-proxy-<env> reads env, logs and files of every container on a manager.
+      #
+      # What stays readable to anything on that network: each section is a path prefix,
+      # so SERVICES also serves full service specs (ContainerSpec.Env included) and
+      # /services/<id>/logs, and TASKS serves the task specs. The swarm provider needs the
+      # service and task lists, so this proxy image cannot narrow them further.
       POST: 0
+{% if _docker_provider %}
       CONTAINERS: 1
+      EVENTS: 1
+{% else %}
+      EVENTS: 0
+{% endif %}
       SERVICES: 1
       TASKS: 1
       NETWORKS: 1
@@ -224,9 +260,11 @@ services:
 {% if _ep_debug %}
   error-pages-docker-proxy:
     # A read-only Docker API proxy for the error-pages debug panel alone, only
-    # with skfenceha.ERROR_PAGES_DEBUG on. Only what the panel reads: node,
-    # service and network lists. No SWARM (it returns the join tokens), no
-    # CONTAINERS (env, logs and files of every container), no VOLUMES.
+    # with skfenceha.ERROR_PAGES_DEBUG on. Only what the panel reads: the node
+    # and network lists. No SWARM (it returns the join tokens), no CONTAINERS
+    # (env, logs and files of every container), no VOLUMES, and no SERVICES:
+    # that section is a path prefix that also serves full service specs (env
+    # included) and /services/<id>/logs, so the panel lists no services.
     # It shares a private internal network with error-pages and nothing else.
     image: tecnativa/docker-socket-proxy:v0.5.0
     deploy:
@@ -250,7 +288,6 @@ services:
       VERSION: 0
       PING: 0
       NODES: 1
-      SERVICES: 1
       NETWORKS: 1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro

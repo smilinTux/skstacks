@@ -208,6 +208,12 @@ providers:
     network: "cloud-socket-proxy-{{ env }}"
     exposedByDefault: false
     watch: true
+{# skfenceha.WORKER_DOCKER_PROVIDER_ENABLED instance var (default false): the
+   docker provider below, for containers that carry Traefik labels as plain
+   containers, not swarm services. Nothing in the framework does. The
+   socket-proxy (skfenceha.yml.j2) opens CONTAINERS and EVENTS from the same
+   knob. With it on, this block renders exactly as before the knob existed. #}
+{% if (skfenceha.WORKER_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower) in ['true', 'yes', '1', 'on'] %}
   docker:
     # Standalone-container label discovery alongside swarm (some services
     # attach Traefik labels as plain containers, not swarm services).
@@ -215,12 +221,17 @@ providers:
     network: "cloud-socket-proxy-{{ env }}"
     exposedByDefault: false
     watch: true
+{% endif %}
   file:
     directory: "/etc/traefik/dynamic"
     watch: true
 
+{# skfenceha.BACKEND_TLS_VERIFY (skip, the default, or verify): see traefik.yml.j2.
+   The named transports in services.yml carry these same forwarding timeouts. #}
 serversTransport:
+{% if (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) != 'verify' %}
   insecureSkipVerify: true
+{% endif %}
   forwardingTimeouts:
 {% if skfenceha.WORKER_FORWARDING_TIMEOUTS | default({}) %}
 {# skfenceha.WORKER_FORWARDING_TIMEOUTS instance var (map) replaces the
