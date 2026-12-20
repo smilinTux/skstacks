@@ -17,6 +17,12 @@
   "docker-compose": {
     "enabled": false
   },
+  "pip_requirements": {
+    "managerFilePatterns": [
+      "/(^|/)[\\w-]*requirements([-.]\\w+)?\\.(txt|pip)$/",
+      "/^tools/sk_estate/requirements/[\\w-]+\\.txt$/"
+    ]
+  },
   "customManagers": [
     {
       "customType": "regex",

@@ -231,6 +231,10 @@ Each entry says what an instance must do, if anything.
   with every update, critical CVE fixes released at once, and which CVEs the
   daily patched-image job covers (OS packages) versus image bumps
   (application code and libraries).
+- `renovate.json` also watches `tools/sk_estate/requirements/*.txt` (the
+  default file pattern missed `controller.txt`), and `requests` there moves
+  2.32.5 -> 2.34.2 (GHSA-gc5v-m9x4-r6x2, medium, fixed in 2.33.0). Starter
+  estates pick it up on their next `sk-estate init --update`.
 - Instance action: none.
 
 ### skvector: update with stop-first, not start-first
