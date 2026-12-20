@@ -26,7 +26,7 @@
 # agent package and the Wazuh apt source on every targeted host. The agent's
 # record on the manager is removed separately (SOP.md "Remove an agent").
 #
-# The agent package is pinned (AGENT_VERSION, default the manager's 4.14.10-1)
+# The agent package is pinned (AGENT_VERSION, default the manager's 4.14.11-1)
 # and held with apt-mark: an agent newer than the manager is unsupported, and
 # skpatch-hosts' nightly full-upgrade must not move it. Bump it together with
 # the manager images.
@@ -67,7 +67,7 @@
     - name: Resolve the agent settings
       set_fact:
         ska_agent_skip: "{{ (skaegis_agent_enabled | default(true) | bool) == false }}"
-        ska_agent_version: "{{ skaegis.AGENT_VERSION | default('4.14.10-1', true) | string }}"
+        ska_agent_version: "{{ skaegis.AGENT_VERSION | default('4.14.11-1', true) | string }}"
         ska_agent_manager: "{{ skaegis.AGENT_MANAGER_ADDRESS | default('', true) | string }}"
         ska_agent_port: "{{ skaegis.AGENT_PORT | default(1514, true) | int }}"
         ska_enrol_port: "{{ skaegis.ENROLMENT_PORT | default(1515, true) | int }}"
@@ -88,7 +88,7 @@
           ERROR: skaegis.AGENT_MANAGER_ADDRESS (the address of a swarm node the
           agents reach on 1514/1515, never a public edge), ENROLMENT_PASSWORD
           (16+ characters, the same value the skaegis deploy writes to the
-          manager), a 4.x AGENT_VERSION like 4.14.10-1 and a plain AGENT_GROUP
+          manager), a 4.x AGENT_VERSION like 4.14.11-1 and a plain AGENT_GROUP
           are required. See README.md "Enrol hosts".
         quiet: true
       when: ska_agent_state == 'present' and not ska_agent_skip

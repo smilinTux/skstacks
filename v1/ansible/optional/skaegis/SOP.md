@@ -1,7 +1,7 @@
 # skaegis: Standard Operating Procedures
 
 Deploys and operates continuous CVE detection on the swarm: unmodified upstream
-[Wazuh](https://github.com/wazuh/wazuh-docker) 4.14.10 (GPL-2.0), as an indexer, a manager, a dashboard and a
+[Wazuh](https://github.com/wazuh/wazuh-docker) 4.14.11 (GPL-2.0), as an indexer, a manager, a dashboard and a
 backup sidecar, every image pinned by digest. skaegis is the Detect step of the suite (Defend sksec, Detect
 skaegis, Remediate skpatch). Called by: the operator (ad hoc deploys and enrolment today); the Remediate half
 consumes its findings ([`docs/skpatch-program.md`](../../../../docs/skpatch-program.md)).
@@ -439,7 +439,7 @@ All configuration is the vault block `skaegis:`. The full table, with defaults, 
 - **Crypto component status:** not a crypto component under `SK_REPO_DOC_STANDARD`'s definition. It operates
   standard TLS, OIDC and the upstream product's own mechanisms and implements no protocol of its own.
   CRYPTOGRAPHY_STANDARD compliance: N/A.
-- **Upstream:** Wazuh 4.14.10 (indexer, manager, dashboard), certificate tool `wazuh-certs-generator` 0.0.5,
+- **Upstream:** Wazuh 4.14.11 (indexer, manager, dashboard), certificate tool `wazuh-certs-generator` 0.0.5,
   all digest-pinned.
 - **Version phase:** framework `v1` tree (this repo's [Versions table](../../../../README.md#versions)).
 

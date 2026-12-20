@@ -358,7 +358,7 @@ rotate it.
 
 ### skaegis
 
-Continuous CVE detection on unmodified upstream [Wazuh](https://github.com/wazuh/wazuh-docker) 4.14.10
+Continuous CVE detection on unmodified upstream [Wazuh](https://github.com/wazuh/wazuh-docker) 4.14.11
 (GPL-2.0): an indexer, a manager, a dashboard and a backup sidecar, every image
 pinned by digest. It is the Detect step of the suite: Defend (sksec), Detect
 (skaegis), Remediate ([skpatch](./skpatch-program.md)). It detects known,

@@ -115,7 +115,10 @@ Each entry says what an instance must do, if anything.
   CVEs only) of every v1 template image found these defaults fixable by a patch, minor or same-tag
   rebuild. Each new pin was scanned before adoption. No major version changes, no template or config
   changes beyond the image references.
-  - skaegis: Wazuh dashboard, indexer and manager `4.14.10` -> `4.14.11` (all three move together).
+  - skaegis: Wazuh dashboard, indexer and manager `4.14.10` -> `4.14.11` (all three move together; the
+    upstream wazuh-docker configs are unchanged between the two). The agent version that must match the
+    manager moves with them: `AGENT_VERSION` default `4.14.11-1`, and the Windows installer's pinned MSI
+    version and SHA-256.
   - skhub: Talk HPB `aio-talk:latest` rebuilt digest, Talk recording `20261119_161514` ->
     `20261218_164617`, whiteboard `v2.1.2` -> `v2.1.3`, Collabora `26.04.6.1.1` -> `26.04.7.1.1`.
   - skorch: n8n `2.49.5` -> `2.50.16`.
@@ -132,7 +135,8 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none for instances that use the defaults; the next deploy of each role pulls
   the new image. An instance that overrides one of these image knobs keeps its own pin. Back up skorch
   and skaegis data before their deploy as usual (n8n and Wazuh may run their own schema updates on
-  start).
+  start). skaegis agents stay on their installed version until `provision_skaegis_agents.yml` runs
+  again; run it after the manager deploy to move them to `4.14.11-1`.
 
 ### skhub: make Nextcloud and cron memory limits configurable
 
