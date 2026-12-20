@@ -33,6 +33,9 @@ pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason
 GOLDEN = json.loads((Path(__file__).parent / "fixtures/sksso_secrets/golden_default_render.json").read_text())
 BASE = yaml.safe_load((rp.VARS / "sksso.example.yml").read_text())["sksso"]
 SET = yaml.safe_load((rp.VARS / "sksso.set.yml").read_text())["sksso"]
+# Knobs added to sksso.set.yml after the golden baseline render a label of their own
+# (test_skfenceha_proxy_and_backend_tls.py covers it); the golden compares main's set.
+SET.pop("SERVER_BACKEND_TRANSPORT", None)
 BOOT = {"AUTHENTIK_BOOTSTRAP_EMAIL": "admin@example.test",
         "AUTHENTIK_BOOTSTRAP_PASSWORD": "example-bootstrap-password-not-a-secret",
         "AUTHENTIK_BOOTSTRAP_TOKEN": "example-bootstrap-token-not-a-secret"}
