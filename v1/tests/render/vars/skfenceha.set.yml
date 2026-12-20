@@ -3,6 +3,12 @@
 skfenceha:
   ACME_ENABLED: true
   ACME_DOCKER_PROVIDER_ENABLED: true
+  WORKER_DOCKER_PROVIDER_ENABLED: true
+  BACKEND_TLS_VERIFY: verify
+  BACKEND_TRANSPORTS:
+    example:
+      ca_file: backend-ca/example-ca.pem
+      server_name: backend.example.test
   ERROR_PAGES_DEBUG: 'on'
   ROUTER_CERT_RESOLVER: ''
   CROWDSEC_ENABLED: true

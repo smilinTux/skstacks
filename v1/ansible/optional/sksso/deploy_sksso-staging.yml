@@ -209,6 +209,15 @@
           sksso.SERVER_BACKEND_SCHEME must be http (Authentik port 9000, the
           default) or https (port 9443), got {{ sksso.SERVER_BACKEND_SCHEME | default('http') }}.
 
+    - name: Fail closed on an invalid sksso.SERVER_BACKEND_TRANSPORT
+      assert:
+        that:
+          - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^([a-z0-9][a-z0-9-]*(@[a-z]+)?)?\Z')
+        fail_msg: >-
+          sksso.SERVER_BACKEND_TRANSPORT must be empty (the default) or a Traefik
+          serversTransport name such as backend-selfsigned (read as
+          backend-selfsigned@file), got {{ sksso.SERVER_BACKEND_TRANSPORT }}.
+
     - name: Fail closed on an invalid sksso.SSO_LABEL
       assert:
         that:
@@ -503,6 +512,42 @@
     # on when its default-no-error-pages chain holds crowdsec-bouncer@file. These tasks only
     # read: they never fail the play (also under --check, or when a file is missing or not
     # parseable), change nothing, and print nothing unless the warning applies.
+    # An https Authentik backend (sksso.SERVER_BACKEND_SCHEME: https) has its own
+    # self-signed certificate. Behind a skfenceha edge with
+    # skfenceha.BACKEND_TLS_VERIFY: verify, it needs sksso.SERVER_BACKEND_TRANSPORT
+    # (backend-selfsigned) or every SSO login fails. Vaults are per role, so the
+    # edge's mode is read from the static file it rendered
+    # (<config root>/skfenceha-<env>/traefik-worker.yml): verify when that file has
+    # no global insecureSkipVerify. No file (another node, a skfence edge, --check
+    # on a first deploy): no refusal.
+    - name: Read the skfenceha worker static config for the backend TLS check
+      slurp:
+        src: "{{ sksso_edge_config_root }}/skfenceha-{{ env }}/traefik-worker.yml"
+      register: sksso_edge_worker_slurp
+      failed_when: false
+      changed_when: false
+      when: (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
+      tags:
+        - compose
+
+    - name: Refuse an https Authentik backend with no transport behind an edge that verifies backend TLS
+      vars:
+        _worker_static: "{{ sksso_edge_worker_slurp.content | default('') | b64decode }}"
+      assert:
+        that:
+          - (_worker_static | length == 0) or (_worker_static is search('(?m)^serversTransport:\n  insecureSkipVerify:\s*true\s*$'))
+        fail_msg: >-
+          sksso.SERVER_BACKEND_SCHEME is https and sksso.SERVER_BACKEND_TRANSPORT is empty,
+          but the skfenceha edge verifies backend certificates (BACKEND_TLS_VERIFY: verify),
+          so Traefik would refuse Authentik's own certificate and SSO login would fail.
+          Set sksso.SERVER_BACKEND_TRANSPORT: backend-selfsigned (the edge defines it), or
+          SERVER_BACKEND_SCHEME: http. See the skfenceha README, "Backend TLS".
+      when:
+        - (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
+        - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | length) == 0
+      tags:
+        - compose
+
     - name: Read the rendered {{ app }} compose file for the CrowdSec check
       slurp:
         src: "{{ sksso_compose_file }}"

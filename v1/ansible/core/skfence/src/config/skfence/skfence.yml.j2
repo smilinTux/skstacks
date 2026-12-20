@@ -87,6 +87,10 @@ services:
       - /var/data/logs/skfence-{{ env }}/traefik:/var/log/traefik
       - /var/data/config/skfence-{{ env }}/dynamic:/etc/traefik/dynamic:ro
       - /var/data/config/skfence-{{ env }}/traefik.yml:/etc/traefik/traefik.yml:ro
+{% if skfence.BACKEND_TRANSPORTS | default({}, true) %}
+      # CA files for the backend-ca-<name>@file transports (skfence.BACKEND_TRANSPORTS).
+      - /var/data/config/skfence-{{ env }}/backend-ca:/etc/traefik/backend-ca:ro
+{% endif %}
 {% if (skfence.CROWDSEC_PLUGIN_ENABLED | default(true) | string | lower) in ["true", "yes", "1", "on"] %}
       # CrowdSec bouncer local plugin (shared/tasks/traefik_crowdsec_plugin.yml);
       # the versioned source dir rolls the tasks when the plugin is bumped.

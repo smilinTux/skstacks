@@ -6,6 +6,39 @@ http:
       loadBalancer:
         servers:
           - url: "http://skfenceha-{{ env }}_error-pages:8080"
+
+{# Named backend transports (skfenceha.BACKEND_TLS_VERIFY, BACKEND_TRANSPORTS).
+   A service opts in with the label
+   traefik.http.services.<svc>.loadbalancer.serverstransport=<name>@file, or
+   serversTransport: <name>@file on a file-provider service.
+   - backend-selfsigned: skips verification for that one backend, for a
+     certificate no CA of ours signed (Authentik's own on 9443).
+   - backend-ca-<name>: verifies against the CA file <name>.pem (placed
+     read-only at /etc/traefik/backend-ca/) and the name in the certificate,
+     from skfenceha.BACKEND_TRANSPORTS: {<name>: {ca_file, server_name}}.
+   A named transport does not inherit the default transport's timeouts, so each
+   one carries the same forwardingTimeouts as serversTransport in the static file. #}
+{% macro _forwarding_timeouts() %}
+      forwardingTimeouts:
+{% if skfenceha.WORKER_FORWARDING_TIMEOUTS | default({}) %}
+{% for _timeout_name, _timeout_value in skfenceha.WORKER_FORWARDING_TIMEOUTS.items() %}
+        {{ _timeout_name }}: {{ _timeout_value }}
+{% endfor %}
+{% else %}
+        responseHeaderTimeout: 30s
+        dialTimeout: 10s
+        idleConnTimeout: 90s
+{% endif %}
+{% endmacro %}
+  serversTransports:
+    backend-selfsigned:
+      insecureSkipVerify: true
+{{ _forwarding_timeouts() }}{% for _ca_name, _ca in (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | dictsort %}
+    backend-ca-{{ _ca_name }}:
+      serverName: {{ _ca.server_name | string | tojson }}
+      rootCAs:
+        - /etc/traefik/backend-ca/{{ _ca_name }}.pem
+{{ _forwarding_timeouts() }}{% endfor %}
 {% if (skfenceha.MAIL_ENTRYPOINTS | default(false) | string | lower) in ["true", "yes", "1", "on"] %}
 
 # skfenceha.MAIL_ENTRYPOINTS: the PROXY protocol v2 transport the skmail TCP

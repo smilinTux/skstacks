@@ -142,6 +142,72 @@
           see the skfenceha README, "Error pages".
         quiet: true
 
+    - name: Validate the skfenceha docker provider knobs (true or false)
+      # WORKER_DOCKER_PROVIDER_ENABLED (workers) and ACME_DOCKER_PROVIDER_ENABLED
+      # (ACME master), default false: standalone-container label discovery. The
+      # socket-proxy opens CONTAINERS and EVENTS only while one of them is true.
+      vars:
+        _docker_provider_knobs:
+          WORKER_DOCKER_PROVIDER_ENABLED: "{{ skfenceha.WORKER_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower }}"
+          ACME_DOCKER_PROVIDER_ENABLED: "{{ skfenceha.ACME_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower }}"
+      assert:
+        that:
+          - _docker_provider_knobs.values() | reject('in', ['true', 'false', 'yes', 'no', '1', '0', 'on', 'off']) | list | length == 0
+        fail_msg: >-
+          ERROR: skfenceha.WORKER_DOCKER_PROVIDER_ENABLED and ACME_DOCKER_PROVIDER_ENABLED
+          must be true or false (got {{ _docker_provider_knobs }}). Default false;
+          see the skfenceha README, "Docker socket proxy".
+        quiet: true
+
+    - name: Validate skfenceha.BACKEND_TLS_VERIFY (skip or verify)
+      vars:
+        _backend_tls_verify: "{{ skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower }}"
+      assert:
+        that:
+          - _backend_tls_verify in ['skip', 'verify']
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TLS_VERIFY must be skip or verify
+          (got {{ _backend_tls_verify }}). Default skip;
+          see the skfenceha README, "Backend TLS".
+        quiet: true
+
+    - name: Validate skfenceha.BACKEND_TRANSPORTS (a map)
+      # Named CA transports backend-ca-<name>@file (README, "Backend TLS").
+      vars:
+        _backend_transports: "{{ skfenceha.BACKEND_TRANSPORTS | default({}, true) }}"
+      assert:
+        that:
+          - _backend_transports is mapping
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TRANSPORTS must be a map of
+          name: {ca_file: <path>, server_name: <name in the certificate>}.
+        quiet: true
+
+    - name: Validate each skfenceha.BACKEND_TRANSPORTS entry
+      assert:
+        that:
+          - (item.key | string) is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z')
+          - item.value is mapping
+          - (item.value.ca_file | default('', true) | string | length) > 0
+          - (item.value.server_name | default('', true) | string) is match('^[A-Za-z0-9*]([A-Za-z0-9.-]*[A-Za-z0-9])?\Z')
+        fail_msg: >-
+          ERROR: skfenceha.BACKEND_TRANSPORTS entry {{ item.key }} is invalid: the name must be
+          lowercase letters, digits and hyphens (it becomes the transport backend-ca-<name>),
+          ca_file a path (absolute, or relative to the inventory directory) and server_name
+          the DNS name in the backend's certificate.
+        quiet: true
+      loop: "{{ (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Warn while skfenceha.BACKEND_TLS_VERIFY is skip
+      debug:
+        msg: >-
+          WARNING: skfenceha.BACKEND_TLS_VERIFY is skip (the default), so Traefik does not
+          verify the certificate of any HTTPS backend that has no transport of its own.
+          Move to verify in stages (skfenceha README, "Backend TLS"). The deploy is not stopped.
+      when: (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) == 'skip'
+
     - name: Define default network variables when not provided in vault
       set_fact:
         app_networks: "{{ skfenceha_staging_networks | default([
@@ -464,6 +530,34 @@
       tags:
         - config
         - dynamic
+
+    # skfenceha.BACKEND_TRANSPORTS: the CA file of each backend-ca-<name>@file
+    # transport, mounted read-only into Traefik at /etc/traefik/backend-ca/.
+    # Removing an entry leaves its file; delete it by hand.
+    - name: Place the CA files of the skfenceha.BACKEND_TRANSPORTS transports
+      when: (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | length > 0
+      tags:
+        - config
+        - dynamic
+      block:
+        - name: Create the backend CA directory
+          file:
+            path: "/var/data/config/{{ app }}-{{ env }}/backend-ca"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Copy each backend CA file
+          copy:
+            src: "{{ item.value.ca_file if item.value.ca_file is abs else inventory_dir ~ '/' ~ item.value.ca_file }}"
+            dest: "/var/data/config/{{ app }}-{{ env }}/backend-ca/{{ item.key }}.pem"
+            owner: root
+            group: root
+            mode: '0644'
+          loop: "{{ (skfenceha.BACKEND_TRANSPORTS | default({}, true)) | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
 
     - name: Deploy dynamic config (routers, services, middlewares, TLS options) to both the worker and ACME-master directories
       template:

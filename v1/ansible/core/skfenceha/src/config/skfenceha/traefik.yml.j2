@@ -75,10 +75,10 @@ providers:
     network: "cloud-socket-proxy-{{ env }}"
     exposedByDefault: false
     watch: true
-{% if skfenceha.ACME_DOCKER_PROVIDER_ENABLED | default(false) %}
+{% if (skfenceha.ACME_DOCKER_PROVIDER_ENABLED | default(false, true) | string | lower) in ['true', 'yes', '1', 'on'] %}
   # skfenceha.ACME_DOCKER_PROVIDER_ENABLED instance var (default false):
-  # standalone-container label discovery on the ACME master too, the same
-  # block the worker role always carries.
+  # standalone-container label discovery on the ACME master. The socket-proxy
+  # (skfenceha.yml.j2) opens CONTAINERS and EVENTS from the same knob.
   docker:
     endpoint: "tcp://tasks.{{ app }}-{{ env }}_socket-proxy:2375"
     network: "cloud-socket-proxy-{{ env }}"
@@ -89,8 +89,14 @@ providers:
     directory: "/etc/traefik/dynamic"
     watch: true
 
+{# skfenceha.BACKEND_TLS_VERIFY (skip, the default, or verify): skip keeps the
+   global insecureSkipVerify (every HTTPS backend without a transport of its own
+   is not verified); verify drops it. Backends that need an exception name a
+   transport from services.yml (backend-selfsigned@file, backend-ca-<name>@file). #}
 serversTransport:
+{% if (skfenceha.BACKEND_TLS_VERIFY | default('skip', true) | string | lower) != 'verify' %}
   insecureSkipVerify: true
+{% endif %}
   forwardingTimeouts:
     responseHeaderTimeout: 15s
 

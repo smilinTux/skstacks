@@ -301,6 +301,13 @@ services:
 {% set _sso_https = (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https' %}
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.loadbalancer.server.scheme={{ 'https' if _sso_https else 'http' }}"
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.loadbalancer.server.port={{ '9443' if _sso_https else '9000' }}"
+{# sksso.SERVER_BACKEND_TRANSPORT (default empty: no label): the edge's named
+   transport for the https backend, e.g. backend-selfsigned (Authentik's own
+   certificate). A bare name means <name>@file. The edge must define it first. #}
+{% set _sso_transport = sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string %}
+{% if _sso_transport %}
+        - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.loadbalancer.serverstransport={{ _sso_transport if '@' in _sso_transport else _sso_transport ~ '@file' }}"
+{% endif %}
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.loadbalancer.sticky=true"
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.loadbalancer.sticky.cookie=true"
         - "traefik.http.services.{{ app }}{% if env != 'prod' %}-{{ env }}{% endif %}-server.loadbalancer.sticky.cookie.name=authentik-session"

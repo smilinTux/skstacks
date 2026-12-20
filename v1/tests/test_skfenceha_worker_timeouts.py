@@ -73,6 +73,7 @@ def test_empty_responding_timeouts_renders_no_transport_block():
 # --- serversTransport forwarding timeouts ---------------------------------
 
 def test_forwarding_timeouts_default_unchanged():
+    # insecureSkipVerify stays while skfenceha.BACKEND_TLS_VERIFY is skip (the default)
     st = render_worker()["serversTransport"]
     assert st["insecureSkipVerify"] is True
     assert st["forwardingTimeouts"] == {"responseHeaderTimeout": "30s", "dialTimeout": "10s", "idleConnTimeout": "90s"}

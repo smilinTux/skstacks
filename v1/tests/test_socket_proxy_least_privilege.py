@@ -7,15 +7,18 @@ Traefik (skfence, skfenceha) only reads Swarm state, so its proxy is read-only
   swarm provider  : GET /version, /services, /networks, /tasks, /nodes/{id}
   docker provider : GET /version, /events, /containers/json, /containers/{id}/json
 
-/version and /events are on by default in the proxy image, so the flags below
-list SERVICES, TASKS, NETWORKS, NODES (and CONTAINERS where the docker
-provider runs). Nothing else reaches the Traefik proxy.
+/version and /events are on by default in the proxy image. The swarm provider
+polls and never calls /events, so both proxies turn EVENTS off and list SERVICES,
+TASKS, NETWORKS, NODES. skfenceha runs no docker provider by default; its proxy
+turns CONTAINERS and EVENTS on only while skfenceha.WORKER_DOCKER_PROVIDER_ENABLED
+or ACME_DOCKER_PROVIDER_ENABLED is true (test_skfenceha_proxy_and_backend_tls.py
+covers every combination). Nothing else reaches the Traefik proxy.
 
 The other consumers each get a proxy of their own so Traefik's proxy is never
 widened for them:
   - skfenceha error-pages: no proxy at all by default; with ERROR_PAGES_DEBUG on,
-    a read-only proxy of its own for the debug panel, NODES, SERVICES and NETWORKS
-    only (test_error_pages_debug_off.py covers the knob);
+    a read-only proxy of its own for the debug panel, NODES and NETWORKS only
+    (test_error_pages_debug_off.py covers the knob);
   - skport (Portainer): a management UI, same flags as before, private proxy.
 """
 import pathlib
@@ -73,15 +76,15 @@ def _on(env):
 @pytest.mark.parametrize("env", ENVS)
 @pytest.mark.parametrize("which,expected", [
     ("skfence", {"SERVICES", "TASKS", "NETWORKS", "NODES"}),
-    ("skfenceha", {"SERVICES", "TASKS", "NETWORKS", "NODES", "CONTAINERS"}),
+    ("skfenceha", {"SERVICES", "TASKS", "NETWORKS", "NODES"}),
 ])
 def test_traefik_proxy_is_read_only_and_minimal(which, expected, env):
     e = _env(_services(which, env)["socket-proxy"])
     assert e.get("POST") == "0", e
     assert not (_on(e) & OFF_ALWAYS), e
     assert _on(e) == expected, e
-    # the swarm provider polls and never calls /events; the docker provider (skfenceha) does
-    assert e.get("EVENTS") == ("0" if which == "skfence" else None), e
+    # the swarm provider polls and never calls /events (skfenceha: no docker provider by default)
+    assert e.get("EVENTS") == "0", e
 
 
 @pytest.mark.parametrize("env", ENVS)
@@ -95,7 +98,7 @@ def test_skfenceha_error_pages_has_its_own_read_only_proxy(env):
     proxy = svcs[host]
     e = _env(proxy)
     assert e.get("POST") == "0", e
-    assert _on(e) == {"NODES", "SERVICES", "NETWORKS"}, e
+    assert _on(e) == {"NODES", "NETWORKS"}, e
     # and only the error-pages service shares a network with it
     nets = set(proxy["networks"])
     assert len(nets) == 1
