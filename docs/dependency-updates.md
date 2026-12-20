@@ -85,6 +85,32 @@ is a single `AGENTS.md` placeholder with nothing to pin.
 - Everything else (minor/patch, or majors not on that list) opens as a
   normal PR for review.
 
+## Cadence: weekly release, critical fixes at once
+
+- **Every update opens, every week.** `renovate.json` sets
+  `prConcurrentLimit` and `prHourlyLimit` to `0` (no cap) for this repo, and
+  a `major` rule sets `prConcurrentLimit: 0` too, so Renovate's Monday run
+  opens every pending update. The shared preset's caps (10 open PRs, and 1
+  for majors counted against all open Renovate PRs) let a backlog build up
+  behind them. Majors on the `dependencyDashboardApproval` list still wait
+  for a tick on the Dependency Dashboard.
+- Renovate also watches `tools/sk_estate/requirements/*.txt` (pip) and
+  `tools/sk_estate/requirements/collections.yml` (Ansible collections); the
+  default file patterns do not match those names.
+- **One release a week.** The week's Renovate PRs and the daily patched-image
+  PRs (`skpatch-images.yml`) are reviewed and merged, the full lab gate runs
+  on the result, and the release is tagged from the exact tested commit.
+  Majors that need a migration (the `dependencyDashboardApproval` list
+  above) move one at a time with their own notes.
+- **Critical CVEs do not wait for the week.** Renovate's security PRs (from
+  GitHub's Dependabot alerts, which must be enabled on the repo, and from
+  OSV) are created at once with the `security` label and get their own
+  release, still through the full gate.
+- Operating-system package CVEs inside pinned images are patched daily by
+  `skpatch-images.yml` (Trivy plus Copacetic). CVEs in application code or
+  libraries inside an image are fixed only by moving to a newer image, which
+  is what the Renovate PRs do.
+
 ## How an update actually ships
 
 1. Renovate opens a PR against `main` (or updates the Dependency Dashboard

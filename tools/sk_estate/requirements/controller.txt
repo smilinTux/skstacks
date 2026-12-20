@@ -3,6 +3,6 @@
 ansible-core==2.21.3
 PyYAML==6.0.3
 docker==7.1.0
-requests==2.32.5
+requests==2.34.2
 # The packages the framework's own playbooks need on the controller.
 -r ../../../v1/ansible/requirements-controller.txt
