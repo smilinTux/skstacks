@@ -50,9 +50,9 @@ Each entry says what an instance must do, if anything.
   `backend-selfsigned` with `SERVER_BACKEND_SCHEME: https`). Both orders are guarded, from what the other
   role rendered or runs on the node the play runs on: the sksso play refuses `https` with no transport when the
   skfenceha worker static file verifies, and refuses a transport that no file in the edge's rendered `dynamic/`
-  directory defines (sksso deployed before the edge), both before it writes its stack file; the skfenceha play
-  refuses `verify` while sksso reaches Authentik over `https` with no transport label (the live service labels,
-  or the rendered stack file when the service cannot be inspected).
+  directory defines (sksso deployed before the edge), both first, before it writes anything; the skfenceha play
+  refuses `verify` while sksso reaches Authentik over `https` with no transport label, in either the live
+  service labels or the rendered stack file (its next deploy).
 - skfence never had the global skip, so sksso with `SERVER_BACKEND_SCHEME: https` behind skfence needs
   `SERVER_BACKEND_TRANSPORT: backend-selfsigned` (reasoned from the config, not lab-tested).
 - **Instance action**: none. To move an estate to `verify`, follow the staged steps in the skfenceha README,

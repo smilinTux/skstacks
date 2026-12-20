@@ -232,17 +232,19 @@ Each play checks the other role, on the node it runs on (as sksso's CrowdSec che
 the edge's middlewares; where nothing can be read it does not check):
 
 - the skfenceha play refuses `verify` while sksso reaches Authentik over `https` with no
-  `serverstransport` label. It reads the live labels of `sksso-<env>_server`
-  (`docker service inspect`, read-only), and only when that service cannot be inspected
-  the rendered `/var/data/config/sksso-<env>/sksso.yml`;
+  `serverstransport` label. It reads both the live labels of `sksso-<env>_server`
+  (`docker service inspect`, read-only: what runs now) and the rendered
+  `/var/data/config/sksso-<env>/sksso.yml` (what the next sksso deploy runs), and refuses
+  when either one shows it;
 - the sksso play refuses `SERVER_BACKEND_SCHEME: https` with no transport when
   `/var/data/config/skfenceha-<env>/traefik-worker.yml` verifies;
 - the sksso play refuses a `SERVER_BACKEND_TRANSPORT` that no file in the edge's rendered
   `dynamic/` directory (the framework's `services.yml` and any `EXTRA_DYNAMIC_FILES`)
-  defines under `http` `serversTransports` (sksso deployed before the edge).
+  defines under `http` `serversTransports` (sksso deployed before the edge). Each file is
+  parsed as YAML; one that does not parse is matched by pattern instead.
 
-The sksso checks run before its stack file is written, so a refused sksso run leaves the
-previous file in place.
+The sksso checks run first, before anything is written, so a refused sksso run leaves the
+previous stack file, secret files, env files and blueprints in place.
 
 Rollback: set
 `BACKEND_TLS_VERIFY: skip` and redeploy skfenceha (a rolling worker restart); for one

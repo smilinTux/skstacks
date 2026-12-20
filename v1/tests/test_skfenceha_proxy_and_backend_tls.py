@@ -359,14 +359,19 @@ SKSSO_CHECKS = ["Read the skfenceha worker static config for the backend TLS che
                 "Refuse an https Authentik backend with no transport behind an edge that verifies backend TLS"]
 
 
+def _guards_first(order):
+    """The backend TLS guards open the tasks, before anything is written: a refused run must
+    leave the previous sksso.yml, secret files, env files and blueprints untouched."""
+    guards = SKSSO_CHECKS + TRANSPORT_CHECKS
+    assert order[:len(guards) + 1] == ["Deploying {{ app }}"] + guards, order[:len(guards) + 1]
+
+
 def _sksso_checks(env):
     play = _play(SKSSO / f"deploy_sksso-{env}.yml")
     tasks = {t.get("name"): t for t in play["tasks"]}
     order = [t.get("name") for t in play["tasks"]]
     assert all(n in tasks for n in SKSSO_CHECKS)
-    # before the compose file is written: a refused run leaves the previous sksso.yml in place
-    assert order.index(SKSSO_CHECKS[0]) < order.index(SKSSO_CHECKS[1]) < order.index(
-        "Process {{ app }} Docker Compose template")
+    _guards_first(order)
     assert tasks[SKSSO_CHECKS[0]].get("failed_when") is False
     pre = [t.get("name") for t in play["pre_tasks"]]
     assert "Fail closed on an invalid sksso.SERVER_BACKEND_TRANSPORT" in pre
@@ -444,6 +449,7 @@ def test_skfenceha_refuses_verify_while_sksso_has_no_transport(tmp_path, env, ve
 
 TRANSPORT_CHECKS = ["Find the edge's rendered dynamic files for the backend transport check",
                     "Read the edge's rendered dynamic files for the backend transport check",
+                    "Parse the edge's rendered dynamic files for the backend transport check",
                     "Refuse a backend transport the edge does not define"]
 # What services.yml looked like before the named transports (an edge not yet at this release).
 OLD_SERVICES = """http:
@@ -465,10 +471,10 @@ def _transport_checks(env):
     play = _play(SKSSO / f"deploy_sksso-{env}.yml")
     tasks = {t.get("name"): t for t in play["tasks"]}
     order = [t.get("name") for t in play["tasks"]]
-    idx = [order.index(n) for n in TRANSPORT_CHECKS]
-    assert idx == sorted(idx) and idx[-1] < order.index("Process {{ app }} Docker Compose template")
+    _guards_first(order)
     assert tasks[TRANSPORT_CHECKS[0]].get("failed_when") is False
     assert tasks[TRANSPORT_CHECKS[1]].get("failed_when") is False
+    assert tasks[TRANSPORT_CHECKS[2]].get("ignore_errors") is True
     return [tasks[n] for n in TRANSPORT_CHECKS]
 
 
@@ -506,37 +512,77 @@ def test_sksso_refuses_a_transport_the_edge_does_not_define(tmp_path, env, edge,
                  "sksso_edge_config_root": str(tmp_path / "cfg")})
     assert (proc.returncode == 0) is ok, proc.stdout
     if not ok:
-        assert "does not define it" in proc.stdout
+        assert "no file in the edge's rendered dynamic directory defines it" in proc.stdout
 
 
-# ---------------------------------------------------------------- live labels win over the file
+# ---------------------------------------------------------------- live labels and the file both count
 
-def _live(env, https=True, transport=False):
+def _live(env, https=True, transport=False, **extra):
     svc = "sksso" if env == "prod" else f"sksso-{env}"
     labels = {f"traefik.http.services.{svc}-server.loadbalancer.server.scheme": "https" if https else "http",
               f"traefik.http.services.{svc}-server.loadbalancer.server.port": "9443" if https else "9000"}
-    if transport:
-        labels[f"traefik.http.services.{svc}-server.loadbalancer.serverstransport"] = "backend-selfsigned@file"
+    if transport is not False:
+        labels[f"traefik.http.services.{svc}-server.loadbalancer.serverstransport"] = (
+            "backend-selfsigned@file" if transport is True else transport)
+    labels.update(extra)
     return labels
+
+
+HTTPS_FILE = {"SERVER_BACKEND_SCHEME": "https"}
+FIXED_FILE = {"SERVER_BACKEND_SCHEME": "https", "SERVER_BACKEND_TRANSPORT": "backend-selfsigned"}
 
 
 @needs_ansible
 @pytest.mark.parametrize("env", ENVS)
-@pytest.mark.parametrize("live,file_sksso,ok", [
-    # the stack file was rendered with the transport but never deployed: the live service decides
-    ("https-none", {"SERVER_BACKEND_SCHEME": "https", "SERVER_BACKEND_TRANSPORT": "backend-selfsigned"}, False),
-    ("transport", {"SERVER_BACKEND_SCHEME": "https"}, True),
-    ("http", {"SERVER_BACKEND_SCHEME": "https"}, True),
-    ("transport", None, True),
-], ids=["live-https-none-file-has-transport", "live-transport-file-none", "live-http", "live-transport-no-file"])
-def test_skfenceha_reads_the_live_sksso_labels_first(tmp_path, env, live, file_sksso, ok):
+@pytest.mark.parametrize("live,file_sksso,ok,source", [
+    # the stack file was rendered with the transport but never deployed: the running service refuses
+    ("https-none", FIXED_FILE, False, "the running service"),
+    # the transport was deployed, but the next sksso deploy would drop it: the file refuses
+    ("transport", HTTPS_FILE, False, "the rendered stack file"),
+    ("https-none", HTTPS_FILE, False, "the running service and the rendered stack file"),
+    ("transport", FIXED_FILE, True, None),
+    ("http", {"SERVER_BACKEND_SCHEME": "http"}, True, None),
+    ("http", HTTPS_FILE, False, "the rendered stack file"),
+    ("transport", None, True, None),
+    ("https-none", None, False, "the running service"),
+    # exact keys, not a substring: another label carrying the transport text does not count
+    ("other-label-has-transport", FIXED_FILE, False, "the running service"),
+    ("empty-transport", FIXED_FILE, False, "the running service"),
+    ("other-service-https", FIXED_FILE, True, None),
+], ids=["live-https-none-file-fixed", "live-transport-file-https-none", "both-https-none", "both-fixed",
+        "both-http", "live-http-file-https-none", "live-transport-no-file", "live-https-none-no-file",
+        "transport-text-in-another-label", "empty-serverstransport", "another-service-https"])
+def test_skfenceha_checks_the_live_labels_and_the_file(tmp_path, env, live, file_sksso, ok, source):
     if file_sksso is not None:
         _sksso_stack(tmp_path, env, **file_sksso)
-    labels = {"https-none": _live(env), "transport": _live(env, transport=True), "http": _live(env, https=False)}[live]
+    svc = "sksso" if env == "prod" else f"sksso-{env}"
+    labels = {
+        "https-none": _live(env), "transport": _live(env, transport=True), "http": _live(env, https=False),
+        "other-label-has-transport": _live(env, **{
+            f"traefik.http.services.{svc}-http.loadbalancer.serverstransport": "backend-selfsigned@file",
+            "note": "serverstransport=backend-selfsigned@file"}),
+        "empty-transport": _live(env, transport=" "),
+        "other-service-https": _live(env, https=False, **{
+            f"traefik.http.services.{svc}-capauth.loadbalancer.server.scheme": "https"}),
+    }[live]
     proc = _run(tmp_path, _checks("skfenceha", env), _ha_vars(tmp_path, env, {"BACKEND_TLS_VERIFY": "verify"}, labels))
     assert (proc.returncode == 0) is ok, proc.stdout
     if not ok:
-        assert "the running service" in proc.stdout
+        assert f"sksso ({source})" in proc.stdout
+
+
+@needs_ansible
+@pytest.mark.parametrize("stdout", ["null", "", "not json", "[]"])
+def test_skfenceha_tolerates_odd_inspect_output(tmp_path, stdout):
+    """No labels at all, or output that is not a JSON object: the live side shows nothing unsafe."""
+    _sksso_stack(tmp_path, "prod", **FIXED_FILE)
+    fake = tmp_path / "odd-docker"
+    fake.write_text(f"#!/bin/sh\nprintf '%s' '{stdout}'\n")
+    fake.chmod(0o755)
+    vars_ = _ha_vars(tmp_path, "prod", {"BACKEND_TLS_VERIFY": "verify"})
+    vars_["skfenceha_docker_bin"] = str(fake)
+    proc = _run(tmp_path, _checks("skfenceha", "prod"), vars_)
+    assert proc.returncode == 0, proc.stdout
 
 
 # ---------------------------------------------------------------- instance dynamic files count
@@ -561,6 +607,40 @@ TCP_ONLY_FILE = """tcp:
       proxyProtocol:
         version: 2
 """
+
+
+NESTED_FILE = """http:
+  routers:
+    a-router:
+      rule: Host(`a.example.com`)
+  services:
+    a-svc:
+      loadBalancer:
+        serversTransports:
+          nested-only:
+            serverName: a.example.com
+"""
+FLOW_FILE = 'http: {serversTransports: {flow-one: {serverName: f.example.com}}}\n'
+QUOTED_FILE = 'http:\n  "serversTransports":\n    "quoted-one":   # quoted keys, trailing comments\n      serverName: q.example.com\n'
+CRLF_FILE = "http:\r\n  serversTransports:\r\n    crlf-one:\r\n      serverName: c.example.com\r\n"
+# Not YAML (a tab indent), so the pattern fallback decides.
+BROKEN_FILE = "http:\n  serversTransports:\n    broken-one:\n\tserverName: b.example.com\n"
+
+
+@needs_ansible
+@pytest.mark.parametrize("transport,ok", [("nested-only", False), ("flow-one", True), ("quoted-one", True),
+                                          ("crlf-one", True), ("broken-one", True), ("a-router", False)])
+def test_sksso_parses_edge_dynamic_files(tmp_path, transport, ok):
+    d = tmp_path / "cfg" / "skfenceha-prod" / "dynamic"
+    _edge_services(tmp_path, "prod", "skfenceha", ha("services.yml.j2", "prod"))
+    for name, text in [("nested.yml", NESTED_FILE), ("flow.yml", FLOW_FILE), ("quoted.yml", QUOTED_FILE),
+                       ("broken.yml", BROKEN_FILE)]:
+        (d / name).write_text(text)
+    (d / "crlf.yml").write_bytes(CRLF_FILE.encode())
+    proc = _run(tmp_path, _transport_checks("prod"),
+                {"app": "sksso", "env": "prod", "sksso": {"SERVER_BACKEND_TRANSPORT": transport},
+                 "sksso_edge_config_root": str(tmp_path / "cfg")})
+    assert (proc.returncode == 0) is ok, proc.stdout
 
 
 @needs_ansible

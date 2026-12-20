@@ -243,6 +243,115 @@
       debug:
         msg: Running SKStacks deploy {{ app }} scripts...
 
+    # The backend TLS guards run first, before anything is written: a refused run must
+    # leave the previous sksso.yml (the skfenceha play reads it), secret files, env
+    # files and blueprints (Authentik's worker loads blueprints from disk) untouched.
+    # They only read the edge's files and sksso.* values.
+    # An https Authentik backend (sksso.SERVER_BACKEND_SCHEME: https) has its own
+    # self-signed certificate. Behind a skfenceha edge with
+    # skfenceha.BACKEND_TLS_VERIFY: verify, it needs sksso.SERVER_BACKEND_TRANSPORT
+    # (backend-selfsigned) or every SSO login fails. Vaults are per role, so the
+    # edge's mode is read from the static file it rendered
+    # (<config root>/skfenceha-<env>/traefik-worker.yml): verify when that file has
+    # no global insecureSkipVerify. No file (another node, a skfence edge, --check
+    # on a first deploy): no refusal.
+    - name: Read the skfenceha worker static config for the backend TLS check
+      slurp:
+        src: "{{ sksso_edge_config_root }}/skfenceha-{{ env }}/traefik-worker.yml"
+      register: sksso_edge_worker_slurp
+      failed_when: false
+      changed_when: false
+      when: (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
+      tags:
+        - compose
+
+    - name: Refuse an https Authentik backend with no transport behind an edge that verifies backend TLS
+      vars:
+        _worker_static: "{{ sksso_edge_worker_slurp.content | default('') | b64decode }}"
+      assert:
+        that:
+          - (_worker_static | length == 0) or (_worker_static is search('(?m)^serversTransport:\n  insecureSkipVerify:\s*true\s*$'))
+        fail_msg: >-
+          sksso.SERVER_BACKEND_SCHEME is https and sksso.SERVER_BACKEND_TRANSPORT is empty,
+          but the skfenceha edge verifies backend certificates (BACKEND_TLS_VERIFY: verify),
+          so Traefik would refuse Authentik's own certificate and SSO login would fail.
+          Set sksso.SERVER_BACKEND_TRANSPORT: backend-selfsigned (the edge defines it), or
+          SERVER_BACKEND_SCHEME: http. See the skfenceha README, "Backend TLS".
+      when:
+        - (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
+        - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | length) == 0
+      tags:
+        - compose
+
+    # A serverstransport label naming a transport the edge does not define breaks the
+    # server service (Traefik: servers transport not found), for example when sksso is
+    # deployed before an edge that has the named transports. Read every file in the
+    # edge's rendered dynamic directory (<config root>/skfence-<env> or skfenceha-<env>,
+    # the framework's services.yml and any EXTRA_DYNAMIC_FILES) and refuse an @file
+    # transport that none of them defines under http serversTransports (parsed as YAML;
+    # a file that does not parse falls back to a pattern match). No readable file
+    # (another node, --check on a first deploy): no refusal. The name is only lowercase
+    # letters, digits and hyphens (the when below), so the fallback uses it as is.
+    - name: Find the edge's rendered dynamic files for the backend transport check
+      find:
+        paths:
+          - "{{ sksso_edge_config_root }}/skfence-{{ env }}/dynamic"
+          - "{{ sksso_edge_config_root }}/skfenceha-{{ env }}/dynamic"
+        patterns: "*.yml,*.yaml"
+        file_type: file
+      register: sksso_edge_dynamic_find
+      failed_when: false
+      changed_when: false
+      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    - name: Read the edge's rendered dynamic files for the backend transport check
+      slurp:
+        src: "{{ item }}"
+      loop: "{{ sksso_edge_dynamic_find.files | default([]) | map(attribute='path') | list }}"
+      register: sksso_edge_services_slurp
+      failed_when: false
+      changed_when: false
+      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    - name: Parse the edge's rendered dynamic files for the backend transport check
+      # One file per item: a file that does not parse fails only its own item (ignored,
+      # it falls back to a pattern match below) and never the play.
+      set_fact:
+        _sksso_edge_parsed_file: "{{ item.content | b64decode | from_yaml }}"
+      loop: "{{ sksso_edge_services_slurp.results | default([]) | selectattr('content', 'defined') | selectattr('content') | list }}"
+      loop_control:
+        label: "{{ item.item | default('') }}"
+      register: sksso_edge_parsed
+      ignore_errors: true
+      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
+    - name: Refuse a backend transport the edge does not define
+      vars:
+        _transport: "{{ sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | regex_replace('@file$', '') }}"
+        _edge_results: "{{ sksso_edge_parsed.results | default([]) | selectattr('item', 'defined') | list }}"
+        # parsed: the keys of .http.serversTransports; not parseable: the old pattern match
+        _defined_in: >-
+          {% set ns = namespace(n=0) %}{% for r in _edge_results %}{% if not (r.failed | default(false)) %}{% set d = (r.ansible_facts | default({}))._sksso_edge_parsed_file | default(none) %}{% set h = d.http if (d is mapping and d.http is defined) else none %}{% set st = h.serversTransports if (h is mapping and h.serversTransports is defined) else none %}{% if st is mapping and _transport in st %}{% set ns.n = ns.n + 1 %}{% endif %}{% else %}{% set f = (r.item.content | b64decode).replace('\r\n', '\n') %}{% set hs = f | regex_search('(?ms)^http:[ \t]*\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% if hs | regex_search('(?m)^([ \t]+)serversTransports:[ \t]*\n(?:\\1[ \t]+[^\n]*\n|[ \t]*\n|[ \t]*#[^\n]*\n)*?\\1[ \t]+' ~ _transport ~ ':[ \t]*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endif %}{% endfor %}{{ ns.n }}
+      assert:
+        that:
+          - (_edge_results | length == 0) or (_defined_in | int > 0)
+        fail_msg: >-
+          sksso.SERVER_BACKEND_TRANSPORT names {{ _transport }}@file, but no file in the edge's
+          rendered dynamic directory defines it under http serversTransports, so Traefik would
+          drop the SSO server service. Deploy the edge (skfence or skfenceha) at this framework
+          release first, or define the transport on the edge (BACKEND_TRANSPORTS for
+          backend-ca-<name>, or an EXTRA_DYNAMIC_FILES file).
+      when:
+        - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
+      tags:
+        - compose
+
     - name: Create the {{ app }} directories
       file:
         path: "{{ item }}"
@@ -491,98 +600,6 @@
       tags:
         - templates
         - deploy
-
-    # The backend TLS guards below run before the compose file is written: a refused
-    # run must leave the previous sksso.yml in place, because the skfenceha play reads
-    # it (when the live service cannot be inspected) to decide whether verify is safe.
-    # An https Authentik backend (sksso.SERVER_BACKEND_SCHEME: https) has its own
-    # self-signed certificate. Behind a skfenceha edge with
-    # skfenceha.BACKEND_TLS_VERIFY: verify, it needs sksso.SERVER_BACKEND_TRANSPORT
-    # (backend-selfsigned) or every SSO login fails. Vaults are per role, so the
-    # edge's mode is read from the static file it rendered
-    # (<config root>/skfenceha-<env>/traefik-worker.yml): verify when that file has
-    # no global insecureSkipVerify. No file (another node, a skfence edge, --check
-    # on a first deploy): no refusal.
-    - name: Read the skfenceha worker static config for the backend TLS check
-      slurp:
-        src: "{{ sksso_edge_config_root }}/skfenceha-{{ env }}/traefik-worker.yml"
-      register: sksso_edge_worker_slurp
-      failed_when: false
-      changed_when: false
-      when: (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
-      tags:
-        - compose
-
-    - name: Refuse an https Authentik backend with no transport behind an edge that verifies backend TLS
-      vars:
-        _worker_static: "{{ sksso_edge_worker_slurp.content | default('') | b64decode }}"
-      assert:
-        that:
-          - (_worker_static | length == 0) or (_worker_static is search('(?m)^serversTransport:\n  insecureSkipVerify:\s*true\s*$'))
-        fail_msg: >-
-          sksso.SERVER_BACKEND_SCHEME is https and sksso.SERVER_BACKEND_TRANSPORT is empty,
-          but the skfenceha edge verifies backend certificates (BACKEND_TLS_VERIFY: verify),
-          so Traefik would refuse Authentik's own certificate and SSO login would fail.
-          Set sksso.SERVER_BACKEND_TRANSPORT: backend-selfsigned (the edge defines it), or
-          SERVER_BACKEND_SCHEME: http. See the skfenceha README, "Backend TLS".
-      when:
-        - (sksso.SERVER_BACKEND_SCHEME | default('http')) == 'https'
-        - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | length) == 0
-      tags:
-        - compose
-
-    # A serverstransport label naming a transport the edge does not define breaks the
-    # server service (Traefik: servers transport not found), for example when sksso is
-    # deployed before an edge that has the named transports. Read every file in the
-    # edge's rendered dynamic directory (<config root>/skfence-<env> or skfenceha-<env>,
-    # the framework's services.yml and any EXTRA_DYNAMIC_FILES) and refuse an @file
-    # transport that none of them defines under http serversTransports. No readable
-    # file (another node, --check on a first deploy): no refusal. The name is only
-    # lowercase letters, digits and hyphens (the when below), so it is used in the
-    # pattern as is.
-    - name: Find the edge's rendered dynamic files for the backend transport check
-      find:
-        paths:
-          - "{{ sksso_edge_config_root }}/skfence-{{ env }}/dynamic"
-          - "{{ sksso_edge_config_root }}/skfenceha-{{ env }}/dynamic"
-        patterns: "*.yml,*.yaml"
-        file_type: file
-      register: sksso_edge_dynamic_find
-      failed_when: false
-      changed_when: false
-      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
-      tags:
-        - compose
-
-    - name: Read the edge's rendered dynamic files for the backend transport check
-      slurp:
-        src: "{{ item }}"
-      loop: "{{ sksso_edge_dynamic_find.files | default([]) | map(attribute='path') | list }}"
-      register: sksso_edge_services_slurp
-      failed_when: false
-      changed_when: false
-      when: (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
-      tags:
-        - compose
-
-    - name: Refuse a backend transport the edge does not define
-      vars:
-        _transport: "{{ sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string | regex_replace('@file$', '') }}"
-        _edge_files: "{{ sksso_edge_services_slurp.results | default([]) | selectattr('content', 'defined') | map(attribute='content') | select | map('b64decode') | select | list }}"
-        _defined_in: >-
-          {% set ns = namespace(n=0) %}{% for f in _edge_files %}{% set h = f | regex_search('(?ms)^http:[ \t]*\n.*?(?=^[^\s#]|\Z)') | default('', true) %}{% if h | regex_search('(?m)^([ \t]+)serversTransports:[ \t]*\n(?:\\1[ \t]+[^\n]*\n|[ \t]*\n|[ \t]*#[^\n]*\n)*?\\1[ \t]+' ~ _transport ~ ':[ \t]*$') %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}{{ ns.n }}
-      assert:
-        that:
-          - (_edge_files | length == 0) or (_defined_in | int > 0)
-        fail_msg: >-
-          sksso.SERVER_BACKEND_TRANSPORT names {{ _transport }}@file, but the edge's rendered
-          dynamic/services.yml does not define it, so Traefik would drop the SSO server
-          service. Deploy the edge (skfence or skfenceha) at this framework release first,
-          or list the transport in the edge's BACKEND_TRANSPORTS (backend-ca-<name>).
-      when:
-        - (sksso.SERVER_BACKEND_TRANSPORT | default('', true) | string) is match('^[a-z0-9][a-z0-9-]*(@file)?\\Z')
-      tags:
-        - compose
 
     - name: Process {{ app }} Docker Compose template
       template:
