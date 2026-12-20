@@ -21,7 +21,7 @@ version: '3.8'
 
 services:
   registry:
-    image: {{ skreg_image | default('registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c') }}
+    image: {{ skreg_image | default('registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a') }}
     env_file: /var/data/config/skreg-{{ env }}/skreg.env
     ports:
       - target: 5000

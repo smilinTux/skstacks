@@ -48,11 +48,11 @@
     env: prod
     service_name: sksec-web
     service_type: optional
-    # crowdsec-web-ui 2026.11.12 (upstream release image, pinned by the
+    # crowdsec-web-ui 2026.12.11 (upstream release image, pinned by the
     # manifest-list digest). The compose template writes the same literal
     # so v1/scripts/list_images.py sees the pin; test_sksec_web_render.py
     # keeps the two equal.
-    sksw_default_image: "ghcr.io/theduffman85/crowdsec-web-ui:2026.11.12@sha256:5bc8a0bdb6350101bce07f1db55df9784b27f6f2ff49cc1316bd67988628558e"
+    sksw_default_image: "ghcr.io/theduffman85/crowdsec-web-ui:2026.12.11@sha256:bb3ef50904a113e350a9b918fecf355300f082309a848625ba55cd9c10377260"
   pre_tasks:
     - name: Select vault file based on domain and cluster
       import_tasks: ../../shared/tasks/select_vault_file.yml

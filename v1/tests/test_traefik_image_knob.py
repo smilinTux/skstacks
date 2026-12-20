@@ -5,7 +5,7 @@ traefik-worker services previously hardcoded the image literal with no
 override. This knob lets an instance stage a tactical version (ahead of or
 instead of a full framework release) by pinning a digest, same convention
 as every other <SVC>_IMAGE knob in this framework. Unset renders the
-current framework default (traefik:v3.7.19@sha256:...) in every service
+current framework default (traefik:v3.7.23@sha256:...) in every service
 that carries it; skfenceha's two Traefik services always move together
 (one knob, both services), since they are the same binary in the same HA
 deployment.
@@ -19,7 +19,7 @@ import yaml
 V1 = pathlib.Path(__file__).resolve().parents[1]
 SKFENCE = V1 / "ansible/core/skfence/src/config/skfence/skfence.yml.j2"
 SKFENCEHA = V1 / "ansible/core/skfenceha/src/config/skfenceha/skfenceha.yml.j2"
-DEFAULT_IMAGE = "traefik:v3.7.19@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf"
+DEFAULT_IMAGE = "traefik:v3.7.23@sha256:a403779c9b2fccbfb5f23155847e2d9ba316f452b695ca7652fb7598c442c502"
 
 
 def _env():

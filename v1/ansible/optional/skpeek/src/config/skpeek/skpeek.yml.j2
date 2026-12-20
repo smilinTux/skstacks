@@ -13,7 +13,7 @@ version: '3.8'
 {% set skpeek_middlewares = _skpeek_chain ~ ((',' ~ _skpeek_sso) if (_skpeek_sso and _skpeek_sso not in (_skpeek_chain.split(',') | map('trim') | list)) else '') %}
 services:
   skpeek:
-    image: {{ skpeek_image | default('docker.io/searxng/searxng@sha256:a31763b7af3caf6ae9aac1816ba774214eb550252e06a4998f276ded8d60461b') }}
+    image: {{ skpeek_image | default('docker.io/searxng/searxng@sha256:fef6fc765bbf465797b1aa22373b0f034ed2b92943f39ded6d91ab6a7704b84d') }}
     env_file: /var/data/config/skpeek-{{ env }}/skpeek.env
 
     logging:

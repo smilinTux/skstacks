@@ -17,7 +17,7 @@ version: '3.8'
 
 services:
   falkordb:
-    image: falkordb/falkordb:v4.18.8@sha256:bbebe3dc3fd109f9a88a48fc97cd146bf4301410872d4dd5d4a755c2d71e37a7
+    image: falkordb/falkordb:v4.22.6@sha256:b5aa1d93245caaa5cf084b087b07718a681d8d47f87f99a4bf63838c0fdf06f4
     env_file: /var/data/config/skgraph-staging/skgraph.env
     logging:
       driver: json-file

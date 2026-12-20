@@ -455,7 +455,7 @@ checks:
   - name: Windows agent script exists
     run: test -f v1/ansible/optional/skaegis/src/skaegis/windows/install-wazuh-agent.ps1
   - name: documented manager image pin matches the playbook
-    run: grep -q 'wazuh/wazuh-manager:4.14.10@sha256:dcda4869e2f792e92f03bce93f85b4bdf103756ea61cfca8ba9f3eabeb05365b' v1/ansible/optional/skaegis/deploy_skaegis-prod.yml
+    run: grep -q 'wazuh/wazuh-manager:4.14.11@sha256:5294323d7623bc9e20a80f89332a9c8553e21e99fb31a69a91377fa2dec013d2' v1/ansible/optional/skaegis/deploy_skaegis-prod.yml
   - name: README documents the vault contract
     run: grep -q '^## Vault contract' v1/ansible/optional/skaegis/README.md
 -->

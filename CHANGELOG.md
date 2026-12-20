@@ -108,6 +108,32 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. Starter estates only (`sk-estate`); no role, play or template changes
   beyond the skapp probe above.
 
+### Image bumps for application-level CVEs (Go, Node, Python, Java and .NET libraries)
+
+- skpatch (Copacetic) only patches OS packages, so HIGH and CRITICAL CVEs in the libraries inside an
+  image need an upstream release. A Trivy library scan (`--scanners vuln --pkg-types library`, fixed
+  CVEs only) of every v1 template image found these defaults fixable by a patch, minor or same-tag
+  rebuild. Each new pin was scanned before adoption. No major version changes, no template or config
+  changes beyond the image references.
+  - skaegis: Wazuh dashboard, indexer and manager `4.14.10` -> `4.14.11` (all three move together).
+  - skhub: Talk HPB `aio-talk:latest` rebuilt digest, Talk recording `20261119_161514` ->
+    `20261218_164617`, whiteboard `v2.1.2` -> `v2.1.3`, Collabora `26.04.6.1.1` -> `26.04.7.1.1`.
+  - skorch: n8n `2.49.5` -> `2.50.16`.
+  - skgraph: FalkorDB `v4.18.8` -> `v4.22.6`.
+  - skpeek: SearXNG digest moved to the `2026.12.19-d32e8c0b9` build.
+  - skfetch: Prowlarr and Radarr rebuilt digests (ASP.NET Core runtime), gluetun rebuilt digest.
+  - skfence, skfenceha: Traefik `v3.7.19` -> `v3.7.23` (same minor).
+  - skdoor: cloudflared `2026.11.2` -> `2026.12.2`.
+  - skgit: Forgejo `17.0.2` -> `17.0.4`; runner sidecars `docker:29.10.0-dind`/`-cli` -> `29.10.2`.
+  - skmon: VictoriaMetrics and vmalert (and the vmalert-tool pin) `v1.155.0` -> `v1.157.0`,
+    Pyroscope `2.4.3` -> `2.4.5` (both meet the role's 14-day pin age rule).
+  - skport: Portainer CE `2.45.4` -> `2.45.6`. skreg: registry `3.1.2` -> `3.1.4`.
+    skform: OpenTofu `1.13.9` -> `1.13.12`. sksec-web: crowdsec-web-ui `2026.11.12` -> `2026.12.11`.
+- **Instance action**: none for instances that use the defaults; the next deploy of each role pulls
+  the new image. An instance that overrides one of these image knobs keeps its own pin. Back up skorch
+  and skaegis data before their deploy as usual (n8n and Wazuh may run their own schema updates on
+  start).
+
 ### skhub: make Nextcloud and cron memory limits configurable
 
 - The Nextcloud and cron service memory limits and reservations can now be set

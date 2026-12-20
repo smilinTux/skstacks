@@ -398,7 +398,7 @@ New role `v1/ansible/optional/skdoor`: `deploy_skdoor-{dev,staging,prod}.yml`,
 | `PUBLIC_ADDRESS_V4` / `_V6` | string | `""` | Target of public and sso records in `dns` mode. |
 | `DNS_PROXIED` | bool | `false` | `dns` mode: proxy public and sso records through Cloudflare. |
 | `ADOPT_DNS` | bool | `false` | Allow taking over an existing record that is not in the record file. |
-| `CLOUDFLARED_IMAGE` | string | `cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6` | Multi-arch index (amd64, arm64), verified. |
+| `CLOUDFLARED_IMAGE` | string | `cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4` | Multi-arch index (amd64, arm64), verified. |
 | `REPLICAS` | int | `1` | Connector replicas. |
 | `STATE` | `present`, `absent` | `present` | Also `-e skdoor_state=absent`: teardown. |
 

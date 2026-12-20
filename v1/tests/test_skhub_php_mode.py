@@ -404,7 +404,7 @@ services:
         - "traefik.http.services.skhub-push-svc.loadbalancer.server.port=7867"
 
   whiteboard:
-    image: ghcr.io/nextcloud-releases/whiteboard:v2.1.2@sha256:fd714528ae29beb9e9ad56589c031f7c6c688979b5e0cfbba7bb546cf75a0e43
+    image: ghcr.io/nextcloud-releases/whiteboard:v2.1.3@sha256:7707215ccdec3e6ec9868e6fa8ecbc60512542fac50e716848ab347d5f440d30
     env_file: /var/data/config/skhub-prod/whiteboard.env
     networks:
       - skhub-prod
