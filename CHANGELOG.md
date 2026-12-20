@@ -225,14 +225,17 @@ Each entry says what an instance must do, if anything.
 ### renovate: open every pending update each week (no PR cap)
 
 - `renovate.json` sets `prConcurrentLimit` and `prHourlyLimit` to `0` for
-  this repo. The shared preset's limits (10 open, 4 per hour) had left most
-  updates rate-limited on the Dependency Dashboard.
+  this repo, and `prConcurrentLimit: 0` for majors. The shared preset's
+  limits (10 open, 4 per hour, 1 for majors counted against every open
+  Renovate PR) had left most updates rate-limited on the Dependency
+  Dashboard. Majors on the `dependencyDashboardApproval` list still wait for
+  a tick there.
 - `docs/dependency-updates.md` describes the cadence: one release a week
   with every update, critical CVE fixes released at once, and which CVEs the
   daily patched-image job covers (OS packages) versus image bumps
   (application code and libraries).
-- `renovate.json` also watches `tools/sk_estate/requirements/*.txt` (the
-  default file pattern missed `controller.txt`), and `requests` there moves
+- `renovate.json` also watches `tools/sk_estate/requirements/*.txt` and
+  `collections.yml` (the default file patterns missed both), and `requests` there moves
   2.32.5 -> 2.34.2 (GHSA-gc5v-m9x4-r6x2, medium, fixed in 2.33.0). Starter
   estates pick it up on their next `sk-estate init --update`.
 - Instance action: none.

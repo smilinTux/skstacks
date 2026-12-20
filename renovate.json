@@ -19,8 +19,12 @@
   },
   "pip_requirements": {
     "managerFilePatterns": [
-      "/(^|/)[\\w-]*requirements([-.]\\w+)?\\.(txt|pip)$/",
       "/^tools/sk_estate/requirements/[\\w-]+\\.txt$/"
+    ]
+  },
+  "ansible-galaxy": {
+    "managerFilePatterns": [
+      "/^tools/sk_estate/requirements/collections\\.yml$/"
     ]
   },
   "customManagers": [
@@ -87,6 +91,13 @@
       "groupSlug": "service",
       "additionalBranchPrefix": "{{packageFileDir}}-",
       "commitMessageSuffix": "({{packageFileDir}})"
+    },
+    {
+      "description": "Majors open every week too: the shared preset limits majors to 1 open PR, and Renovate compares that limit against ALL open Renovate PRs, so a major opened only when nothing else was open. 0 lifts it for this repo. The dependencyDashboardApproval rules below still hold the risky majors (postgres, Authentik, Forgejo, Nextcloud, docker-mailserver) until someone ticks them.",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "prConcurrentLimit": 0
     },
     {
       "description": "CI Python stays on 3.12: ansible-core in CI fails on Python 3.15 (AttributeError: module 'dataclasses' has no attribute '_is_type', PR #421). Raise this together with ansible-core.",

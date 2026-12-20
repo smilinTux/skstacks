@@ -88,11 +88,15 @@ is a single `AGENTS.md` placeholder with nothing to pin.
 ## Cadence: weekly release, critical fixes at once
 
 - **Every update opens, every week.** `renovate.json` sets
-  `prConcurrentLimit` and `prHourlyLimit` to `0` (no cap) for this repo, so
-  Renovate's Monday run opens every pending update instead of holding most
-  of them back as "rate-limited" on the Dependency Dashboard. The shared
-  preset's cap of 10 open PRs let a backlog build up (9 PRs open for weeks,
-  about 27 more never opened).
+  `prConcurrentLimit` and `prHourlyLimit` to `0` (no cap) for this repo, and
+  a `major` rule sets `prConcurrentLimit: 0` too, so Renovate's Monday run
+  opens every pending update. The shared preset's caps (10 open PRs, and 1
+  for majors counted against all open Renovate PRs) let a backlog build up
+  behind them. Majors on the `dependencyDashboardApproval` list still wait
+  for a tick on the Dependency Dashboard.
+- Renovate also watches `tools/sk_estate/requirements/*.txt` (pip) and
+  `tools/sk_estate/requirements/collections.yml` (Ansible collections); the
+  default file patterns do not match those names.
 - **One release a week.** The week's Renovate PRs and the daily patched-image
   PRs (`skpatch-images.yml`) are reviewed and merged, the full lab gate runs
   on the result, and the release is tagged from the exact tested commit.
