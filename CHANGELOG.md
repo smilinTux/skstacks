@@ -3,7 +3,7 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## Unreleased
+## skstacks-v2.26.48 - 2026-12-20
 
 ### skfenceha: no docker provider by default, so the Traefik socket proxy drops CONTAINERS and EVENTS (security; the default changes)
 
