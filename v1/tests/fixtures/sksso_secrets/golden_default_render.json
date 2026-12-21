@@ -2,32 +2,33 @@
  "baseline_commit": "dff84c14f1443d4d0ad29513352e18aa8478fc9c",
  "cases": {
   "base-dev": {
-   "combined": "824a63a6bb3f39904dbaca8d",
+   "combined": "0c27e493400f1dbcf0ece4a8",
    "files": 16
   },
   "base-prod": {
-   "combined": "8c7695a1dc2442b683a340be",
+   "combined": "288dce5685915a15c17603bf",
    "files": 16
   },
   "base-staging": {
-   "combined": "5eabba2ad765a3011347e09e",
+   "combined": "01f6b46b357f942e805e7f89",
    "files": 16
   },
   "rich-dev": {
-   "combined": "7f5d236bbd0a65a8f660c9ba",
+   "combined": "a33e0d16028f48196ae9ed19",
    "files": 23
   },
   "rich-prod": {
-   "combined": "6cf873b59ea9c43e8c92d2a9",
+   "combined": "51f897ceeb8ac17fac513c41",
    "files": 23
   },
   "starter-prod": {
-   "combined": "1aa614d2f4a62f024439c044",
+   "combined": "b9d75eb4f15e74824821f7ba",
    "files": 16
   }
  },
  "digest": "per case: number of rendered files, and the first 24 hex characters of sha256 over the sorted lines 'path<TAB>sha256(file)' (full per-file digests were taken on main at baseline_commit)",
  "updates": [
-  "rich-dev, rich-prod: re-taken when capauth_provision.py (copied into the rendered config dir) gained current_version() for Authentik 2026.11; that file is the only rendered file that differs from the baseline render."
+  "rich-dev, rich-prod: re-taken when capauth_provision.py (copied into the rendered config dir) gained current_version() for Authentik 2026.11; that file is the only rendered file that differs from the baseline render.",
+  "all cases: re-taken when the default Redis image in sksso.yml moved from 8.10.3 to 8.12.1; that line is the only rendered difference (rendering with the old line restored matches the previous digests)."
  ]
 }
