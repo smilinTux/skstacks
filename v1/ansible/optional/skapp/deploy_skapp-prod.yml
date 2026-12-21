@@ -136,7 +136,7 @@
       when: (skapp_state | default('present')) == 'present'
       block:
         # ansible-core 2.19+ treats text read by a lookup as untrusted, so a '{{' in an app file
-        # value is never templated (the framework pins ansible-core 2.21.3).
+        # value is never templated (the framework pins ansible-core 2.21.7).
         - name: Read the app file as data, nothing in it is ever templated
           set_fact:
             skapp_def: "{{ lookup('ansible.builtin.file', skapp_app_path) | from_yaml }}"

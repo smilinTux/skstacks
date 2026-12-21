@@ -156,8 +156,9 @@ that skips the public hostname and reaches this service directly over the
 
 ## What changed vs. the old MinIO skstor
 
-- No web console (MinIO shipped one on port 9001; Garage does not ship an
-  admin UI). Cluster/bucket/key administration is the `garage` CLI via
+- No web console (MinIO shipped one on port 9001). Garage v2.6.0 embeds an
+  admin UI, but only on its admin API port, which skstor does not configure,
+  so none is exposed. Cluster/bucket/key administration is the `garage` CLI via
   `docker exec`, or `mc`/`aws s3`/`rclone` from outside for data operations.
 - No S3 bucket versioning support in Garage. If a consumer needs
   versioning or Object-Lock/WORM immutability, use SeaweedFS instead (see

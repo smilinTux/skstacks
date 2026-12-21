@@ -13,22 +13,26 @@ Each entry says what an instance must do, if anything.
   0.83.2 to 0.85.2, dashboard v2.98.0 to v2.102.1, Postgres digest refresh; skmon Grafana 13.3.2, Loki 3.7.11,
   Pyroscope 2.5.1, Alertmanager v0.35.1, PVE exporter 3.12.0 (`pins.yml` follows, each release at least 14 days
   old); sknet Kafka 4.3.2 to 4.4.0; skpdf Stirling-PDF 3.5.0 to 3.6.2; skpeek Valkey 9.1.3 to 9.2.2 (alpine);
-  skpulse Uptime Kuma 2.5.12 to 2.5.13; skstor Garage v2.5.0 to v2.6.0; sksync Syncthing 2.1.7 to 2.2.0;
-  skseek node base image digest; skpayment and skcorpus Python requirements (FastAPI 0.168.3, Starlette 1.10.0,
-  Pydantic 2.14.4, httpx 0.29.0 and their pins).
+  skpulse Uptime Kuma 2.5.12 to 2.5.13; skstor Garage v2.5.0 to v2.6.0 (security fixes); sksync Syncthing 2.1.7 to 2.2.0
+  (fixes a peer reaching folders it was not shared); skseek node base image digest.
 - sk-estate controller: PyYAML 6.0.5, docker 7.2.0, community.docker 4.8.11, community.general 11.4.10.
   ansible-core moves to 2.21.7 (latest 2.21), not to 2.22: 2.22 requires Python 3.13 and sk-estate supports
   Python 3.12 controllers. `renovate.json` caps ansible-core below 2.22 until the Python floor moves. CI pins
-  the same ansible-core, and its FastAPI and httpx follow the runtime images.
+  the same ansible-core.
 - v2 tree: OpenBao 2.7.4, step-ca 0.31.0, Tailscale v1.106.6, NetBird 0.85.2, newt 1.22.2, cloudflared
   2026.12.2, Garage v2.6.0, GitLab CE 19.7.0, skmon v2 Grafana 13.4.0, Alloy v1.23.0, Tempo 3.1.2, Prometheus
   v3.17.0, OpenTofu proxmox provider ~> 0.126.
 - CI: GitHub Actions are pinned by digest. The coturn and skorch gpg-signer Dockerfiles pin their base images by
   digest (same tags).
 - Held for their own migration step (majors): community.general 14, community.docker 5, node 26 (skseek
-  image), the ubuntu 26.04 CI runner, n8n 3.
+  image), the ubuntu 26.04 CI runner, n8n 3. Also held: the skpayment and skcorpus Python requirements
+  (FastAPI 0.168, which also needs `opentelemetry-api`): both roles run the published `skpayment-runtime` image,
+  so they move with a rebuild and repin of that image, not here.
 - **Instance action**: none in the vault. Redeploy the affected stacks with the release; they pick up the new
-  defaults. An instance that overrides one of these images in its vault keeps its own pin.
+  defaults. An instance that overrides one of these images in its vault keeps its own pin. skmesh: take a
+  database dump before the redeploy (management migrates a column on start). sknet: Kafka 4.4 keeps an existing
+  4.3 data directory at metadata.version 4.3 until someone runs `kafka-features upgrade`; a data directory
+  formatted by 4.4 cannot be opened by 4.3.2 again, so a rollback of a fresh install means a fresh format.
 
 ## skstacks-v2.26.48 - 2026-12-20
 
