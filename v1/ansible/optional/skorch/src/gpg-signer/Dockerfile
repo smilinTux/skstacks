@@ -4,7 +4,7 @@
 # Copyright (C) 2026 S&K Holding QT (Quantum Technologies)
 # License: GNU AGPL v3
 
-FROM python:3.15-alpine
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
 # Install GPG and required system dependencies
 RUN apk add --no-cache \
