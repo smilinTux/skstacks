@@ -110,6 +110,13 @@
       "allowedVersions": "<3.13"
     },
     {
+      "description": "ansible-core stays on 2.21.x: 2.22 requires Python 3.13, and sk-estate supports Python 3.12 controllers (Ubuntu 24.04) and CI runs 3.12. Raise this together with the Python floor in tools/sk_estate/cli.py and the CI python-version.",
+      "matchPackageNames": [
+        "ansible-core"
+      ],
+      "allowedVersions": "<2.22"
+    },
+    {
       "description": "dmacvicar/libvirt stays on 0.8.x: 0.9 rewrote the resource schema (libvirt_pool target block, libvirt_network mode are gone; tofu tests failed on #421). Moving to 0.9 is a module rewrite, not a bump.",
       "matchPackageNames": [
         "dmacvicar/libvirt"

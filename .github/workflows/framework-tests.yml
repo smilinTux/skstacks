@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - run: pip install pytest pytest-xdist pyyaml ansible jsonschema 'fastapi==0.135.1' 'httpx==0.28.1'  # skcorpus app tests (the runtime image's pins)
+      - run: pip install pytest pytest-xdist pyyaml ansible jsonschema 'fastapi==0.168.3' 'httpx==0.29.0'  # skcorpus app tests (the runtime image's pins)
       # skbackup's engine tests drive a real local restic repository; shellcheck
       # and jq ship with the runner image.
       - run: sudo apt-get update -q && sudo apt-get install -y -q restic nftables
@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - run: pip install 'ansible-core==2.21.3' pyyaml jsonschema pytest
+      - run: pip install 'ansible-core==2.21.7' pyyaml jsonschema pytest
       - run: python v1/tests/render/render_playbooks.py
 
   skmon-validators:
@@ -106,7 +106,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - run: pip install 'ansible-core==2.21.3' pyyaml jsonschema pytest
+      - run: pip install 'ansible-core==2.21.7' pyyaml jsonschema pytest
       - run: python v1/tests/render/render_playbooks.py --service skmon --keep "$RUNNER_TEMP/skmon"
       - run: python v1/tests/skmon/render_alloy_variants.py "$RUNNER_TEMP/skmon"
       - run: python v1/tests/skmon/render_rules.py "$RUNNER_TEMP/skmon"

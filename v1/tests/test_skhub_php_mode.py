@@ -9,7 +9,7 @@ COMPOSE = REPO / "v1/ansible/optional/skhub/src/config/skhub/skhub.yml.j2"
 DRIFT = REPO / "v1/ansible/optional/skhub/files/skhub_mount_drift.py"
 BASE = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
 FPM_DEFAULT = "nextcloud:35.0.2-fpm@sha256:a04e3bb8df30769a5edbb01434893d3873a11e6e42a53b984c06e27944a014c2"
-NGINX_DEFAULT = "nginx:1.29.3-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de"
+NGINX_DEFAULT = "nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8"
 
 
 APACHE_PRE_FEATURE_RENDER = r"""version: "3.7"
@@ -133,7 +133,7 @@ services:
       - docker-entrypoint.sh
     # Room for a slow shutdown on a busy NFS datadir.
     stop_grace_period: 120s
-    image: mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed
+    image: mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
     env_file: /var/data/config/skhub-prod/skhub.env
     command:
       - --wait_timeout=28800
@@ -175,7 +175,7 @@ services:
       start_period: 40s
 
   db-backup:
-    image: mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed
+    image: mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
     env_file: /var/data/config/skhub-prod/skhub-db-backup.env
     deploy:
       placement:

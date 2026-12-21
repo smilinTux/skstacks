@@ -33,14 +33,14 @@ def _render_plain(app, **ctx):
 
 @pytest.mark.parametrize("env", ["dev", "staging", "prod"])
 def test_default_images_are_the_new_majors_and_digest_pinned(env):
-    assert _svc("skgallery", "redis", env)["image"].startswith("redis:8.10.3-alpine" + DIGEST)
-    assert _svc("skorch", "redis", env)["image"].startswith("redis:8.10.3-alpine" + DIGEST)
-    assert _svc("skpeek", "redis", env)["image"].startswith("docker.io/valkey/valkey:9.1.3-alpine" + DIGEST)
+    assert _svc("skgallery", "redis", env)["image"].startswith("redis:8.12.2-alpine" + DIGEST)
+    assert _svc("skorch", "redis", env)["image"].startswith("redis:8.12.2-alpine" + DIGEST)
+    assert _svc("skpeek", "redis", env)["image"].startswith("docker.io/valkey/valkey:9.2.2-alpine" + DIGEST)
 
 
 def test_sksso_and_skreg_default_images():
     sksso = _render_plain("sksso", sksso={"DOMAIN": "example.test", "CLUSTERNAME": "demo"})
-    assert sksso["redis"]["image"].startswith("docker.io/library/redis:8.10.3" + DIGEST)
+    assert sksso["redis"]["image"].startswith("docker.io/library/redis:8.12.1" + DIGEST)
     skreg = _render_plain("skreg", vault_skreg_registry_http_secret="x")
     assert skreg["registry"]["image"].startswith("registry:3.1.4" + DIGEST)
 
