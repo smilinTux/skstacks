@@ -3,7 +3,7 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## Unreleased
+## skstacks-v2.26.49 - 2026-12-21
 
 ### Weekly dependency train: every open non-major Renovate update in one batch (no vault change needed)
 
