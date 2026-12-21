@@ -25,10 +25,10 @@ images:
     source: https://github.com/VictoriaMetrics/VictoriaMetrics/releases/tag/v1.157.0
   alertmanager:
     repo: prom/alertmanager
-    tag: v0.35.0
-    digest: sha256:e638797febd034838eca8b98cdbd46f951e9bf7f178777aa8669167406a9946c
-    released: "2026-11-09"
-    source: https://github.com/prometheus/alertmanager/releases/tag/v0.35.0
+    tag: v0.35.1
+    digest: sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    released: "2026-11-24"
+    source: https://github.com/prometheus/alertmanager/releases/tag/v0.35.1
   alloy:
     repo: grafana/alloy
     tag: v1.21.3
@@ -37,28 +37,28 @@ images:
     source: https://github.com/grafana/alloy/releases/tag/v1.21.3
   loki:
     repo: grafana/loki
-    tag: 3.7.10
-    digest: sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7
-    released: "2026-11-13"
-    source: https://github.com/grafana/loki/releases/tag/v3.7.10
+    tag: 3.7.11
+    digest: sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    released: "2026-11-27"
+    source: https://github.com/grafana/loki/releases/tag/v3.7.11
   grafana:
     repo: grafana/grafana
-    tag: 13.3.1
-    digest: sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
-    released: "2026-11-10"
-    source: https://github.com/grafana/grafana/releases/tag/v13.3.1
+    tag: 13.3.2
+    digest: sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    released: "2026-11-24"
+    source: https://github.com/grafana/grafana/releases/tag/v13.3.2
   pyroscope:
     repo: grafana/pyroscope
-    tag: 2.4.5
-    digest: sha256:eddd9a0150428110d06e2dc3bd72aceba0704945326f5d1540dbf8c139706ede
+    tag: 2.5.1
+    digest: sha256:ffa320ec820b7d0b3c4f043d50c322172a7efad3c66a2eb3e2b3d18b9f58ecbd
     released: "2026-12-03"
-    source: https://github.com/grafana/pyroscope/releases/tag/v2.4.5
+    source: https://github.com/grafana/pyroscope/releases/tag/v2.5.1
   pve_exporter:
     repo: prompve/prometheus-pve-exporter
-    tag: 3.11.0
-    digest: sha256:290756c34fd13e1d9972b8e64344d49a15ab99dd0053b29d9716f1ca4ae4c069
-    released: "2026-10-31"
-    source: https://github.com/prometheus-pve/prometheus-pve-exporter/releases/tag/v3.11.0
+    tag: 3.12.0
+    digest: sha256:e49466559449074596e762dd09c9a76c9be9b6a1ffacf7bc8ceb827169cb180e
+    released: "2026-11-15"
+    source: https://github.com/prometheus-pve/prometheus-pve-exporter/releases/tag/v3.12.0
   python:
     repo: python
     tag: 3.13.18-bookworm
