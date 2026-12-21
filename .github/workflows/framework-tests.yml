@@ -68,8 +68,12 @@ jobs:
         with: { python-version: '3.12' }
       - run: pip install pytest pytest-xdist pyyaml ansible jsonschema 'fastapi==0.135.1' 'httpx==0.28.1'  # skcorpus app tests (the runtime image's pins)
       # skbackup's engine tests drive a real local restic repository; shellcheck
-      # and jq ship with the runner image.
-      - run: sudo apt-get update -q && sudo apt-get install -y -q restic nftables
+      # and jq ship with the runner image. restic and nftables come from the Ubuntu
+      # archive, so the runner's packages.microsoft.com source is dropped first: it
+      # has answered apt with 403 Forbidden and failed whole shards before any test ran.
+      - run: |
+          sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0 -r rm -f
+          sudo apt-get update -q && sudo apt-get install -y -q restic nftables
       - run: python -m pytest -q -n 4 -p ci_shard --durations=15 v1/tests v2/platform/swarm/tests v2/platform/k3d/tests
         env:
           CI_SHARD: ${{ matrix.shard }}/4
