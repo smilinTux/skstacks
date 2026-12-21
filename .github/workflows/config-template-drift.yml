@@ -73,8 +73,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
       - run: pip install pytest pyyaml ansible-core
       - run: python -m pytest -q scripts/tests/test_config_template_tooling.py
@@ -82,8 +82,8 @@ jobs:
   drift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
       - run: pip install ansible-core
       - name: Generate template contents from this checkout
@@ -131,7 +131,7 @@ jobs:
   scrub:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Scrub-check templates/config-repo for real fleet identifiers
         run: scripts/scrub-check.sh templates/config-repo
 
@@ -139,9 +139,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - run: pip install 'ansible-core==2.21.3' pyyaml jsonschema pytest
+      - run: pip install 'ansible-core==2.21.7' pyyaml jsonschema pytest
       - run: python v1/tests/render/render_playbooks.py --service skbook --env prod --pass base
       - run: python v1/tests/render/render_playbooks.py --service skpods --env prod --pass base

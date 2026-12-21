@@ -1,4 +1,4 @@
-FROM coturn/coturn:latest
+FROM coturn/coturn:latest@sha256:ccdbc51e6f072130b0fc9eebda21f8d026d0a25581746c52557e887818011a3f
 
 # envsubst is in gettext-base (Debian-based image)
 USER root

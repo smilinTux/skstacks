@@ -372,7 +372,7 @@ def test_build_controller_venv_is_skipped_when_present(tmp_path):
 
 def test_requirements_files_pin_ansible_core():
     req = (HERE / "sk_estate" / "requirements" / "controller.txt").read_text()
-    assert "ansible-core==2.21.3" in req and "PyYAML==" in req
+    assert "ansible-core==2.21.7" in req and "PyYAML==" in req
     assert (HERE / "sk_estate" / "requirements" / ".." / ".." / ".." / "v1/ansible/requirements-controller.txt").exists()
     cols = yaml.safe_load((HERE / "sk_estate" / "requirements" / "collections.yml").read_text())["collections"]
     assert {c["name"] for c in cols} == {"community.docker", "community.general"} and all(c["version"] for c in cols)

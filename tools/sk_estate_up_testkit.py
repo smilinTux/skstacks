@@ -169,8 +169,8 @@ class FakeWorld(Runner):
         if exe == "ansible-playbook":
             return self._ansible(a)
         if exe == "ansible-galaxy":
-            return Proc(0, json.dumps({"/x": {"community.docker": {"version": "4.8.0"},
-                                              "community.general": {"version": "11.4.0"}}}))
+            return Proc(0, json.dumps({"/x": {"community.docker": {"version": "4.8.11"},
+                                              "community.general": {"version": "11.4.10"}}}))
         if exe == "ansible-inventory":
             return Proc(0, json.dumps({"_meta": {"hostvars": {}}}))
         if exe == "nft":
@@ -316,7 +316,7 @@ class FakeWorld(Runner):
     # ------------------------------------------------------------- ansible ----
     def _ansible(self, a: list[str]) -> Proc:
         if "--version" in a:
-            return Proc(0, "ansible-playbook [core 2.21.3]\n")
+            return Proc(0, "ansible-playbook [core 2.21.7]\n")
         pb = next(x for x in a if x.endswith("-prod.yml"))
         role = re.match(r"deploy_(.+)-prod\.yml", Path(pb).name).group(1)
         extras = [a[i + 1] for i, x in enumerate(a) if x == "-e"]

@@ -17,7 +17,7 @@ swapped out from under it on the next deploy from this framework - the
 default is deliberately not the only option.
 
 Default (unset): the upstream `netbirdio/dashboard` release paired with the
-pinned NetBird version, tag plus digest (`v2.96.0` for NetBird 0.82.0; see
+pinned NetBird version, tag plus digest (`v2.102.1` for NetBird 0.85.2; see
 `src/config/skmesh/skmesh.yml.j2`). This is not
 pullable from a private fork's own registry, so an instance that depends
 on one (see "Instance notes" below) must set `DASHBOARD_IMAGE` explicitly;
@@ -305,8 +305,14 @@ for traffic that cannot go peer to peer.
 `POSTGRES_BACKUP_IMAGE` (optional) override the framework defaults, e.g. to
 pin `tag@sha256:digest`.
 
-Defaults: NetBird `0.82.0` (management, signal, relay) and dashboard
-`v2.96.0`, each pinned as `tag@sha256:<multi-arch index digest>`.
+Defaults: NetBird `0.85.2` (management, signal, relay) and dashboard
+`v2.102.1`, each pinned as `tag@sha256:<multi-arch index digest>`.
+
+**Upgrading from 0.82/0.83 to 0.85.2.** The 0.84.x and 0.85.x release notes list
+no manual step for a self-hosted server: management adds a column by automatic
+migration, and the new signal/relay peer authentication is opt-in (it needs a
+signing key, so `NB_AUTH_SECRET` keeps working). Dashboard v2.102.1 only adds an
+optional assistant endpoint. Take a database dump first, then redeploy.
 
 **Upgrading from 0.80.0 to 0.82.0.** The 0.81.x and 0.82.0 release notes list
 no breaking change and no manual step (0.82.0 adds a separate access-log store

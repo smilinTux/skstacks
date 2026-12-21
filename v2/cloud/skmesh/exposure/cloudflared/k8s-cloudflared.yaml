@@ -23,7 +23,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: cloudflared
-          image: cloudflare/cloudflared:2026.11.2
+          image: cloudflare/cloudflared:2026.12.2
           args: ["tunnel", "--no-autoupdate", "run"]
           env:
             - name: TUNNEL_TOKEN

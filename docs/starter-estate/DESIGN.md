@@ -62,7 +62,7 @@ Facts the spec relies on, checked in the tree:
 12. **cloudflared supports what the design needs**, checked offline in `cloudflare/cloudflared:2026.11.2` (`tunnel run --help`, `tunnel --help`, container run with `--network none`): `--token-file` (`$TUNNEL_TOKEN_FILE`), `tunnel ready` (calls `/ready` on the metrics server), `--metrics`, `--management-diagnostics`.
 13. **Swarm cannot bind a published port to one host address.** A Swarm `PortConfig` has no host IP field, so `mode: host` publishing always listens on every interface. That rules out a "tailnet-bound entrypoint" (D2).
 14. **The config template** (`templates/config-repo/`) is copied verbatim into the public template repo, and `config-template-drift` fails until someone republishes that repo by hand. Every `*_vault.yml.example` file needs an encrypted sibling in the published repo. `scripts/scrub-check.sh` rejects RFC 1918 literals in the template (only `10.0.0.1`, `192.168.1.1` and the documentation ranges pass). `CONFIG_SCHEMA` is `1`.
-15. **The pinned controller.** CI and the render gate pin `ansible-core==2.21.3` (`.github/workflows/framework-tests.yml`), whose PyPI metadata says `requires_python >=3.12`. Debian 12 ships Python 3.11.
+15. **The pinned controller.** CI and the render gate pin `ansible-core==2.21.7` (`.github/workflows/framework-tests.yml`), whose PyPI metadata says `requires_python >=3.12`. Debian 12 ships Python 3.11.
 16. **Host-level roles** follow the `deploy_<svc>-<env>.yml` triad with a `# skstacks: every-node` marker (`v1/tests/test_single_manager_deploy.py`), and pin apt packages with `signed-by` sources and a package hold (`v1/ansible/optional/skaegis/provision_skaegis_agents.yml`).
 
 Corrections to the spec (also written into the session `SPEC.md` as "Amended by SE-00"):
@@ -841,7 +841,7 @@ password file lives in `/etc/sk-estate/`.
 YAML before any venv exists); when missing it exits 69 naming
 `apt-get install -y git python3-venv python3-yaml`. `init` creates the controller venv (ansible-vault
 is needed to encrypt), from `tools/sk_estate/requirements/` (pinned
-`ansible-core==2.21.3`, PyYAML, the Docker SDK, `requests`, the packages in
+`ansible-core==2.21.7`, PyYAML, the Docker SDK, `requests`, the packages in
 `v1/ansible/requirements-controller.txt`, and a pinned `community.docker` and
 `community.general` collection file).
 

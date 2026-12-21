@@ -190,7 +190,7 @@ services:
 {% endfor %}
 {%- if _php_mode == 'fpm' %}
   web:
-    image: {{ skhub.NGINX_IMAGE | default('nginx:1.29.3-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de') }}
+    image: {{ skhub.NGINX_IMAGE | default('nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8') }}
     networks:
       - skhub-{{ env }}
       - cloud-public-{{ env }}
@@ -254,7 +254,7 @@ services:
       - docker-entrypoint.sh
     # Room for a slow shutdown on a busy NFS datadir.
     stop_grace_period: {{ skhub.DB_STOP_GRACE_PERIOD | default('120s', true) }}
-    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed') }}
+    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021') }}
     env_file: /var/data/config/skhub-{{ env }}/skhub.env
     command:
       - --wait_timeout=28800
@@ -310,7 +310,7 @@ services:
       start_period: 40s
 
   db-backup:
-    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.3@sha256:4ebbcf100a3ba320766dfa0e1af008df12261301db6ef72798c7650f70794aed') }}
+    image: {{ skhub.MARIADB_IMAGE | default('mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021') }}
     env_file: /var/data/config/skhub-{{ env }}/skhub-db-backup.env
     deploy:
       placement:

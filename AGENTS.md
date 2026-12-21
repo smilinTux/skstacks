@@ -30,7 +30,7 @@ CI runs these (`.github/workflows/framework-tests.yml`, `v2-tests.yml`, `config-
 ```bash
 pip install pytest pyyaml ansible jsonschema
 python -m pytest -q v1/tests v2/platform/swarm/tests v2/platform/k3d/tests   # framework tests (needs restic)
-python v1/tests/render/render_playbooks.py                                     # render gate (ansible-core==2.21.3)
+python v1/tests/render/render_playbooks.py                                     # render gate (ansible-core==2.21.7)
 python -m pytest -q tools                                                      # skstacks-deploy tool
 (cd v2/infra/tofu/modules/libvirt-cluster && tofu init -backend=false && tofu test)
 tofu fmt -check -recursive v2/infra/tofu/modules/libvirt-cluster v2/infra/tofu/examples/libvirt-swarm
