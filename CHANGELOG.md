@@ -3,6 +3,20 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
+## Unreleased
+
+### skpages: route the Authentik outpost paths to sksso (sign-out works)
+
+- With Authentik on the private router (the default), skpages now adds a router for
+  `/outpost.goauthentik.io/` on its host that goes to sksso's own Traefik service, as skflow does. Before, a
+  signed-in request for `/outpost.goauthentik.io/sign_out` passed forward auth and reached Caddy, which
+  answered 404, so there was no way to sign out from the site. Sign-in was unaffected.
+- New knobs: `SSO_OUTPOST_SERVICE` (default `sksso[-env]-server@swarm`) and `TRAEFIK_MIDDLEWARES_OUTPOST`
+  (default `default-no-error-pages@file`). With `AUTH: false` (or a custom chain without authentik) nothing
+  changes.
+- **Instance action**: none. The next skpages deploy adds the router; no restart of the Caddy task is needed for
+  labels alone.
+
 ## skstacks-v2.26.49 - 2026-12-21
 
 ### Weekly dependency train: every open non-major Renovate update in one batch (no vault change needed)

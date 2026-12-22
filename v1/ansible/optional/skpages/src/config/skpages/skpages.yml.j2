@@ -73,3 +73,17 @@ services:
 {% endif %}
         - "traefik.http.routers.skpages{{ rsfx }}-public.service=skpages{{ rsfx }}"
         - "traefik.http.routers.skpages{{ rsfx }}-public.middlewares={{ skpages_middlewares_public }}"
+{% if 'authentik' in (skpages_middlewares | default('')) %}
+        # Authentik outpost paths (callback, sign-out) go to sksso's own Traefik
+        # service, as in skflow. Without this router a signed-in request for
+        # /outpost.goauthentik.io/sign_out passes forward auth and reaches Caddy (404).
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.rule=Host(`{{ skpages_fqdn }}`) && PathPrefix(`/outpost.goauthentik.io/`)"
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.priority=100"
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.entrypoints=websecure"
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.tls=true"
+{% if skpages_certresolver %}
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.tls.certresolver={{ skpages_certresolver }}"
+{% endif %}
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.service={{ skpages_outpost_service | default('sksso' ~ rsfx ~ '-server@swarm', true) }}"
+        - "traefik.http.routers.skpages{{ rsfx }}-outpost.middlewares={{ skpages_middlewares_outpost | default('default-no-error-pages@file', true) }}"
+{% endif %}
