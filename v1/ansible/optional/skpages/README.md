@@ -90,6 +90,8 @@ skpages:
   CERTRESOLVER: main                 # "" = no certresolver label (edge wildcard cert)
   TRAEFIK_MIDDLEWARES: ""            # whole private-router chain; unset = see AUTH
   TRAEFIK_MIDDLEWARES_PUBLIC: ""     # whole /p/ router chain; unset = default@file
+  TRAEFIK_MIDDLEWARES_OUTPOST: ""    # outpost router chain; unset = default-no-error-pages@file
+  SSO_OUTPOST_SERVICE: ""            # outpost router service; unset = sksso[-env]-server@swarm
   CSP: ""                            # override the Content-Security-Policy (rarely)
 ```
 
@@ -105,7 +107,13 @@ skpages:
 | `CERTRESOLVER` | `main` | empty string drops the label |
 | `TRAEFIK_MIDDLEWARES` | `default@file,authentik@file` | e.g. prepend `crowdsec-bouncer@file` |
 | `TRAEFIK_MIDDLEWARES_PUBLIC` | `default@file` | public router chain |
+| `TRAEFIK_MIDDLEWARES_OUTPOST` | `default-no-error-pages@file` | chain of the `/outpost.goauthentik.io/` router (callback, sign-out); never put `authentik@file` here |
+| `SSO_OUTPOST_SERVICE` | `sksso[-env]-server@swarm` | where that router sends the outpost paths |
 | `CSP` | see `deploy_skpages-prod.yml` | allows inline scripts and common CDNs, no outbound data |
+
+When the private router uses Authentik, a third router sends
+`/outpost.goauthentik.io/` on the host to sksso, so the sign-out link works (before, a signed-in
+`/outpost.goauthentik.io/sign_out` passed forward auth and Caddy answered 404).
 
 Networks: `skpages-<env>` overlay (prod `172.16.102.0/24`, staging `172.16.103.0/24`,
 dev `172.16.108.0/24`), plus `cloud-public-<env>`. Override with

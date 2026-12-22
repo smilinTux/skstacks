@@ -68,6 +68,10 @@
           {{ (skpages | default({})).TRAEFIK_MIDDLEWARES | default('', true)
              or ('default@file,authentik@file' if ((skpages | default({})).AUTH | default(true) | bool) else 'default@file') }}
         skpages_middlewares_public: "{{ (skpages | default({})).TRAEFIK_MIDDLEWARES_PUBLIC | default('default@file', true) }}"
+        # Outpost router (only when the private router uses authentik): sksso's
+        # Traefik service, and no auth middleware on the callback/sign-out paths.
+        skpages_outpost_service: "{{ (skpages | default({})).SSO_OUTPOST_SERVICE | default('sksso' + ('' if env == 'prod' else '-' + env) + '-server@swarm', true) }}"
+        skpages_middlewares_outpost: "{{ (skpages | default({})).TRAEFIK_MIDDLEWARES_OUTPOST | default('default-no-error-pages@file', true) }}"
         # Empty string = no certresolver label (wildcard cert served by the edge).
         skpages_certresolver: "{{ (skpages | default({})).CERTRESOLVER | default('main') }}"
         skpages_csp: >-
