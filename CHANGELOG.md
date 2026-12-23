@@ -17,6 +17,24 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none. The next skpages deploy adds the router; no restart of the Caddy task is needed for
   labels alone.
 
+### skhub: trust only the edge for client addresses, bound Redis session locks
+
+- The env `TRUSTED_PROXIES` default no longer includes `10.0.0.0/8` and `172.16.0.0/12`; it follows
+  `notify_push_trusted_proxies` (the edge overlay /24s). `forwarded_for_headers` puts `HTTP_CF_CONNECTING_IP`
+  first only when `CLOUDFLARED` is set, so a directly exposed estate reads X-Forwarded-For alone.
+- New `php-redis-session.ini` (mounted as `zz-redis-session-custom.ini`): `redis.session.lock_expire` 60 s and
+  `lock_retries` 750 x 20 ms, then read-only (`lock_failure_readonly = 1`: still logged in, that request's session
+  writes dropped; without it phpredis fails `session_start` and the request is answered as logged out). The image's values (0, meaning `max_execution_time`, and -1) let one dead request
+  hold a session lock for up to two hours while every later request on it spun forever, filling the Apache worker
+  pool until the site stopped answering. Knobs: `PHP_REDIS_SESSION_LOCK_EXPIRE`, `_RETRIES`, `_WAIT_TIME`.
+- New opt-in `APACHE_REMOTEIP` (apache mode): mod_remoteip trusts X-Forwarded-For only from the same proxy list,
+  so Apache logs and `REMOTE_ADDR` show the client.
+- README "Client address (real IP)" adds a check: LAN and outside probes each count against their own address in
+  `occ security:bruteforce:attempts`, forged headers count for nothing.
+- **Instance action**: if the vault sets `notify_push_forwarded_for_headers` with `HTTP_CF_CONNECTING_IP` while
+  clients also reach the edge directly, remove it or drop that header at the edge. If `trusted_proxies` is set to a
+  whole private range, narrow it. The next skhub deploy restarts the Nextcloud task (new bind mount).
+
 ## skstacks-v2.26.49 - 2026-12-21
 
 ### Weekly dependency train: every open non-major Renovate update in one batch (no vault change needed)

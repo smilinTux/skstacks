@@ -28,6 +28,7 @@ import sys
 MODE_SPECIFIC_CONFIG_TARGETS = {
     "/usr/local/etc/php-fpm.d/zz-skhub-pool.conf",
     "/etc/apache2/conf-enabled/zz-skhub-mpm.conf",
+    "/etc/apache2/conf-enabled/zz-skhub-remoteip.conf",
 }
 
 

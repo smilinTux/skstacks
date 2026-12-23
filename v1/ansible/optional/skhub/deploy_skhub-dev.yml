@@ -610,6 +610,8 @@
         - { src: "{{ app }}.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.env", mode: "0640" }
         - { src: "{{ app }}.sh.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/{{ app }}.sh.env", mode: "0640" }
         - { src: "php-opcache.ini.j2", dest: "/var/data/config/{{ app }}-{{ env }}/php-opcache.ini", mode: "0644" }
+        - { src: "php-redis-session.ini.j2", dest: "/var/data/config/{{ app }}-{{ env }}/php-redis-session.ini", mode: "0644" }
+        - { src: "apache-remoteip.conf.j2", dest: "/var/data/config/{{ app }}-{{ env }}/apache-remoteip.conf", mode: "0644" }
         - { src: "whiteboard.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/whiteboard.env", mode: "0640" }
         - { src: "notify_push.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/notify_push.env", mode: "0640" }
         - { src: "collabora.env.j2", dest: "/var/data/config/{{ app }}-{{ env }}/collabora.env", mode: "0640" }

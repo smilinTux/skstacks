@@ -1,0 +1,31 @@
+; Redis session locking for Nextcloud. Loads after the image's
+; redis-session.ini (zz- prefix), which sets lock_retries = -1 and leaves
+; lock_expire at 0.
+;
+; lock_expire = 0 means "max_execution_time", and php-timeouts.ini raises that
+; to 7200 for big uploads. So a request that dies holding its session lock
+; (worker killed, OOM, client gone) leaves a lock that lives up to two hours,
+; and lock_retries = -1 makes every later request on that session spin on it
+; forever, holding an Apache worker each. Enough of them fill the worker pool
+; and the whole site stops answering.
+;
+; Bounded instead: an orphaned lock expires after lock_expire seconds, and a
+; waiting request gives up after lock_retries * lock_wait_time (about 15 s
+; with the defaults).
+;
+; Giving up alone is not enough: without lock_failure_readonly (phpredis
+; 6.3.0 and later) session_start then FAILS, and Nextcloud answers that
+; request as logged out (401). With it, the request reads the session and
+; carries on logged in; only its own session writes are dropped, with a
+; "session lock not held" warning in the log. Older phpredis ignores the key.
+;
+; A request that outlives lock_expire also loses its lock, and its final
+; session write is refused the same way. Nextcloud closes the session early
+; on WebDAV, so long uploads are not affected (checked: an upload running
+; four times lock_expire finished 201, and the session stayed logged in).
+redis.session.locking_enabled = 1
+redis.session.lock_expire = {{ skhub.PHP_REDIS_SESSION_LOCK_EXPIRE | default(60) }}
+; microseconds between tries
+redis.session.lock_wait_time = {{ skhub.PHP_REDIS_SESSION_LOCK_WAIT_TIME | default(20000) }}
+redis.session.lock_retries = {{ skhub.PHP_REDIS_SESSION_LOCK_RETRIES | default(750) }}
+redis.session.lock_failure_readonly = 1

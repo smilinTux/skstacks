@@ -102,6 +102,7 @@ services:
       - /var/data/skhub-prod/app-hooks/before-starting:/docker-entrypoint-hooks.d/before-starting
       - /var/data/config/skhub-prod/php-opcache.ini:/usr/local/etc/php/conf.d/zz-opcache-custom.ini:ro
       - /var/data/config/skhub-prod/php-timeouts.ini:/usr/local/etc/php/conf.d/zz-timeouts-custom.ini:ro
+      - /var/data/config/skhub-prod/php-redis-session.ini:/usr/local/etc/php/conf.d/zz-redis-session-custom.ini:ro
       - /var/data/config/skhub-prod/apache-timeout.conf:/etc/apache2/conf-enabled/timeout-custom.conf:ro
       - /etc/localtime:/etc/localtime:ro
 

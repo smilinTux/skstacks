@@ -1,0 +1,18 @@
+# Opt-in (skhub.APACHE_REMOTEIP: true, apache mode only): Apache's own
+# REMOTE_ADDR, access log and PHP's $_SERVER['REMOTE_ADDR'] show the real
+# client instead of the edge. Nextcloud resolves the client address itself
+# either way (trusted_proxies + forwarded_for_headers); this only fixes what
+# Apache sees and logs.
+#
+# Trusts X-Forwarded-For ONLY from the same proxy list Nextcloud trusts. The
+# image's stock remoteip.conf (trust X-Real-IP from every private range) stays
+# off through APACHE_DISABLE_REWRITE_IP=1.
+#
+# Every hop between the client and Apache must be in the list. An extra hop
+# (a tunnel connector in front of the edge, say) that is not listed stops
+# the walk at that hop, and Apache, then Nextcloud, see the connector, so
+# check `occ security:bruteforce:attempts` after turning this on.
+RemoteIPHeader X-Forwarded-For
+{% for p in (skhub.notify_push_trusted_proxies | default(['172.16.200.0/24', '172.16.201.0/24', '172.16.202.0/24'])) %}
+RemoteIPInternalProxy {{ p }}
+{% endfor %}
