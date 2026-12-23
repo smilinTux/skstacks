@@ -168,6 +168,10 @@ services:
       - /var/data/skhub-{{ env }}/app-hooks/before-starting:/docker-entrypoint-hooks.d/before-starting
       - /var/data/config/skhub-{{ env }}/php-opcache.ini:/usr/local/etc/php/conf.d/zz-opcache-custom.ini:ro
       - /var/data/config/skhub-{{ env }}/php-timeouts.ini:/usr/local/etc/php/conf.d/zz-timeouts-custom.ini:ro
+      - /var/data/config/skhub-{{ env }}/php-redis-session.ini:/usr/local/etc/php/conf.d/zz-redis-session-custom.ini:ro
+{% if _php_mode == 'apache' and skhub.APACHE_REMOTEIP | default(false) %}
+      - /var/data/config/skhub-{{ env }}/apache-remoteip.conf:/etc/apache2/conf-enabled/zz-skhub-remoteip.conf:ro
+{% endif %}
       - /var/data/config/skhub-{{ env }}/apache-timeout.conf:/etc/apache2/conf-enabled/timeout-custom.conf:ro
 {% if _php_mode == 'apache' and (skhub.APACHE_MPM_SERVER_LIMIT is defined or skhub.APACHE_MPM_MAX_REQUEST_WORKERS is defined or skhub.APACHE_MPM_MAX_CONNECTIONS_PER_CHILD is defined) %}
       - /var/data/config/skhub-{{ env }}/apache-mpm.conf:/etc/apache2/conf-enabled/zz-skhub-mpm.conf:ro

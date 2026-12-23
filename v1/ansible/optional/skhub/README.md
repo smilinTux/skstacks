@@ -295,6 +295,51 @@ still readable), swap the mounts back to `/var/data/skhub-<env>/{html,custom_app
 and drop the hostname constraint (again in separate updates, or clear the two
 keys and redeploy), scale back up and turn maintenance off.
 
+## Client address (real IP)
+
+Brute-force throttling, rate limits and the audit log key on the address
+Nextcloud resolves for each request. Two settings decide it, both rendered
+into `config/notify-push.config.php`:
+
+| Key | Default | Purpose |
+|-----|---------|---------|
+| `notify_push_trusted_proxies` | the edge overlay /24s | The only sources allowed to name a client in a forwarded header. Also the default for the env `TRUSTED_PROXIES` (`trusted_proxies` overrides that one alone). Never put a whole private range here: any host in it could then make its failed logins count against someone else's address. |
+| `notify_push_forwarded_for_headers` | `HTTP_X_FORWARDED_FOR`; `HTTP_CF_CONNECTING_IP` first when `CLOUDFLARED` | Headers read, in order. CF-Connecting-IP is only honest when every request comes through Cloudflare. On a directly exposed estate leave it out (and drop it at the edge with skfence `DROP_FORWARDED_HEADERS`), or any client can pick its own address. |
+| `APACHE_REMOTEIP` | `false` | Apache mode only. Turns on mod_remoteip trusting X-Forwarded-For from `notify_push_trusted_proxies` only, so Apache's access log and `REMOTE_ADDR` show the client too. Every hop between client and Apache must be in that list. |
+| `PHP_REDIS_SESSION_LOCK_EXPIRE` | `60` | Seconds an orphaned session lock lives. The image leaves it at 0, which means `max_execution_time` (7200 here). |
+| `PHP_REDIS_SESSION_LOCK_RETRIES` / `PHP_REDIS_SESSION_LOCK_WAIT_TIME` | `750` / `20000` (µs) | A request waiting on a session lock gives up after about 15 s and goes on read-only (`lock_failure_readonly = 1`, phpredis 6.3.0+): still logged in, its own session writes dropped with a log warning. The image's `-1` spins forever, holding an Apache worker, and enough of those stop the site. |
+
+Clients on the LAN reaching the public name through the router's hairpin NAT
+all arrive as the router's address and share one brute-force budget. Resolve
+the public names to the edge's LAN address (split-horizon DNS) instead; never
+bypass-list the router or turn brute-force protection off.
+
+### Check it
+
+From a host outside the estate and from one on the LAN, send a few failed
+logins, one with forged headers:
+
+```bash
+URL=https://skhub.example.com/remote.php/dav/files/realip-check/
+AUTH=realip-check:not-a-password   # an account that does not exist
+curl -s -o /dev/null -w '%{http_code}\n' -u "$AUTH" "$URL"
+curl -s -o /dev/null -w '%{http_code}\n' -u "$AUTH" \
+  -H 'X-Forwarded-For: 203.0.113.88' -H 'CF-Connecting-IP: 203.0.113.77' "$URL"
+```
+
+Then on the node running Nextcloud:
+
+```bash
+occ() { docker exec -u www-data "$(docker ps -q -f name=skhub-prod_nextcloud | head -1)" php occ "$@"; }
+occ security:bruteforce:attempts <each probe host's own address>   # attempts > 0
+occ security:bruteforce:attempts 203.0.113.88                       # attempts: 0
+occ security:bruteforce:attempts 203.0.113.77                       # attempts: 0
+occ security:bruteforce:reset <each probe host's own address>
+```
+
+Each probe must count against its own address (the LAN one too, not the
+router's), and the forged ones must stay at 0.
+
 ## Public hostnames
 
 Two keys set the public names Nextcloud and Collabora answer on:
