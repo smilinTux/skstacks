@@ -34,6 +34,16 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: if the vault sets `notify_push_forwarded_for_headers` with `HTTP_CF_CONNECTING_IP` while
   clients also reach the edge directly, remove it or drop that header at the edge. If `trusted_proxies` is set to a
   whole private range, narrow it. The next skhub deploy restarts the Nextcloud task (new bind mount).
+### skpulse, skflow: optional container resolvers (`DNS`)
+
+- New optional `skpulse.DNS` and `skflow.DNS` (lists of resolver addresses). skflow sets them on the job-running
+  services only (worker, worker-native, every `TAGGED_WORKERS` pool). For an estate whose LAN resolver answers the
+  public names with the edge's LAN address: monitors and scripts then reach the edge directly instead of
+  hairpinning through the router, where every caller shows up as the router's address.
+- New optional `skflow.WORKER_STOP_GRACE_PERIOD` on the same services. Windmill drains on SIGTERM (stops pulling,
+  finishes the running job, exits), but Docker's default 10 s kills any job still running at a redeploy or node
+  drain. Swarm stops a task with the grace it was created with, so the first rollout that sets it still uses 10 s.
+- **Instance action**: none. Unset renders exactly as before.
 
 ## skstacks-v2.26.49 - 2026-12-21
 

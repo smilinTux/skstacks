@@ -150,6 +150,12 @@ services:
 
   worker:
     image: {{ skflow.WINDMILL_IMAGE | default('ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8', true) }}
+{% if skflow.DNS | default([], true) %}
+    dns: {{ skflow.DNS | list | to_json }}
+{% endif %}
+{% if skflow.WORKER_STOP_GRACE_PERIOD | default('', true) %}
+    stop_grace_period: {{ skflow.WORKER_STOP_GRACE_PERIOD }}
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=worker
@@ -185,6 +191,12 @@ services:
 
   worker-native:
     image: {{ skflow.WINDMILL_IMAGE | default('ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8', true) }}
+{% if skflow.DNS | default([], true) %}
+    dns: {{ skflow.DNS | list | to_json }}
+{% endif %}
+{% if skflow.WORKER_STOP_GRACE_PERIOD | default('', true) %}
+    stop_grace_period: {{ skflow.WORKER_STOP_GRACE_PERIOD }}
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=worker
@@ -221,6 +233,12 @@ services:
 
   worker-{{ tw.name }}:
     image: {{ skflow.WINDMILL_IMAGE | default('ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8', true) }}
+{% if skflow.DNS | default([], true) %}
+    dns: {{ skflow.DNS | list | to_json }}
+{% endif %}
+{% if skflow.WORKER_STOP_GRACE_PERIOD | default('', true) %}
+    stop_grace_period: {{ skflow.WORKER_STOP_GRACE_PERIOD }}
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=worker

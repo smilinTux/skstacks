@@ -287,3 +287,15 @@ def test_readme_documents_sign_in_modes_and_bypass_router():
     text = (ROLE / "README.md").read_text()
     for needle in ("AUTH_MODE", "SSO_MIDDLEWARE", "disableAuth", "/socket.io/", "/api/push/"):
         assert needle in text, needle
+
+
+# DNS: optional resolvers for the container (an estate whose LAN resolver
+# answers the public names with the edge's LAN address, so monitors reach the
+# edge directly instead of hairpinning through the router).
+def test_dns_absent_by_default(base_out):
+    assert "dns" not in compose(base_out)["services"]["skpulse"]
+
+
+def test_dns_renders_when_set(tmp_path):
+    out = ok(tmp_path, BASE | {"DNS": ["192.0.2.53", "192.0.2.54"]})
+    assert compose(out)["services"]["skpulse"]["dns"] == ["192.0.2.53", "192.0.2.54"]
