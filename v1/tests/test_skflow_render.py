@@ -358,3 +358,18 @@ def test_postgres_18_pin_mounts_the_parent_dir(tmp_path):
     assert pg["image"] == pin18
     assert "/var/data/runtime/skflow-prod/postgres:/var/lib/postgresql" in pg["volumes"]
     assert not any(v.endswith(":/var/lib/postgresql/data") for v in pg["volumes"])
+
+
+# DNS: optional resolvers for the job-running services only (worker,
+# worker-native, tagged pools); the server and the database never need it.
+def test_dns_absent_by_default(base_out):
+    assert not any("dns" in s for s in compose(base_out)["services"].values())
+
+
+def test_dns_on_every_worker_and_nowhere_else(tmp_path):
+    out = ok(tmp_path, BASE | {"DNS": ["192.0.2.53", "192.0.2.54"],
+                               "TAGGED_WORKERS": [{"name": "slow", "tags": "slow"}]})
+    services = compose(out)["services"]
+    with_dns = sorted(n for n, s in services.items() if s.get("dns") == ["192.0.2.53", "192.0.2.54"])
+    assert with_dns == sorted(n for n in services if n.startswith("worker")), with_dns
+    assert "worker-slow" in with_dns and "server" not in with_dns

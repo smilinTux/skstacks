@@ -71,6 +71,7 @@ something in `AUTH_MODE: sso`: switch the mode or remove it.
 | `TRAEFIK_MIDDLEWARES` | `default-no-crowdsec@file` | the main router's base chain (SSO_MIDDLEWARE, if any, is appended) |
 | `BYPASS_TRAEFIK_MIDDLEWARES` | same as `TRAEFIK_MIDDLEWARES` | the `-public` router's chain; never carries SSO regardless |
 | `METRICS_BYPASS_SSO` | `false` | `true` adds the `-metrics` router (no SSO, but Kuma's own HTTP Basic Auth on `/metrics` still applies) |
+| `DNS` | unset (Docker's resolvers) | resolver addresses for the container, e.g. a LAN resolver that answers the public names with the edge's LAN address, so monitors reach the edge directly instead of hairpinning through the router and all showing up as its address |
 | `METRICS_TRAEFIK_MIDDLEWARES` | same as the bypass chain | the `-metrics` router's chain, independent of the other two |
 | `HOSTNAME` | `skpulse[-env].<CLUSTERNAME>.<DOMAIN>` | a full override, e.g. a bare host with no cluster prefix |
 | `CLUSTERNAME` / `DOMAIN` | the play's `cluster_name` / `domain` | public host (ignored when `HOSTNAME` is set) |
