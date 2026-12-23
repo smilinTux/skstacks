@@ -3,7 +3,7 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## Unreleased
+## skstacks-v2.26.50 - 2026-12-23
 
 ### skpages: route the Authentik outpost paths to sksso (sign-out works)
 
