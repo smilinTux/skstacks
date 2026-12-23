@@ -431,6 +431,13 @@ skflow:
   # edge directly instead of hairpinning through the router (where every job
   # shows up as the router's address and shares one brute-force budget).
   DNS: []                                   # e.g. [192.0.2.53, 192.0.2.54]
+  # How long a job-running service may take to stop (same services as DNS).
+  # Windmill drains on SIGTERM: it stops pulling jobs and lets the running job
+  # finish before exiting. Docker's default 10s kills any job still running at
+  # a redeploy, node drain or update. Set it above your longest normal job.
+  # Swarm stops a task with the grace it was CREATED with, so the first
+  # rollout that adds this still uses 10s: do that one in a quiet window.
+  WORKER_STOP_GRACE_PERIOD: ""              # e.g. 20m
   NATIVE_WORKER_CPUS: "1.00"
   NATIVE_WORKER_MEMORY_LIMIT: 1024M
   POSTGRES_CPUS: "1.00"
