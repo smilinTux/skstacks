@@ -11,7 +11,11 @@ Each entry says what an instance must do, if anything.
   first install failed with "no push server configured". The endpoint is now set first. The self-test also
   needs the Nextcloud container to reach `https://<public host>/push`; where the public name resolves to a
   node without Traefik, set `skhub.INTERNAL_INGRESS_IP`.
-- **Instance action**: none for a hub whose containers already reach their public name.
+- New knob `skhub.notify_push_selftest_fatal` (default `true`). `false` keeps the deploy going on a failed
+  self-test and prints a warning instead.
+- **Instance action**: before the first deploy on this release, check the self-test passes on the live hub
+  (`occ notify_push:self-test` as www-data). If it cannot reach the push server, set `skhub.INTERNAL_INGRESS_IP`
+  (or, until that is sorted, `notify_push_selftest_fatal: false`), or the skhub deploy stops there.
 
 ### skflow: database credentials as Swarm secrets (opt-in)
 
