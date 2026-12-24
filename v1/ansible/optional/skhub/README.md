@@ -303,7 +303,7 @@ into `config/notify-push.config.php`:
 
 | Key | Default | Purpose |
 |-----|---------|---------|
-| `notify_push_trusted_proxies` | the edge overlay /24s | The only sources allowed to name a client in a forwarded header. Also the default for the env `TRUSTED_PROXIES` (`trusted_proxies` overrides that one alone). Never put a whole private range here: any host in it could then make its failed logins count against someone else's address. |
+| `notify_push_trusted_proxies` | the edge overlay /24s plus the hub's own overlay (`skhub-<env>`, where notify_push calls Nextcloud from) | The only sources allowed to name a client in a forwarded header. Also the default for the env `TRUSTED_PROXIES` (`trusted_proxies` overrides that one alone). Never put a whole private range here: any host in it could then make its failed logins count against someone else's address. |
 | `notify_push_forwarded_for_headers` | `HTTP_X_FORWARDED_FOR`; `HTTP_CF_CONNECTING_IP` first when `CLOUDFLARED` | Headers read, in order. CF-Connecting-IP is only honest when every request comes through Cloudflare. On a directly exposed estate leave it out (and drop it at the edge with skfence `DROP_FORWARDED_HEADERS`), or any client can pick its own address. |
 | `APACHE_REMOTEIP` | `false` | Apache mode only. Turns on mod_remoteip trusting X-Forwarded-For from `notify_push_trusted_proxies` only, so Apache's access log and `REMOTE_ADDR` show the client too. Every hop between client and Apache must be in that list. |
 | `PHP_REDIS_SESSION_LOCK_EXPIRE` | `60` | Seconds an orphaned session lock lives. The image leaves it at 0, which means `max_execution_time` (7200 here). |
