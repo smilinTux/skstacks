@@ -46,6 +46,9 @@ services:
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=server
+{% if skflow.SERVER_DATABASE_CONNECTIONS | default('', true) %}
+      - DATABASE_CONNECTIONS={{ skflow.SERVER_DATABASE_CONNECTIONS | int }}
+{% endif %}
     volumes:
       - /var/data/runtime/skflow-{{ env }}/logs:/tmp/windmill/logs
     # /api/version is unauthenticated; curl ships in the upstream image.
@@ -160,6 +163,9 @@ services:
     environment:
       - MODE=worker
       - WORKER_GROUP={{ skflow.WORKER_GROUP | default('default', true) }}
+{% if skflow.WORKER_DATABASE_CONNECTIONS | default('', true) %}
+      - DATABASE_CONNECTIONS={{ skflow.WORKER_DATABASE_CONNECTIONS | int }}
+{% endif %}
     volumes:
       - /var/data/runtime/skflow-{{ env }}/worker-cache:/tmp/windmill/cache
       - /var/data/runtime/skflow-{{ env }}/logs:/tmp/windmill/logs
@@ -202,6 +208,9 @@ services:
       - MODE=worker
       - WORKER_GROUP=native
       - NATIVE_MODE=true
+{% if skflow.WORKER_DATABASE_CONNECTIONS | default('', true) %}
+      - DATABASE_CONNECTIONS={{ skflow.WORKER_DATABASE_CONNECTIONS | int }}
+{% endif %}
     volumes:
       - /var/data/runtime/skflow-{{ env }}/logs:/tmp/windmill/logs
     networks:
@@ -244,6 +253,9 @@ services:
       - MODE=worker
       - WORKER_GROUP={{ tw.group | default('default', true) }}
       - WORKER_TAGS={{ tw.tags }}
+{% if skflow.WORKER_DATABASE_CONNECTIONS | default('', true) %}
+      - DATABASE_CONNECTIONS={{ skflow.WORKER_DATABASE_CONNECTIONS | int }}
+{% endif %}
     volumes:
       - /var/data/runtime/skflow-{{ env }}/worker-cache:/tmp/windmill/cache
       - /var/data/runtime/skflow-{{ env }}/logs:/tmp/windmill/logs
@@ -278,6 +290,9 @@ services:
   postgres:
     # Default = sf_default_pg_image in the playbook (a test keeps them equal).
     image: {{ skflow.POSTGRES_IMAGE | default('postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71', true) }}
+{% if skflow.POSTGRES_MAX_CONNECTIONS | default('', true) %}
+    command: ["postgres", "-c", "max_connections={{ skflow.POSTGRES_MAX_CONNECTIONS | int }}"]
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/postgres.env
     environment:
       - PGTEMP=/var/lib/postgresql/data/tmp
