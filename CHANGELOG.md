@@ -3,6 +3,21 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
+## Unreleased
+
+### A deploy no longer changes the owner of an existing data directory
+
+- skhub re-asserted `root:root 0755` on the live MariaDB datadir on every deploy. The image only chowns it back
+  when the db task restarts, so after a deploy that left the db spec unchanged, MariaDB could not write its own
+  datadir (`tc.log`, `ib_buffer_pool`: permission denied). The redis, ClamAV and many other roles' data
+  directories had the same pattern.
+- Data directories are now created only when missing (skhub, sksec, skbook, sksso, skorch, skgallery, skpeek,
+  skmem-pg, skpdf, skgraph, skmail, skapp and the other app data directories; Postgres and Redis datadirs also
+  where the right uid was already set).
+- skhub: a new post-deploy step fails the play if the database user cannot write `/var/lib/mysql`.
+- **Instance action**: none; an existing data dir that a previous deploy left root-owned is not repaired by this
+  change: chown it to the database uid once (skhub MariaDB 999:999) and check the write test.
+
 ## skstacks-v2.26.50 - 2026-12-23
 
 ### skpages: route the Authentik outpost paths to sksso (sign-out works)
