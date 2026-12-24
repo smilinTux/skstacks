@@ -3,7 +3,7 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## Unreleased
+## skstacks-v2.26.51 - 2026-12-24
 
 ### skflow: database credentials as Swarm secrets (opt-in)
 
