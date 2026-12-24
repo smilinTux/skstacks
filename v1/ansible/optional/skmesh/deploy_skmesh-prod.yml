@@ -146,12 +146,32 @@
         mode: "{{ item.mode }}"
       loop:
         - { path: "/var/data/{{ app }}-{{ env }}", owner: "root", group: "root", mode: "0755" }
-        - { path: "/var/data/runtime/{{ app }}-{{ env }}/postgres", owner: "{{ skmesh_pg_uid }}", group: "{{ skmesh_pg_uid }}", mode: "{{ '0700' if (skmesh_pg_major | int) < 18 else '0755' }}" }
         - { path: "/var/data/{{ app }}-{{ env }}/database-dump", owner: "root", group: "root", mode: "0755" }
         - { path: "/var/data/{{ app }}-{{ env }}/management", owner: "root", group: "root", mode: "0700" }
         - { path: "/var/data/{{ app }}-{{ env }}/signal", owner: "root", group: "root", mode: "0755" }
         - { path: "/var/data/{{ app }}-{{ env }}/relay", owner: "root", group: "root", mode: "0755" }
         - { path: "/var/data/config/{{ app }}-{{ env }}", owner: "root", group: "root", mode: "0755" }
+
+    - name: Check whether the {{ app }} Postgres data directory already exists
+      stat:
+        path: "{{ item.path }}"
+      register: skmesh_pg_dir
+      loop: &skmesh_pg_dir_items
+        - { path: "/var/data/runtime/{{ app }}-{{ env }}/postgres", owner: "{{ skmesh_pg_uid }}", group: "{{ skmesh_pg_uid }}", mode: "{{ '0700' if (skmesh_pg_major | int) < 18 else '0755' }}" }
+
+    - name: Create the {{ app }} Postgres data directory when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop: *skmesh_pg_dir_items
+      loop_control:
+        index_var: skmesh_pg_dir_i
+      when: not ((skmesh_pg_dir.results[skmesh_pg_dir_i].stat | default({})).exists | default(false))
 
     - name: Process {{ app }} environment templates
       template:

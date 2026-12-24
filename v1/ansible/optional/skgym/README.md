@@ -348,3 +348,10 @@ retention). The skstack06 harness stage `skgym` deploys it on the lab
 cluster and checks convergence, the route through skfenceha, the app and
 API through it, persistence across an api restart, and an archive from the
 backup sidecar.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

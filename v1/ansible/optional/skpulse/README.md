@@ -134,3 +134,10 @@ icon `AUTHENTIK_TILE_ICON` (default `fa://fa-heartbeat`), bound to the group
 This only adds a dashboard bookmark; it creates no provider and changes nothing
 about `AUTH_MODE`/forward auth above. Needs `sksso.api_token` in sksso's own vault
 (see `optional/sksso/README.md`). See `shared/tasks/authentik_portal_tile.yml`.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

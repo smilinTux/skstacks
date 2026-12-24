@@ -354,3 +354,10 @@ skbom:
 *License: this role is Apache-2.0 (the framework's own license). The
 upstream application it deploys, Dependency-Track, is also Apache-2.0,
 referenced by image reference only: nothing from it is vendored.*
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

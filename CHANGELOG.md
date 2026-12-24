@@ -13,6 +13,19 @@ Each entry says what an instance must do, if anything.
   new upstream; the role grants it nothing (no sudo, no docker group), so it stays off.
 - **Instance action**: `DATA_PATH` must allow root to chown (local disk, or NFS without `root_squash`).
 
+### A deploy no longer changes the owner of an existing data directory
+
+- skhub re-asserted `root:root 0755` on the live MariaDB datadir on every deploy. The image only chowns it back
+  when the db task restarts, so after a deploy that left the db spec unchanged, MariaDB could not write its own
+  datadir (`tc.log`, `ib_buffer_pool`: permission denied). The redis, ClamAV and many other roles' data
+  directories had the same pattern.
+- Data directories are now created only when missing (skhub, sksec, skbook, sksso, skorch, skgallery, skpeek,
+  skmem-pg, skpdf, skgraph, skmail, skapp and the other app data directories; Postgres and Redis datadirs also
+  where the right uid was already set).
+- skhub: a new post-deploy step fails the play if the database user cannot write `/var/lib/mysql`.
+- **Instance action**: none; an existing data dir that a previous deploy left root-owned is not repaired by this
+  change: chown it to the database uid once (skhub MariaDB 999:999) and check the write test.
+
 ### skpatch-hosts: upgrade mode for every apt system, plus a check
 
 - The registrar set `UPGRADE_MODE` only on the systems of the run in progress, matched by address. A host

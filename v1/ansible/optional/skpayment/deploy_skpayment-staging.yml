@@ -251,6 +251,12 @@
         - /var/data/{{ app }}-{{ env }}/app
         - /var/data/config/{{ app }}-{{ env }}
 
+    - name: Check whether the {{ app }} shared data directory already exists
+      stat:
+        path: "{{ skp_data_path }}"
+      register: skpayment_shared_dir
+      when: skp_data_path.startswith('/var/data/')
+
     - name: Create the {{ app }} data directory on shared storage (not recursive)
       file:
         path: "{{ skp_data_path }}"
@@ -258,7 +264,16 @@
         owner: root
         group: root
         mode: '0755'
-      when: skp_data_path.startswith('/var/data/')
+      when:
+        - skp_data_path.startswith('/var/data/')
+        - not (skpayment_shared_dir.stat.exists | default(false))
+
+    - name: Check whether the {{ app }} local data directory already exists
+      stat:
+        path: "{{ skp_data_path }}"
+      register: skpayment_local_dir
+      when: not skp_data_path.startswith('/var/data/')
+      delegate_to: "{{ skpayment.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local data directory on the data node (not recursive)
       file:
@@ -267,7 +282,9 @@
         owner: root
         group: root
         mode: '0755'
-      when: not skp_data_path.startswith('/var/data/')
+      when:
+        - not skp_data_path.startswith('/var/data/')
+        - not (skpayment_local_dir.stat.exists | default(false))
       delegate_to: "{{ skpayment.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Install the pinned app code

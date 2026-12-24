@@ -454,3 +454,10 @@ token, DNS record values, and every mail account/alias created with
 `setup email add` / `setup alias add`) is instance data. None of it lives in
 this framework; it is supplied entirely through the instance's own vault and
 the running container's own mail account database.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

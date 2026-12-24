@@ -33,11 +33,15 @@ def _plays(env):
     return [p for p in yaml.safe_load(PLAYBOOKS[env].read_text()) if isinstance(p, dict)]
 
 
-def local_dir_task(env):
+def _delegated(env, module):
     hits = [t for p in _plays(env) for t in p.get("tasks", []) or []
-            if isinstance(t, dict) and "DATA_NODE" in str(t.get("delegate_to", ""))]
-    assert len(hits) == 1, f"{env}: expected one task delegated to DATA_NODE, got {len(hits)}"
+            if isinstance(t, dict) and module in t and "DATA_NODE" in str(t.get("delegate_to", ""))]
+    assert len(hits) == 1, f"{env}: expected one {module} task delegated to DATA_NODE, got {len(hits)}"
     return hits[0]
+
+
+def local_dir_task(env):
+    return _delegated(env, "file")
 
 
 def play_vars(env):
@@ -53,7 +57,7 @@ def run(tmp_path, env, sksso):
     task["file"] = {k: v for k, v in task["file"].items() if k not in ("owner", "group")}
     task["register"] = "local_dirs"
     out = tmp_path / "result.yml"
-    tasks = [task, {"name": "record", "copy": {"dest": str(out), "content": "{{ local_dirs | to_yaml }}"}}]
+    tasks = [_delegated(env, "stat"), task, {"name": "record", "copy": {"dest": str(out), "content": "{{ local_dirs | to_yaml }}"}}]
     play = [{"hosts": "localhost", "gather_facts": False, "connection": "local",
              "vars": {"app": "sksso", "env": env, "sksso": sksso, **play_vars(env)}, "tasks": tasks}]
     pb = tmp_path / "pb.yml"

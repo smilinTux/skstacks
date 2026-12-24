@@ -455,3 +455,10 @@ removes it all.
 ansible-playbook -i <inventory> v1/ansible/optional/skrac/deploy_skrac-agent-watchdog.yml \
   -e skrac_watchdog_hosts=<group or host>
 ```
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

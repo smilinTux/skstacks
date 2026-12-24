@@ -102,3 +102,10 @@ Rollback: `docker stop skmem-pg && docker rename skmem-pg skmem-pg-18 && docker 
 skmem-pg-pg17-rollback skmem-pg && docker update --restart=unless-stopped skmem-pg && docker start
 skmem-pg`. The 17 volume was never written after the snapshot; anything written to 18 since is in
 the flat files and comes back with the next `skmemory sync`.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.
