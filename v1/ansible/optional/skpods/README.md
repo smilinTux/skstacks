@@ -483,3 +483,10 @@ rollback.
   [Solid-OIDC](https://solidproject.org/TR/oidc),
   [WAC](https://solidproject.org/TR/wac).
 - [docs/v1-service-catalog.md](../../../../docs/v1-service-catalog.md#skpods).
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

@@ -185,3 +185,10 @@ skgit:
 - **Rollback.** Set `AUTH_MODE: local` and redeploy: the deploy stops managing the source
   but does not delete it. Remove it in Forgejo (Site Administration, Authentication
   Sources) or with `forgejo admin auth delete --id N`, only once nobody depends on it.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

@@ -427,3 +427,10 @@ here is in the harness yet; this is the plan for it.
    same model); a second fixture collection with one point stored under a
    random vector reports degraded with a `warning` on its hits.
 4. **Teardown** removes the fixture collection and graph.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

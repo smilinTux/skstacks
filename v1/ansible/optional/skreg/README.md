@@ -59,3 +59,10 @@ docker exec $(docker ps -q -f name=skreg-prod_registry | head -1) \
 ```
 
 Run it while nothing is pushing.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.
