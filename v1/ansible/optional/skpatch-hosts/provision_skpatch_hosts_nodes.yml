@@ -646,6 +646,18 @@
       # A paused host (see the first play) is not registered or re-synced.
       when: skpatch_state == 'present' and skp_reg_on | bool and not (hostvars[item].skp_paused | default(false) | bool)
 
+    # Per-host upgrade modes for EVERY inventory host, not only this run's:
+    # the registrar applies the mode to all apt/dnf systems in the dashboard,
+    # and a host outside this run must keep its own override.
+    - name: Collect per-host upgrade mode overrides from the whole inventory
+      set_fact:
+        skp_reg_mode_overrides: >-
+          {{ skp_reg_mode_overrides | default({}) | combine({item: hostvars[item].skpatch_hosts_upgrade_mode | string}) }}
+      loop: "{{ groups['all'] }}"
+      when: >-
+        skpatch_state == 'present' and skp_reg_on | bool
+        and hostvars[item].skpatch_hosts_upgrade_mode | default('', true) | string | length > 0
+
     - name: Register this run's target nodes as dashboard systems (only when registration is configured)
       include_tasks: tasks/register_systems.yml
       when: skpatch_state == 'present' and skp_reg_on | bool
