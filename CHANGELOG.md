@@ -5,6 +5,22 @@ Each entry says what an instance must do, if anything.
 
 ## skstacks-v2.26.51 - 2026-12-24
 
+### skhub: notify_push endpoint set before the self-test
+
+- The fatal notify_push self-test (added this train) ran before the task that sets `base_endpoint`, so a
+  first install failed with "no push server configured". The endpoint is now set first. The self-test also
+  needs the Nextcloud container to reach `https://<public host>/push`; where the public name resolves to a
+  node without Traefik, set `skhub.INTERNAL_INGRESS_IP`.
+- notify_push now calls Nextcloud by its stack-qualified name (`skhub-<env>_nextcloud`, `skhub-<env>_web` in
+  FPM mode). It sits on cloud-public, where a bare `nextcloud` also resolved to another stack's service of that
+  name (for example skpods), so the push server reached the wrong Nextcloud, failed its self-test with a 404 and
+  sent clients no live updates. The redeploy restarts notify_push only.
+- New knob `skhub.notify_push_selftest_fatal` (default `true`). `false` keeps the deploy going on a failed
+  self-test and prints a warning instead.
+- **Instance action**: before the first deploy on this release, check the self-test passes on the live hub
+  (`occ notify_push:self-test` as www-data). If it cannot reach the push server, set `skhub.INTERNAL_INGRESS_IP`
+  (or, until that is sorted, `notify_push_selftest_fatal: false`), or the skhub deploy stops there.
+
 ### skflow: database credentials as Swarm secrets (opt-in)
 
 - New knob `skflow.DB_SECRETS` (default `false`, which renders as before). When on, Windmill services read

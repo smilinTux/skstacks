@@ -1047,20 +1047,35 @@
       tags:
         - post-deploy
 
+    - name: Configure notify_push endpoint in Nextcloud
+      shell: |
+        CONTAINER_ID="{{ nextcloud_container.stdout | trim }}"
+        docker exec "$CONTAINER_ID" php occ config:app:set notify_push base_endpoint --value="https://{{ skhub_public_host }}/push" 2>&1 || true
+      delegate_to: "{{ nextcloud_node.stdout | trim }}"
+      when: nextcloud_container is defined and nextcloud_container.stdout is defined and (nextcloud_container.stdout | trim | length > 0)
+      tags:
+        - post-deploy
+
     - name: Verify notify_push self-test passes (fails the play)
       # notify_push:setup above runs the self-test too, but tolerates a failure.
       # A push server that cannot reach Nextcloud, or is not a trusted proxy,
       # leaves every client without live updates while the site looks fine, so
       # the play stops here instead. Retries cover the push service restart.
+      # It needs base_endpoint (set just above) and a container that reaches
+      # https://<public host>/push: when the public name resolves to a node
+      # with no Traefik, set skhub.INTERNAL_INGRESS_IP (README).
+      # skhub.notify_push_selftest_fatal: false only warns (README).
       shell: |
         docker exec -u www-data "{{ nextcloud_container.stdout | trim }}" php occ notify_push:self-test 2>&1
       delegate_to: "{{ nextcloud_node.stdout | trim }}"
       register: notify_push_selftest
       until: notify_push_selftest.rc == 0
-      retries: 12
+      retries: "{{ 12 if _notify_push_selftest_fatal else 0 }}"
       delay: 10
       changed_when: false
-      failed_when: notify_push_selftest.rc != 0
+      failed_when: _notify_push_selftest_fatal and notify_push_selftest.rc != 0
+      vars:
+        _notify_push_selftest_fatal: "{{ skhub.notify_push_selftest_fatal | default(true) | bool }}"
       when: >-
         not ansible_check_mode
         and nextcloud_container is defined and nextcloud_container.stdout is defined
@@ -1068,12 +1083,13 @@
       tags:
         - post-deploy
 
-    - name: Configure notify_push endpoint in Nextcloud
-      shell: |
-        CONTAINER_ID="{{ nextcloud_container.stdout | trim }}"
-        docker exec "$CONTAINER_ID" php occ config:app:set notify_push base_endpoint --value="https://{{ skhub_public_host }}/push" 2>&1 || true
-      delegate_to: "{{ nextcloud_node.stdout | trim }}"
-      when: nextcloud_container is defined and nextcloud_container.stdout is defined and (nextcloud_container.stdout | trim | length > 0)
+    - name: Warn that the notify_push self-test failed (skhub.notify_push_selftest_fatal is false)
+      debug:
+        msg: "WARNING: notify_push self-test failed and skhub.notify_push_selftest_fatal is false, so the deploy goes on. Clients get no live updates until it passes: {{ notify_push_selftest.stdout | default('') }}"
+      when:
+        - notify_push_selftest is defined
+        - notify_push_selftest.rc is defined
+        - notify_push_selftest.rc != 0
       tags:
         - post-deploy
 

@@ -165,6 +165,7 @@ def test_notify_push_self_test_is_a_failing_post_deploy_verify():
                  for t in (pl.get("pre_tasks") or []) + (pl.get("tasks") or [])]
         t = next(t for t in tasks if "notify_push:self-test" in str(t.get("shell", "")))
         assert "|| true" not in t["shell"], play.name
-        assert t.get("failed_when") == "notify_push_selftest.rc != 0", play.name
+        assert t.get("failed_when") == "_notify_push_selftest_fatal and notify_push_selftest.rc != 0", play.name
+        assert "default(true)" in t["vars"]["_notify_push_selftest_fatal"], play.name
         assert "post-deploy" in t.get("tags", []), play.name
         assert "not ansible_check_mode" in t.get("when", ""), play.name

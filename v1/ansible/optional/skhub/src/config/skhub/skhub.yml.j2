@@ -584,7 +584,10 @@ services:
     entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push /var/www/html/config/config.php
     env_file: /var/data/config/skhub-{{ env }}/notify_push.env
     environment:
-      - NEXTCLOUD_URL=http://{{ 'web' if _php_mode == 'fpm' else 'nextcloud' }}
+{# Stack-qualified name: notify_push is on cloud-public too, where a bare
+   "nextcloud" or "web" also resolves to any other stack's service of that
+   name, and the push server then talks to the wrong Nextcloud. #}
+      - NEXTCLOUD_URL=http://skhub-{{ env }}_{{ 'web' if _php_mode == 'fpm' else 'nextcloud' }}
     networks:
       - skhub-{{ env }}
       - cloud-public-{{ env }}
