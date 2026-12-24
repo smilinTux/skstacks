@@ -26,13 +26,13 @@ BASE = {"CLUSTERNAME": "cluster1", "DOMAIN": "example.com"}
 OVERLAY = ["172.16.200.0/24", "172.16.201.0/24", "172.16.202.0/24"]
 
 
-def render(path, **over):
+def render(path, top=None, **over):
     env = jinja2.Environment(undefined=jinja2.ChainableUndefined, trim_blocks=True,
                              keep_trailing_newline=True)
     env.filters.setdefault("to_json", __import__("json").dumps)
     return env.from_string(path.read_text()).render(
         app="skhub", env="prod", skhub=dict(BASE, **over), fence_service_name="skfenceha",
-        _hostname="skhub.cluster1.example.com")
+        _hostname="skhub.cluster1.example.com", **(top or {}))
 
 
 def env_value(text, key):
@@ -125,3 +125,46 @@ def test_playbooks_render_the_new_files(playbook):
     text = playbook.read_text()
     assert 'src: "php-redis-session.ini.j2"' in text
     assert 'src: "apache-remoteip.conf.j2"' in text
+
+
+HUB_OVERLAY = "172.16.81.0/24"
+
+
+def test_play_default_trust_adds_the_hubs_own_overlay():
+    """notify_push calls http://nextcloud from the hub's own overlay; with only the
+    edge trusted its self-test fails, so the computed default must include it."""
+    for play in PLAYBOOKS:
+        tasks = [t for pl in yaml.safe_load(play.read_text())
+                 for t in (pl.get("pre_tasks") or []) + (pl.get("tasks") or [])]
+        fact = next(t for t in tasks if "skhub_trusted_proxies_default" in (t.get("set_fact") or {}))
+        assert "always" in fact.get("tags", []), play.name
+        expr = fact["set_fact"]["skhub_trusted_proxies_default"]
+        env_name = play.stem.split("-")[-1]
+        nets = [{"name": f"skhub-{env_name}", "subnet": HUB_OVERLAY},
+                {"name": f"cloud-public-{env_name}", "subnet": "172.16.200.0/24"}]
+        out = jinja2.Environment().from_string(expr).render(app="skhub", env=env_name, app_networks=nets)
+        value = __import__("ast").literal_eval(out)
+        assert value == OVERLAY + [HUB_OVERLAY], (play.name, value)
+        empty = jinja2.Environment().from_string(expr).render(app="skhub", env=env_name)
+        assert __import__("ast").literal_eval(empty) == OVERLAY, play.name
+
+
+def test_templates_use_the_play_default_when_the_vault_is_silent():
+    dflt = {"skhub_trusted_proxies_default": OVERLAY + [HUB_OVERLAY]}
+    assert env_value(render(ENV, top=dflt), "TRUSTED_PROXIES").split() == OVERLAY + [HUB_OVERLAY]
+    assert HUB_OVERLAY in render(NOTIFY, top=dflt)
+    assert HUB_OVERLAY in render(REMOTEIP, top=dflt, APACHE_REMOTEIP=True)
+    # an explicit vault list still wins
+    assert env_value(render(ENV, top=dflt, notify_push_trusted_proxies=["172.16.9.0/24"]),
+                     "TRUSTED_PROXIES") == "172.16.9.0/24"
+
+
+def test_notify_push_self_test_is_a_failing_post_deploy_verify():
+    for play in PLAYBOOKS:
+        tasks = [t for pl in yaml.safe_load(play.read_text())
+                 for t in (pl.get("pre_tasks") or []) + (pl.get("tasks") or [])]
+        t = next(t for t in tasks if "notify_push:self-test" in str(t.get("shell", "")))
+        assert "|| true" not in t["shell"], play.name
+        assert t.get("failed_when") == "notify_push_selftest.rc != 0", play.name
+        assert "post-deploy" in t.get("tags", []), play.name
+        assert "not ansible_check_mode" in t.get("when", ""), play.name

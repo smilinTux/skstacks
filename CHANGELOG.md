@@ -5,6 +5,18 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skhub: keep the hub's own overlay trusted (notify_push self-test)
+
+- skstacks-v2.26.50 narrowed the default proxy trust to the edge overlays. The push server calls
+  `http://nextcloud` from the hub's own overlay (`skhub-<env>`, 172.16.81.0/24 by default), so on an
+  instance without its own list the push server was no longer trusted and `occ notify_push:self-test`
+  failed with "can't connect to the Nextcloud server" (404). The default now adds that overlay's subnet
+  (from `skhub.networks`). Only the hub's own services sit on it.
+- New post-deploy verify: `occ notify_push:self-test` must pass (12 tries, 10 s apart) or the play fails.
+  `notify_push:setup` ran the test before but ignored a failure, so a broken push server deployed green.
+- **Instance action**: an instance that sets `notify_push_trusted_proxies` (or `trusted_proxies`) to the edge
+  only must add its `skhub-<env>` subnet; check with `occ notify_push:self-test`.
+
 ### skflow: Postgres connection knobs and a connection budget check
 
 - Windmill's default pools (50 per server, 5 per worker, 12 per native worker) can ask for more connections
