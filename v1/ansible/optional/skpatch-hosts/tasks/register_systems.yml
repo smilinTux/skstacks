@@ -114,6 +114,8 @@
                          'private_key': skp_reg_private_key},
           'sync_credential': skpatch_hosts.SYNC_CREDENTIAL | default(false) | bool,
           'upgrade_mode': skpatch_hosts.UPGRADE_MODE | default('', true) | string,
+          'upgrade_mode_scope': skpatch_hosts.UPGRADE_MODE_SCOPE | default('all', true) | string,
+          'upgrade_mode_overrides': skp_reg_mode_overrides | default({}),
           'scripts': (lookup('file', playbook_dir ~ '/src/skpatch-hosts/dashboard-scripts.json') | from_json).scripts,
           'settings': skpatch_hosts.DASHBOARD_SETTINGS | default({'cmd_timeout_seconds': 1800, 'ssh_timeout_seconds': 60}, true),
           'notifications': skpatch_hosts.NOTIFICATIONS | default([], true),

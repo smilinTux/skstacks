@@ -144,6 +144,31 @@
         quiet: true
       tags: [config]
 
+    - name: Compute the Postgres connection budget
+      # Server and worker pools against max_connections (README.md "Postgres
+      # connection budget"). In pre_tasks and tagged always: a refusal happens
+      # before anything changes on the host.
+      set_fact:
+        sf_pg_budget: "{{ skflow | skflow_connection_budget((skflow.DATABASE_URL | default('', true) | string | length) > 0) }}"
+      tags: [always]
+
+    - name: Show the Postgres connection budget
+      debug:
+        msg: "{{ sf_pg_budget.summary }}"
+      tags: [always]
+
+    - name: Refuse a configuration that can exhaust Postgres connections
+      assert:
+        that:
+          - sf_pg_budget.ok | bool
+        fail_msg: >-
+          ERROR: {{ sf_pg_budget.summary }}. Raise skflow.POSTGRES_MAX_CONNECTIONS
+          (restarts Postgres), or lower skflow.SERVER_DATABASE_CONNECTIONS,
+          skflow.WORKER_DATABASE_CONNECTIONS, the worker replica counts or
+          skflow.EXTERNAL_WORKERS. See README.md "Postgres connection budget".
+        quiet: true
+      tags: [always]
+
     - name: Define network variables from vault (idempotent network creation)
       # Subnets: skflow-prod 172.16.246.0/24, -staging .247, -dev .248
       # (reserved for skflow); cloud-public-<env> is shared. Override with

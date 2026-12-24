@@ -251,6 +251,42 @@ by default; the pieces are:
 
 Workspace-level error handlers are an enterprise feature; give flows a `failure_module` instead.
 
+### Postgres connection budget
+
+Every Windmill process keeps its own Postgres pool. With `DATABASE_CONNECTIONS` unset, Windmill 1.882
+opens up to 50 connections per server, 5 per worker and 12 per native-mode worker, against the Postgres
+image default of `max_connections=100`. Past that, Postgres answers `sorry, too many clients already`.
+
+Each deploy computes, before anything changes on the host:
+
+```text
+needed   = SERVER_REPLICAS x server pool
+         + sum over worker, worker-native and every TAGGED_WORKERS pool of (replicas x worker pool)
+         + EXTERNAL_WORKERS x external pool
+required = ceil(needed x 1.3)    # reserve for backups, migrations, psql, monitoring
+```
+
+and refuses to run when `required` is above `POSTGRES_MAX_CONNECTIONS` (100 when unset). The play prints the
+numbers on every run. Example: 1 server and 17 workers at the defaults need 135 and require 176; with
+`SERVER_DATABASE_CONNECTIONS: 30`, 3 external workers and `POSTGRES_MAX_CONNECTIONS: 250` they require 169.
+
+- The counts are the vault's replica knobs. A manual `docker service scale`, and native mode switched on
+  only in Windmill's worker group settings, are not visible to the play.
+- A rolling update is start-first, so one extra task per service runs for a short time (part of the reserve).
+- `DATABASE_CONNECTIONS` set through `EXTRA_ENV` is counted; the role knobs override it.
+- With an external `DATABASE_URL` the limit is unknown, so nothing is refused unless you set
+  `POSTGRES_MAX_CONNECTIONS` to that server's limit (it renders nothing there).
+- Changing `POSTGRES_MAX_CONNECTIONS` restarts Postgres: drain the workers first. Each connection also
+  costs Postgres memory, so check `POSTGRES_MEMORY_LIMIT` (default 2048M) when you raise it a lot.
+
+**Monitoring.** skmon ships a Loki rule, `SkflowPostgresTooManyClients`, on the refusal line in the skflow
+Postgres container log (redeploy skmon to get it). There is no usage alert at 80 percent: skmon runs no
+Postgres exporter. Check by hand in the Postgres container:
+
+```bash
+psql -U windmill -d windmill -c "select count(*) from pg_stat_activity" -c "show max_connections"
+```
+
 ### Health checks
 
 - `server`: `curl http://127.0.0.1:8000/api/version` (unauthenticated);
@@ -438,6 +474,12 @@ skflow:
   # Swarm stops a task with the grace it was CREATED with, so the first
   # rollout that adds this still uses 10s: do that one in a quiet window.
   WORKER_STOP_GRACE_PERIOD: ""              # e.g. 20m
+  # Postgres connections (see "Postgres connection budget"). Unset = no change to the render.
+  POSTGRES_MAX_CONNECTIONS:                 # max_connections of the stack's Postgres (image default 100)
+  SERVER_DATABASE_CONNECTIONS:              # pool per server replica (Windmill default 50)
+  WORKER_DATABASE_CONNECTIONS:              # pool per worker replica, every worker service (Windmill default 5, native 12)
+  EXTERNAL_WORKERS: 0                       # Windmill workers on this database deployed outside the role
+  EXTERNAL_WORKER_DATABASE_CONNECTIONS:     # their pool; default = the worker value
   NATIVE_WORKER_CPUS: "1.00"
   NATIVE_WORKER_MEMORY_LIMIT: 1024M
   POSTGRES_CPUS: "1.00"

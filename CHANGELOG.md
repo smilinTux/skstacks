@@ -18,6 +18,45 @@ Each entry says what an instance must do, if anything.
 - **Instance action**: none; an existing data dir that a previous deploy left root-owned is not repaired by this
   change: chown it to the database uid once (skhub MariaDB 999:999) and check the write test.
 
+### skpatch-hosts: upgrade mode for every apt system, plus a check
+
+- The registrar set `UPGRADE_MODE` only on the systems of the run in progress, matched by address. A host
+  added by hand, registered by another run, or reached under another address (an ssh alias) kept the
+  app's default `apt-get upgrade`, which holds back every new kernel ABI. It now applies the mode to every
+  apt/dnf system in the dashboard: this run's per-system mode first, then `skpatch_hosts_upgrade_mode`
+  from the whole inventory, then `UPGRADE_MODE`. A run's system that does not match by address matches by
+  name. New `UPGRADE_MODE_SCOPE: run` keeps the old behaviour.
+- The run ends with `upgrade mode check:`, naming any apt/dnf system still without an explicit mode.
+- **Instance action**: none. With `UPGRADE_MODE` set, the next provisioning run converges every apt
+  system; a host that must stay on `upgrade` needs `skpatch_hosts_upgrade_mode: upgrade` in the inventory.
+
+### skhub: keep the hub's own overlay trusted (notify_push self-test)
+
+- skstacks-v2.26.50 narrowed the default proxy trust to the edge overlays. The push server calls
+  `http://nextcloud` from the hub's own overlay (`skhub-<env>`, 172.16.81.0/24 by default), so on an
+  instance without its own list the push server was no longer trusted and `occ notify_push:self-test`
+  failed with "can't connect to the Nextcloud server" (404). The default now adds that overlay's subnet
+  (from `skhub.networks`). Only the hub's own services sit on it.
+- New post-deploy verify: `occ notify_push:self-test` must pass (12 tries, 10 s apart) or the play fails.
+  `notify_push:setup` ran the test before but ignored a failure, so a broken push server deployed green.
+- **Instance action**: an instance that sets `notify_push_trusted_proxies` (or `trusted_proxies`) to the edge
+  only must add its `skhub-<env>` subnet; check with `occ notify_push:self-test`.
+
+### skflow: Postgres connection knobs and a connection budget check
+
+- Windmill's default pools (50 per server, 5 per worker, 12 per native worker) can ask for more connections
+  than the Postgres default of `max_connections=100`, which shows as `sorry, too many clients already`.
+- New `skflow.` knobs: `POSTGRES_MAX_CONNECTIONS`, `SERVER_DATABASE_CONNECTIONS`,
+  `WORKER_DATABASE_CONNECTIONS`, `EXTERNAL_WORKERS`, `EXTERNAL_WORKER_DATABASE_CONNECTIONS`
+  (`POSTGRES_MEMORY_LIMIT` already existed). Unset knobs render as before.
+- The skflow play now computes the budget with a 30 percent reserve and refuses a configuration that does not
+  fit, before anything changes on the host.
+- skmon: new Loki rule `SkflowPostgresTooManyClients`.
+- **Instance action**: compute your budget (skflow README, "Postgres connection budget"). An instance with many
+  workers must set `POSTGRES_MAX_CONNECTIONS` (and usually `SERVER_DATABASE_CONNECTIONS`) before the next
+  skflow deploy, or the play now refuses to run. Raising `max_connections` restarts Postgres, so plan a window
+  and drain the workers first. Redeploy skmon to get the new alert.
+
 ## skstacks-v2.26.50 - 2026-12-23
 
 ### skpages: route the Authentik outpost paths to sksso (sign-out works)

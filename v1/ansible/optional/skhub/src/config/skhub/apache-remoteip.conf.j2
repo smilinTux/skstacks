@@ -13,6 +13,6 @@
 # the walk at that hop, and Apache, then Nextcloud, see the connector, so
 # check `occ security:bruteforce:attempts` after turning this on.
 RemoteIPHeader X-Forwarded-For
-{% for p in (skhub.notify_push_trusted_proxies | default(['172.16.200.0/24', '172.16.201.0/24', '172.16.202.0/24'])) %}
+{% for p in (skhub.notify_push_trusted_proxies | default(skhub_trusted_proxies_default | default(['172.16.200.0/24', '172.16.201.0/24', '172.16.202.0/24']))) %}
 RemoteIPInternalProxy {{ p }}
 {% endfor %}

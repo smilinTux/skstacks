@@ -172,8 +172,9 @@ def test_set_pass_external_database_drops_postgres_and_backup(set_out):
 def test_set_pass_workers_and_settings(set_out):
     svcs = compose(set_out)["services"]
     assert svcs["worker"]["deploy"]["replicas"] == 3
-    assert svcs["worker"]["environment"] == ["MODE=worker", "WORKER_GROUP=docs"]
-    assert svcs["worker-native"]["environment"] == ["MODE=worker", "WORKER_GROUP=native", "NATIVE_MODE=true"]
+    assert svcs["worker"]["environment"] == ["MODE=worker", "WORKER_GROUP=docs", "DATABASE_CONNECTIONS=5"]
+    assert svcs["worker-native"]["environment"] == ["MODE=worker", "WORKER_GROUP=native", "NATIVE_MODE=true",
+                                                     "DATABASE_CONNECTIONS=5"]
     assert svcs["server"]["deploy"]["replicas"] == 2
     assert svcs["server"]["deploy"]["placement"]["constraints"] == SET["PLACEMENT_CONSTRAINTS"]
     e = envfile(set_out)
@@ -312,6 +313,7 @@ def test_tagged_worker_renders_one_service_per_entry(set_out):
         "MODE=worker",
         "WORKER_GROUP=default",
         "WORKER_TAGS=fwe-catchup",
+        "DATABASE_CONNECTIONS=5",
     ]
     assert w["deploy"]["replicas"] == 2
     assert w["image"] == SET["WINDMILL_IMAGE"]
@@ -385,3 +387,66 @@ def test_worker_stop_grace_on_every_worker_and_nowhere_else(tmp_path):
     services = compose(out)["services"]
     graced = sorted(n for n, s in services.items() if s.get("stop_grace_period") == "20m")
     assert graced == sorted(n for n in services if n.startswith("worker")), graced
+
+
+# --- Postgres connection budget ------------------------------------------------
+
+sys.path.insert(0, str(ROLE / "filter_plugins"))
+from skflow_budget import skflow_connection_budget as budget  # noqa: E402
+
+KNOBS = {"POSTGRES_MAX_CONNECTIONS": 250, "SERVER_DATABASE_CONNECTIONS": 30, "WORKER_DATABASE_CONNECTIONS": 4}
+
+
+def test_budget_one_server_two_workers_at_defaults_fits():
+    b = budget({})
+    assert (b["needed"], b["required"], b["effective"], b["ok"]) == (60, 78, 100, True)
+
+
+def test_budget_seventeen_workers_at_defaults_is_refused():
+    b = budget({"WORKER_REPLICAS": 17})
+    assert (b["needed"], b["required"], b["effective"], b["ok"]) == (135, 176, 100, False)
+
+
+def test_budget_tuned_with_external_workers_fits():
+    b = budget({"WORKER_REPLICAS": 17, "EXTERNAL_WORKERS": 3, "POSTGRES_MAX_CONNECTIONS": 250,
+                "SERVER_DATABASE_CONNECTIONS": 30, "WORKER_DATABASE_CONNECTIONS": 5})
+    assert (b["needed"], b["required"], b["ok"]) == (130, 169, True)
+
+
+def test_budget_counts_every_pool():
+    b = budget({"SERVER_REPLICAS": 2, "WORKER_REPLICAS": 1, "NATIVE_WORKER_REPLICAS": 1,
+                "TAGGED_WORKERS": [{"name": "a", "tags": "a"}, {"name": "b", "tags": "b", "replicas": 2,
+                                                                "group": "native"}],
+                "EXTERNAL_WORKERS": 2, "EXTERNAL_WORKER_DATABASE_CONNECTIONS": 7})
+    # 2 x 50 + 5 + 12 (native) + 5 + 2 x 12 + 2 x 7
+    assert b["needed"] == 160
+
+
+def test_budget_honours_extra_env_and_external_database():
+    assert budget({"EXTRA_ENV": {"DATABASE_CONNECTIONS": "10"}})["needed"] == 30
+    unknown = budget({"WORKER_REPLICAS": 50}, external_db=True)
+    assert unknown["effective"] is None and unknown["ok"]
+    assert not budget({"WORKER_REPLICAS": 50, "POSTGRES_MAX_CONNECTIONS": 100}, external_db=True)["ok"]
+
+
+def test_connection_knobs_unset_render_nothing(base_out):
+    svcs = compose(base_out)["services"]
+    assert "command" not in svcs["postgres"]
+    assert "DATABASE_CONNECTIONS" not in (base_out / "var/data/config/skflow-prod/skflow.yml").read_text()
+
+
+def test_connection_knobs_render_on_windmill_services_only(tmp_path):
+    out = ok(tmp_path, BASE | KNOBS | {"NATIVE_WORKER_REPLICAS": 1, "TAGGED_WORKERS": [{"name": "slow", "tags": "slow"}]})
+    svcs = compose(out)["services"]
+    assert svcs["postgres"]["command"] == ["postgres", "-c", "max_connections=250"]
+    assert "DATABASE_CONNECTIONS=30" in svcs["server"]["environment"]
+    for name in ("worker", "worker-native", "worker-slow"):
+        assert "DATABASE_CONNECTIONS=4" in svcs[name]["environment"], name
+    for name in ("postgres", "postgres-db-backup"):
+        assert not any("DATABASE_CONNECTIONS" in e for e in svcs[name]["environment"]), name
+
+
+def test_deploy_refuses_an_over_budget_configuration(tmp_path):
+    log = fails(tmp_path, BASE | {"WORKER_REPLICAS": 17})
+    assert "needed 135" in log and "required with 30 percent reserve 176" in log
+    assert "effective max_connections 100" in log and "POSTGRES_MAX_CONNECTIONS" in log
