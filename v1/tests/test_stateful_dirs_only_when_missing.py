@@ -70,15 +70,42 @@ def _directory_targets(task):
         yield path, owner
 
 
-def _guarded(task):
+GUARD = re.compile(r"\s*not \(+\s*(\w+)(\.results\[[^\]]+\])?\.stat\b.*\.exists")
+
+
+def _stats(tasks):
+    """register name -> (path, loop) of every stat task in the file."""
+    out = {}
+    for t in tasks:
+        args = t.get("stat") or t.get("ansible.builtin.stat")
+        if isinstance(args, dict) and t.get("register"):
+            out[t["register"]] = (str(args.get("path", "")), t.get("loop", t.get("with_items")))
+    return out
+
+
+def _guarded(task, stats):
+    """True only when the guard reads a stat registered in the same file on the
+    same path (and the same loop, read through .results[...] when looped)."""
     when = task.get("when")
-    conditions = when if isinstance(when, list) else [when]
-    return any(re.match(r"\s*not \(.*\.exists", str(c)) for c in conditions)
+    args = task.get("file") or task.get("ansible.builtin.file") or {}
+    path = str(args.get("path", args.get("dest", "")))
+    loop = task.get("loop", task.get("with_items"))
+    for c in when if isinstance(when, list) else [when]:
+        m = GUARD.match(str(c))
+        if not m or m.group(1) not in stats:
+            continue
+        spath, sloop = stats[m.group(1)]
+        if spath != path or sloop != loop or bool(m.group(2)) != (sloop is not None):
+            continue
+        return True
+    return False
 
 
 def _offenders(path):
-    for task in _tasks(yaml.safe_load(path.read_text())):
-        if _guarded(task):
+    tasks = list(_tasks(yaml.safe_load(path.read_text())))
+    stats = _stats(tasks)
+    for task in tasks:
+        if _guarded(task, stats):
             continue
         for target, owner in _directory_targets(task):
             if (str(path.parent.relative_to(ANSIBLE)) if path.is_relative_to(ANSIBLE) else "", target) in PARENTS:
@@ -101,6 +128,26 @@ def test_the_check_sees_an_unguarded_datadir(tmp_path):
         "- name: loop\n  file: { path: '{{ item }}', state: directory, owner: root }\n"
         "  loop: ['/var/data/a/data']\n")
     assert len(list(_offenders(bad))) == 2
+
+
+def test_the_check_rejects_a_guard_that_reads_the_wrong_stat(tmp_path):
+    bad = tmp_path / "bad.yml"
+    bad.write_text(
+        "- stat: { path: '{{ x_db_data_path }}' }\n  register: x_db\n"
+        "- name: misspelled register\n  file: { path: '{{ x_db_data_path }}', state: directory, owner: root }\n"
+        "  when: not (x_dbb.stat.exists | default(false))\n"
+        "- name: stat of another path\n  file: { path: '{{ y_db_data_path }}', state: directory, owner: root }\n"
+        "  when: not (x_db.stat.exists | default(false))\n"
+        "- stat: { path: '{{ item }}' }\n  loop: ['/var/data/a/db']\n  register: loop_st\n"
+        "- name: looped stat read as a single one\n  file: { path: '{{ item }}', state: directory, owner: root }\n"
+        "  loop: ['/var/data/a/db']\n  when: not (loop_st.stat.exists | default(false))\n"
+        "- name: good\n  file: { path: '{{ x_db_data_path }}', state: directory, owner: root }\n"
+        "  when: not (x_db.stat.exists | default(false))\n"
+        "- name: good loop\n  file: { path: '{{ item }}', state: directory, owner: root }\n"
+        "  loop: ['/var/data/a/db']\n  loop_control: { index_var: i }\n"
+        "  when: not (loop_st.results[i].stat.exists | default(false))\n")
+    names = [o.split(":")[0] for o in _offenders(bad)]
+    assert names == ["misspelled register", "stat of another path", "looped stat read as a single one"]
 
 
 # ---- behaviour -----------------------------------------------------------------
