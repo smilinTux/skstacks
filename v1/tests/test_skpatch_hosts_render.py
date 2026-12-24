@@ -23,8 +23,8 @@ pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason
 ROLE = rp.ANSIBLE / "optional" / "skpatch-hosts"
 BASE = yaml.safe_load((rp.VARS / "skpatch-hosts.example.yml").read_text())["skpatch_hosts"]
 SET = yaml.safe_load((rp.VARS / "skpatch-hosts.set.yml").read_text())["skpatch_hosts"]
-IMAGE = ("ghcr.io/theduffman85/linux-update-dashboard:2026.11.6@sha256:"
-         "b42cf73e707dbd3b8e7ab7ffdb7d4b7ae3b18f25450cd20145dea5e7f66e2840")
+IMAGE = ("ghcr.io/theduffman85/linux-update-dashboard:2026.12.17@sha256:"
+         "5508a788e8842993b61ffadf0156ebb8c1b4d2860eb3151ed7894f8a20a8b189")
 
 
 def render(tmp: Path, vault, env: str = "prod") -> tuple[dict, Path]:
