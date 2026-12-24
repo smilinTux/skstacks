@@ -501,9 +501,9 @@ sksec:
   BOUNCER_CPU_RESERVATION: "0.05"
   BOUNCER_MEMORY_RESERVATION: "64M"
   HEALTH_CHECK_INTERVAL: "30s"
-  HEALTH_CHECK_TIMEOUT: "5s"
-  HEALTH_CHECK_RETRIES: "3"
-  HEALTH_CHECK_START_PERIOD: "10s"
+  HEALTH_CHECK_TIMEOUT: "30s"       # a cold NFS-backed db took 33s once after a reboot; START_PERIOD covers that
+  HEALTH_CHECK_RETRIES: "5"
+  HEALTH_CHECK_START_PERIOD: "5m"   # failures in this window do not count; the first pass ends it
   LOG_MAX_SIZE: "10m"
   LOG_MAX_FILES: "3"
 
