@@ -544,3 +544,22 @@ def test_db_secret_tasks_are_no_log(env):
     for name in ("Resolve the database URL", "Name the database Swarm secrets (skflow.DB_SECRETS)",
                  "Write the {{ app }} database secret files (Swarm secret sources, root only; skflow.DB_SECRETS)"):
         assert by_name[name]["no_log"] is True, name
+
+
+def test_db_user_defaults_to_windmill_in_url_and_dump(base_out):
+    assert envfile(base_out)["DATABASE_URL"].startswith("postgres://windmill:")
+    assert envfile(base_out, "postgres-backup.env")["PGUSER"] == "windmill"
+    # the image superuser stays windmill whatever DB_USER says
+    assert envfile(base_out, "postgres.env")["POSTGRES_USER"] == "windmill"
+
+
+def test_db_user_second_role_reaches_every_holder(tmp_path):
+    # rotation via a second login role: the URL secret, the dump user and the
+    # secret names all follow DB_USER; the image superuser does not
+    out = ok(tmp_path, BASE | {"DB_SECRETS": True, "DB_USER": "windmill_b"})
+    assert secret_file(out, "db_url") == (
+        f"postgres://windmill_b:{BASE['DB_PASSWORD']}@postgres:5432/windmill?sslmode=disable")
+    assert envfile(out, "postgres-backup.env")["PGUSER"] == "windmill_b"
+    assert envfile(out, "postgres.env")["POSTGRES_USER"] == "windmill"
+    plain = ok(tmp_path / "plain", BASE | {"DB_SECRETS": True})
+    assert compose(out)["secrets"]["db_url"]["name"] != compose(plain)["secrets"]["db_url"]["name"]

@@ -133,15 +133,24 @@ visible to anyone with Docker access, so keep the password long and random. `EXT
 **Switching on** changes every service's spec, so **every skflow service restarts**, Postgres included.
 Plan a window and drain the workers first.
 
-**Rotating the password**, in this order:
+**Rotating the password** uses a second login role, so no service ever holds a password Postgres has
+already dropped. Windmill owns its objects as `windmill`; the second role logs in with its own password and
+acts as `windmill` for the whole session, so ownership does not move. Alternate between the two roles on
+each rotation (`windmill` to `windmill_b`, next time back to `windmill`).
 
-1. Change it in Postgres. `\password` prompts for the value, so it stays out of shell history and logs:
-   `docker exec -it <postgres container> psql -U windmill -d windmill -c '\password windmill'`
-2. Change `skflow.DB_PASSWORD` in the vault (with an external database, `DATABASE_URL`).
-3. Deploy. Deploy straight after step 1: until then, new connections with the old password fail.
+1. Create the second role with the new password and the same rights. `\password` prompts for the value, so it
+   stays out of shell history and logs:
+   `docker exec -it <postgres container> psql -U windmill -d windmill -c 'CREATE ROLE windmill_b LOGIN' -c 'GRANT windmill TO windmill_b' -c "ALTER ROLE windmill_b SET role = 'windmill'" -c '\password windmill_b'`
+2. In the vault set `skflow.DB_USER: windmill_b` and `skflow.DB_PASSWORD` to the new password, then deploy.
+   Every service in this role moves onto the new secrets. Then update the services outside this role (below).
+3. Prove every holder is on the new role: every worker group pings, the server answers, and
+   `select usename, count(*) from pg_stat_activity group by 1` shows no `windmill` sessions left.
+4. Only then change the old role's password (`\password windmill`) to a random value nobody keeps.
 
-`POSTGRES_PASSWORD_FILE` only applies when Postgres initialises an empty data directory. An existing
-cluster keeps its password until `ALTER ROLE` (step 1).
+The old role must stay a login role: `POSTGRES_USER=windmill` in the Postgres image is the superuser the
+migrations run as. A `DB_USER` other than `windmill` only works on an existing cluster where step 1 has run;
+on an empty data directory Postgres creates `windmill` alone. `POSTGRES_PASSWORD_FILE` only applies to an
+empty data directory too, so changing the secret never changes a password inside Postgres.
 
 The deploy script removes older `skflow-<env>_db_*` secrets that no service references any more (Docker
 refuses to remove a referenced one, and it is kept for a later deploy). After switching `DB_SECRETS` off,
@@ -468,6 +477,7 @@ skflow:
   DB_PASSWORD: ""                           # 16+ chars; Postgres password (unless DATABASE_URL is set). Secret.
 
   # optional
+  DB_USER: windmill                         # login role in the URL and the dump sidecar; windmill_b during a rotation (see "Database credentials as secrets")
   DB_SECRETS: false                         # true: database credentials as Swarm secrets (see "Database credentials as secrets")
   CLUSTERNAME: cluster1                     # default: inventory cluster_name
   DOMAIN: example.com                       # default: inventory domain

@@ -126,7 +126,7 @@
       set_fact:
         sf_db_url: >-
           {{ skflow.DATABASE_URL if sf_external_db | bool else
-          'postgres://windmill:' ~ (skflow.DB_PASSWORD | default('', true) | string | urlencode | replace('/', '%2F'))
+          'postgres://' ~ (skflow.DB_USER | default('windmill', true) | string | urlencode) ~ ':' ~ (skflow.DB_PASSWORD | default('', true) | string | urlencode | replace('/', '%2F'))
           ~ '@postgres:5432/windmill?sslmode=disable' }}
       no_log: true
       tags: [config]

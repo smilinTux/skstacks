@@ -12,7 +12,7 @@ Each entry says what an instance must do, if anything.
   so no credential is left in a service's env. Secret names carry a content hash, so a password change rolls
   the services; the play prints the current names for services outside the stack.
 - **Instance action**: none unless you turn it on. Turning it on restarts every skflow service (Postgres
-  included), so plan a window and drain the workers first. Rotation order and external workers: skflow README,
+  included), so plan a window and drain the workers first. Rotation (a second login role, `skflow.DB_USER`) and external workers: skflow README,
   "Database credentials as secrets".
 
 ### skhub: keep the hub's own overlay trusted (notify_push self-test)
