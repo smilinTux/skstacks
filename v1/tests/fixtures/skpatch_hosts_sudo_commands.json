@@ -1,5 +1,5 @@
 {
-  "image": "ghcr.io/theduffman85/linux-update-dashboard:2026.11.6@sha256:b42cf73e707dbd3b8e7ab7ffdb7d4b7ae3b18f25450cd20145dea5e7f66e2840",
+  "image": "ghcr.io/theduffman85/linux-update-dashboard:2026.12.17@sha256:5508a788e8842993b61ffadf0156ebb8c1b4d2860eb3151ed7894f8a20a8b189",
   "generator": "v1/ansible/optional/skpatch-hosts/tools/extract_sudo_commands.py",
   "managers": {
     "apk": {
@@ -143,6 +143,10 @@
       ],
       "envKeep": []
     },
+    "docker": {
+      "rows": [],
+      "envKeep": []
+    },
     "flatpak": {
       "rows": [
         {
@@ -203,6 +207,35 @@
       ],
       "envKeep": []
     },
+    "pkg": {
+      "rows": [
+        {
+          "category": "check",
+          "command": "/usr/local/sbin/pkg update",
+          "safety": "exact"
+        },
+        {
+          "category": "upgrade_all",
+          "command": "/usr/local/sbin/pkg upgrade -y",
+          "safety": "exact"
+        },
+        {
+          "category": "upgrade_selected",
+          "command": "/usr/local/sbin/pkg upgrade -y <package>",
+          "safety": "package_placeholder"
+        },
+        {
+          "category": "upgrade_selected",
+          "command": "/usr/local/sbin/pkg upgrade -y <package1> <package2>",
+          "safety": "package_placeholder"
+        }
+      ],
+      "envKeep": []
+    },
+    "podman": {
+      "rows": [],
+      "envKeep": []
+    },
     "snap": {
       "rows": [
         {
@@ -260,6 +293,11 @@
     }
   },
   "common": [
+    {
+      "category": "reboot",
+      "command": "/sbin/shutdown -r now",
+      "safety": "exact"
+    },
     {
       "category": "reboot",
       "command": "pvesh get /cluster/tasks --output-format json",
