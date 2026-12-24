@@ -291,7 +291,8 @@ def test_local_dirs_are_created_on_the_data_node_with_the_container_owner(stack,
 def test_shared_storage_dirs_only_when_the_path_stays_on_var_data(stack, env):
     t = _shared_task(stack, env)
     s = STACKS[stack]
-    assert "not " not in str(t["when"]) and "startswith('/var/data/')" in str(t["when"])
+    when = t["when"] if isinstance(t["when"], list) else [t["when"]]
+    assert not when[0].startswith("not ") and "startswith('/var/data/')" in when[0]
     f = t["file"]
     assert (str(f["owner"]), str(f["group"]), str(f["mode"])) == (s["owner"], s["group"], s["mode"])
     assert not f.get("recurse")
