@@ -15,6 +15,14 @@ Each entry says what an instance must do, if anything.
   included), so plan a window and drain the workers first. Rotation (a second login role, `skflow.DB_USER`) and external workers: skflow README,
   "Database credentials as secrets".
 
+### skpatch-hosts: linux-update-dashboard 2026.12.17
+
+- Fixes the dashboard exiting when one target's SSH handshake times out (upstream #380): a hung host
+  restarted the whole dashboard every check cycle, losing checks and runs in flight.
+- The image now chowns `/data` to `1000:1000` and runs the app as that uid. Docker and Podman inventory is
+  new upstream; the role grants it nothing (no sudo, no docker group), so it stays off.
+- **Instance action**: `DATA_PATH` must allow root to chown (local disk, or NFS without `root_squash`).
+
 ### A deploy no longer changes the owner of an existing data directory
 
 - skhub re-asserted `root:root 0755` on the live MariaDB datadir on every deploy. The image only chowns it back

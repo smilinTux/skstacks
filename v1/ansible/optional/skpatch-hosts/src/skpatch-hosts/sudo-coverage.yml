@@ -20,7 +20,14 @@
 # `when` is `read_only` (granted on every provisioned host) or `actions`
 # (only where skpatch_hosts_allow_actions is true). `proxmox: true` adds
 # "only where pvesh exists".
-supported: [apt, snap, pacman, flatpak]
+# docker and podman (image 2026.12.15+): the app runs `docker ps` / `podman ps`
+# as the SSH user WITHOUT sudo, and the sudoers file grants no engine access.
+# The role never adds the account to the docker group (that is root-equivalent)
+# and never enables Watchtower, so detection fails closed ("Docker denied access
+# to the SSH user"), no engine is registered and no container is ever touched.
+# They are listed here, not under `unsupported`, because provisioning refuses a
+# host where an unsupported manager's binary exists: every swarm node has docker.
+supported: [apt, snap, pacman, flatpak, docker, podman]
 
 # Every other manager the pinned image knows, with the binary provisioning
 # looks for. A host where one exists is REFUSED (no sudoers change at all)
@@ -32,6 +39,7 @@ unsupported:
   apk: /sbin/apk
   deb-get: /usr/bin/deb-get
   dnf: /usr/bin/dnf
+  pkg: /usr/local/sbin/pkg
   yum: /usr/bin/yum
 
 # Absolute paths the sudoers template uses (Debian/Ubuntu, Proxmox VE, Arch
@@ -44,10 +52,16 @@ paths:
   flatpak: /usr/bin/flatpak
   reboot: /usr/sbin/reboot
   pvesh: /usr/bin/pvesh
+  /sbin/shutdown: /sbin/shutdown   # only for the denied FreeBSD reboot below
 
 commands:
   common:
     - {command: "reboot", rule: exact, when: actions}
+    - command: "/sbin/shutdown -r now"
+      rule: denied
+      why: >-
+        The app uses it only on FreeBSD hosts (not pfSense); Linux hosts reboot with
+        `reboot`. No FreeBSD host is supported (pkg is listed as unsupported).
     - {command: "pvesh get /cluster/tasks --output-format json", rule: exact, when: actions, proxmox: true}
   apt:
     - {command: "dpkg --audit", rule: exact, when: read_only}
@@ -76,3 +90,6 @@ commands:
     - {command: "flatpak uninstall --unused -y", rule: exact, when: actions}
     - {command: "flatpak update -y <package>", rule: wrapper, wrapper: skpatch-flatpak-update, when: actions}
     - {command: "flatpak update -y <package1> <package2>", rule: wrapper, wrapper: skpatch-flatpak-update, when: actions}
+  # No sudo at all for the container engines (see `supported`).
+  docker: []
+  podman: []
