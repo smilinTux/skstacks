@@ -1,0 +1,32 @@
+---
+# The database user must be able to write its own datadir. A deploy that left
+# the datadir root owned went unnoticed until MariaDB failed to write tc.log at
+# the next shutdown, so check it right after the deploy.
+
+- name: Wait for the swarm node running the db task
+  shell: |
+    STATES=$(docker service ps "{{ app }}-{{ env }}_db" --filter "desired-state=running" --format "{{ '{{.Node}} {{.CurrentState}}' }}")
+    NODE=$(printf '%s\n' "$STATES" | awk '$2 == "Running" {print $1; exit}')
+    if [ -z "$NODE" ]; then
+      echo "{{ app }}-{{ env }}_db has no Running task yet; current: $(printf '%s' "${STATES:-no task scheduled}" | tr '\n' ';')" >&2
+      exit 1
+    fi
+    echo "$NODE"
+  register: skhub_db_node
+  until: skhub_db_node.rc == 0 and (skhub_db_node.stdout | trim | length > 0)
+  retries: 60
+  delay: 5
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Check the db user can write its datadir
+  shell: |
+    CONTAINER_ID=$(docker ps -q --filter "status=running" --filter "label=com.docker.swarm.service.name={{ app }}-{{ env }}_db" | head -1)
+    [ -n "$CONTAINER_ID" ] || { echo "No running db container found" >&2; exit 1; }
+    docker exec -u mysql "$CONTAINER_ID" sh -c 'f=$(mktemp -p /var/lib/mysql .skstacks-write-check.XXXXXX) && rm -f "$f"' || {
+      echo "The db user cannot write its datadir ({{ skhub_db_data_path }} on $(hostname)). Make it owned by the database uid again (MariaDB image: chown 999:999) and rerun the deploy." >&2
+      exit 1
+    }
+  delegate_to: "{{ skhub_db_node.stdout | trim }}"
+  changed_when: false
+  when: not ansible_check_mode

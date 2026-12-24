@@ -938,6 +938,11 @@
       tags:
         - post-deploy
 
+    - name: Check the db can write its datadir
+      import_tasks: tasks/db_write_check.yml
+      tags:
+        - post-deploy
+
     - name: Finish a Nextcloud major upgrade (occ upgrade safety net, app and schema updates)
       import_tasks: tasks/post_upgrade.yml
 
