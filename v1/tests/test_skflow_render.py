@@ -7,6 +7,7 @@ to sksso), the data path / data node guard, and loud failures for a missing
 or short password, an unpinned image and a bad SSO_EXEMPT_PREFIXES."""
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -450,3 +451,115 @@ def test_deploy_refuses_an_over_budget_configuration(tmp_path):
     log = fails(tmp_path, BASE | {"WORKER_REPLICAS": 17})
     assert "needed 135" in log and "required with 30 percent reserve 176" in log
     assert "effective max_connections 100" in log and "POSTGRES_MAX_CONNECTIONS" in log
+
+
+# --- DB_SECRETS: database credentials as Swarm secrets ------------------------
+
+WINDMILL = ("server", "worker", "worker-native", "worker-slow")
+POOLS = {"NATIVE_WORKER_REPLICAS": 1, "POSTGRES_MAX_CONNECTIONS": 200, "TAGGED_WORKERS": [{"name": "slow", "tags": "slow"}]}
+
+
+def secret_file(out, name, env="prod"):
+    return (out / f"_copy/var/data/config/skflow-{env}/secrets/{name}").read_text()
+
+
+@pytest.fixture(scope="module")
+def secrets_out(tmp_path_factory):
+    return ok(tmp_path_factory.mktemp("skflow-secrets"), BASE | POOLS | {"DB_SECRETS": True})
+
+
+def test_db_secrets_off_renders_no_secret_anything(base_out):
+    text = (base_out / "var/data/config/skflow-prod/skflow.yml").read_text()
+    assert "secret" not in text and "_FILE" not in text and "/run/" not in text
+    assert "docker secret" not in (base_out / "var/data/skflow-prod/deploy").read_text()
+    assert not (base_out / "_copy/var/data/config/skflow-prod/secrets").exists()
+
+
+def test_db_secrets_leave_no_credential_in_env(secrets_out):
+    password = BASE["DB_PASSWORD"]
+    for name in ("skflow.env", "postgres.env", "postgres-backup.env"):
+        env = envfile(secrets_out, name)
+        assert not {"DATABASE_URL", "POSTGRES_PASSWORD", "PGPASSWORD"} & set(env), name
+        assert password not in "".join(env.values()), name
+    text = (secrets_out / "var/data/config/skflow-prod/skflow.yml").read_text()
+    assert password not in text
+    for svc in compose(secrets_out)["services"].values():
+        for item in svc.get("environment", []):
+            assert item.split("=", 1)[0] not in ("DATABASE_URL", "POSTGRES_PASSWORD", "PGPASSWORD")
+
+
+def test_db_secrets_are_mounted_by_every_service(secrets_out):
+    doc = compose(secrets_out)
+    svcs = doc["services"]
+    for name in WINDMILL:
+        assert svcs[name]["secrets"] == ["db_url"], name
+        assert "DATABASE_URL_FILE=/run/secrets/db_url" in svcs[name]["environment"], name
+    assert svcs["postgres"]["secrets"] == ["db_password"]
+    assert "POSTGRES_PASSWORD_FILE=/run/secrets/db_password" in svcs["postgres"]["environment"]
+    backup = svcs["postgres-db-backup"]
+    assert backup["secrets"] == ["db_password"]
+    assert 'export PGPASSWORD="$$(cat /run/secrets/db_password)"' in backup["entrypoint"][2]
+    assert re.fullmatch(r"skflow-prod_db_url_[0-9a-f]{12}", doc["secrets"]["db_url"]["name"])
+    assert re.fullmatch(r"skflow-prod_db_password_[0-9a-f]{12}", doc["secrets"]["db_password"]["name"])
+    assert doc["secrets"]["db_url"]["file"] == "/var/data/config/skflow-prod/secrets/db_url"
+
+
+def test_db_secret_files_hold_the_url_and_password(secrets_out):
+    assert secret_file(secrets_out, "db_url") == (
+        f"postgres://windmill:{BASE['DB_PASSWORD']}@postgres:5432/windmill?sslmode=disable")
+    assert secret_file(secrets_out, "db_password") == BASE["DB_PASSWORD"]
+    deploy = (secrets_out / "var/data/skflow-prod/deploy").read_text()
+    for secret in compose(secrets_out)["secrets"].values():
+        assert secret["name"] in deploy  # the cleanup loop keeps the current ones
+    subprocess.run(["bash", "-n"], input=deploy, text=True, check=True)
+
+
+def test_db_secret_names_follow_the_password(tmp_path, secrets_out):
+    out = ok(tmp_path, BASE | {"DB_SECRETS": True, "DB_PASSWORD": "another-fake-password-000"})
+    old, new = compose(secrets_out)["secrets"], compose(out)["secrets"]
+    for key in ("db_url", "db_password"):
+        assert old[key]["name"] != new[key]["name"], key
+
+
+def test_db_secrets_with_an_external_database_need_only_the_url(tmp_path):
+    url = "postgres://u:fake-value@db.example.test/w"
+    out = ok(tmp_path, BASE | {"DB_SECRETS": True, "DATABASE_URL": url})
+    doc = compose(out)
+    assert sorted(doc["secrets"]) == ["db_url"]
+    assert secret_file(out, "db_url") == url
+    assert "DATABASE_URL" not in envfile(out)
+
+
+@pytest.mark.parametrize("key", ["DATABASE_URL", "PGPASSWORD"])
+def test_db_secrets_refuse_credentials_in_extra_env(tmp_path, key):
+    log = fails(tmp_path, BASE | {"DB_SECRETS": True, "EXTRA_ENV": {key: "fake-value"}})
+    assert "EXTRA_ENV must not carry" in log
+
+
+@pytest.mark.parametrize("env", ["dev", "staging", "prod"])
+def test_db_secret_tasks_are_no_log(env):
+    tasks = [t for play in yaml.safe_load((ROLE / f"deploy_skflow-{env}.yml").read_text())
+             for key in ("pre_tasks", "tasks") for t in play.get(key, [])]
+    by_name = {t.get("name"): t for t in tasks}
+    for name in ("Resolve the database URL", "Name the database Swarm secrets (skflow.DB_SECRETS)",
+                 "Write the {{ app }} database secret files (Swarm secret sources, root only; skflow.DB_SECRETS)"):
+        assert by_name[name]["no_log"] is True, name
+
+
+def test_db_user_defaults_to_windmill_in_url_and_dump(base_out):
+    assert envfile(base_out)["DATABASE_URL"].startswith("postgres://windmill:")
+    assert envfile(base_out, "postgres-backup.env")["PGUSER"] == "windmill"
+    # the image superuser stays windmill whatever DB_USER says
+    assert envfile(base_out, "postgres.env")["POSTGRES_USER"] == "windmill"
+
+
+def test_db_user_second_role_reaches_every_holder(tmp_path):
+    # rotation via a second login role: the URL secret, the dump user and the
+    # secret names all follow DB_USER; the image superuser does not
+    out = ok(tmp_path, BASE | {"DB_SECRETS": True, "DB_USER": "windmill_b"})
+    assert secret_file(out, "db_url") == (
+        f"postgres://windmill_b:{BASE['DB_PASSWORD']}@postgres:5432/windmill?sslmode=disable")
+    assert envfile(out, "postgres-backup.env")["PGUSER"] == "windmill_b"
+    assert envfile(out, "postgres.env")["POSTGRES_USER"] == "windmill"
+    plain = ok(tmp_path / "plain", BASE | {"DB_SECRETS": True})
+    assert compose(out)["secrets"]["db_url"]["name"] != compose(plain)["secrets"]["db_url"]["name"]
