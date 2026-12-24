@@ -607,12 +607,19 @@ def test_a_custom_sso_label_reaches_every_rendered_place(env, hostnames, profile
 # is unchanged. The role vaults change in exactly one place, on purpose (SE-27 F5, owner decision A,
 # 2026-12-18, a listed bug fix for every starter estate): the skfence vault gains
 # DASHBOARD_REDIRECT_FULL_URL: true. ROLE_DIFF names that one key; GOLDEN_NOW pins the full render with it.
+# 2026-12-24: the three CrowdSec healthcheck values in the sksec vault are raised, on purpose, for every
+# starter estate (a slow db after a reboot restart-looped CrowdSec). ROLE_CHANGED names them as (old, new).
 OLD_TAILSCALE = {"enabled": True, "login": "authkey", "login_server": "", "hostname": "", "accept_dns": False}
 ROLE_DIFF = {("skfence", "skfence", "DASHBOARD_REDIRECT_FULL_URL"): True}
+ROLE_CHANGED = {
+    ("sksec", "sksec", "HEALTH_CHECK_TIMEOUT"): ("5s", "30s"),
+    ("sksec", "sksec", "HEALTH_CHECK_RETRIES"): ("3", "5"),
+    ("sksec", "sksec", "HEALTH_CHECK_START_PERIOD"): ("10s", "5m"),
+}
 GOLDEN_NOW = {
-    "tunnel-flat": "088d8f4b4b4c99494d268dbad06a77546ed0ead54156d89f3de7f6a8ad9e1168",
-    "direct-cluster": "c6803c85ae43e9fec1ba1ec4a24c15f62fba62adcf8d1bf47b7d8b280c8d4c47",
-    "tailnet": "bbb1cf99eaedf287c2d2c97c6710d420818724def1491c1f99c1c91f66099eff",
+    "tunnel-flat": "8f2da20826daf6d68bda19de10445b3950f8545e518ece684fa23b1f927956c5",
+    "direct-cluster": "2abf1e0f238be477e1a61b2b0bb7b028e4a984ff8ae52eb6da91bec8019a5987",
+    "tailnet": "274935e06207d4a1f7f3755319c5a46d830870262df77aadd21947491ff2054b",
 }
 GOLDEN_DEFAULT = {
     "tunnel-flat": ({"tailscale": OLD_TAILSCALE}, "5ae39ae12b6b4f90e0d1b1bac54b963fdd45b7902c6a742b852e08ebc3f76610",
@@ -627,7 +634,7 @@ GOLDEN_DEFAULT = {
 
 
 @pytest.mark.parametrize("case", sorted(GOLDEN_DEFAULT))
-def test_default_output_differs_from_before_sso_label_only_by_the_dashboard_fix(case):
+def test_default_output_differs_from_before_sso_label_only_by_the_listed_fixes(case):
     import copy
     import hashlib
     import json
@@ -653,13 +660,17 @@ def test_default_output_differs_from_before_sso_label_only_by_the_dashboard_fix(
             yield path, v
 
     assert digest(rendered) == GOLDEN_NOW[case]
-    # Exactly one difference from the pre-change render: take ROLE_DIFF away and every byte is as before.
+    # Only the listed differences: undo ROLE_DIFF and ROLE_CHANGED and every byte is as before.
     before = copy.deepcopy(rendered)
     for (role, section, key), value in ROLE_DIFF.items():
         assert before[role][section].pop(key) is value
+    for (role, section, key), (was, new) in ROLE_CHANGED.items():
+        assert before[role][section][key] == new
+        before[role][section][key] = was
     assert digest(before) == want_roles
     now, old = dict(leaves(rendered)), dict(leaves(before))
-    assert {k: v for k, v in now.items() if old.get(k, object()) != v} == ROLE_DIFF and set(old) <= set(now)
+    assert {k: v for k, v in now.items() if old.get(k, object()) != v} == {
+        **ROLE_DIFF, **{k: new for k, (_, new) in ROLE_CHANGED.items()}} and set(old) <= set(now)
     assert hashlib.sha256(settings_mod.dump(s).encode()).hexdigest() == want_dump
 
 

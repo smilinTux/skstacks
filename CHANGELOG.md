@@ -14,7 +14,8 @@ Each entry says what an instance must do, if anything.
   during startup.
 - **Instance action**: a vault that sets `HEALTH_CHECK_TIMEOUT`, `HEALTH_CHECK_RETRIES` or
   `HEALTH_CHECK_START_PERIOD` keeps its own values. If they are the old ones and the db is on NFS, raise them,
-  or move the db to local disk (`sksec.DATA_NODE`). The next deploy with changed values restarts CrowdSec once.
+  or move the db to local disk (`sksec.DATA_NODE`). A starter estate (`sk-estate`) gets the new values on its
+  next `up`, unless `overrides.sksec` sets them. A deploy with changed values restarts CrowdSec once.
 
 ## skstacks-v2.26.51 - 2026-12-24
 
