@@ -110,6 +110,64 @@ that acts as the virtual superadmin, meant for automation that bootstraps
 workspaces. Leave it unset unless you need it, and rotate it like any other
 admin credential.
 
+### Database credentials as secrets
+
+By default the database password sits in plain env (`DATABASE_URL` on every Windmill service,
+`POSTGRES_PASSWORD` on Postgres, `PGPASSWORD` on the dump sidecar), readable with `docker service inspect`.
+`skflow.DB_SECRETS: true` moves it into Swarm secrets:
+
+| Service | How it reads the credential |
+|---|---|
+| `server`, `worker`, `worker-native`, `worker-<name>` | `DATABASE_URL_FILE=/run/secrets/db_url` (Windmill prefers it over `DATABASE_URL`) |
+| `postgres` | `POSTGRES_PASSWORD_FILE=/run/secrets/db_password` (official image) |
+| `postgres-db-backup` | the loop script reads `/run/secrets/db_password` into its own process env (it replaces the image entrypoint, so no `*_FILE` handling) |
+
+The secrets are `skflow-<env>_db_url_<hash>` (the whole URL) and `skflow-<env>_db_password_<hash>`, where
+`<hash>` is the first 12 hex characters of the content's SHA-256. Swarm secrets are immutable, so a new
+password gives new names and `docker stack deploy` moves the services onto them. With an external
+`DATABASE_URL` only the URL secret exists. The secret sources are `0600 root:root` files under
+`/var/data/config/skflow-<env>/secrets/` (removed again when `DB_SECRETS` is off). The hash in a name is
+visible to anyone with Docker access, so keep the password long and random. `EXTRA_ENV` must not carry
+`DATABASE_URL`, `DATABASE_URL_FILE`, `PGPASSWORD` or `POSTGRES_PASSWORD` while this is on.
+
+**Switching on** changes every service's spec, so **every skflow service restarts**, Postgres included.
+Plan a window and drain the workers first.
+
+**Rotating the password**, in this order:
+
+1. Change it in Postgres. `\password` prompts for the value, so it stays out of shell history and logs:
+   `docker exec -it <postgres container> psql -U windmill -d windmill -c '\password windmill'`
+2. Change `skflow.DB_PASSWORD` in the vault (with an external database, `DATABASE_URL`).
+3. Deploy. Deploy straight after step 1: until then, new connections with the old password fail.
+
+`POSTGRES_PASSWORD_FILE` only applies when Postgres initialises an empty data directory. An existing
+cluster keeps its password until `ALTER ROLE` (step 1).
+
+The deploy script removes older `skflow-<env>_db_*` secrets that no service references any more (Docker
+refuses to remove a referenced one, and it is kept for a later deploy). After switching `DB_SECRETS` off,
+remove them by hand: `docker secret ls --filter name=skflow-<env>_db_`, then `docker secret rm <name>`.
+
+**Services outside this role** (the ones `EXTERNAL_WORKERS` counts) can use the same URL secret. The play
+prints the current names at the end of each run. In the outside stack:
+
+```yaml
+services:
+  worker:
+    environment:
+      - DATABASE_URL_FILE=/run/secrets/db_url
+    secrets: [db_url]
+secrets:
+  db_url:
+    external: true
+    name: skflow-prod_db_url_<hash>        # the current name, from the play output
+```
+
+For a hand-made service:
+`docker service update --secret-rm <old name> --secret-add source=<new name>,target=db_url <service>`
+(on the first switch, `--secret-add source=<name>,target=db_url --env-rm DATABASE_URL --env-add
+DATABASE_URL_FILE=/run/secrets/db_url`). After a rotation, update these right after the skflow deploy:
+until then they cannot open new connections.
+
 ### First login
 
 Windmill creates the default account `admin@windmill.dev` / `changeme` on a
@@ -410,6 +468,7 @@ skflow:
   DB_PASSWORD: ""                           # 16+ chars; Postgres password (unless DATABASE_URL is set). Secret.
 
   # optional
+  DB_SECRETS: false                         # true: database credentials as Swarm secrets (see "Database credentials as secrets")
   CLUSTERNAME: cluster1                     # default: inventory cluster_name
   DOMAIN: example.com                       # default: inventory domain
   CLOUDFLARED: false                        # true: default host is under DOMAIN, not CLUSTERNAME.DOMAIN
@@ -549,6 +608,7 @@ Traefik dynamic file for the outpost route):
 | `/var/data/config/skflow-<env>/skflow.env` | Windmill env, 0600 |
 | `/var/data/config/skflow-<env>/postgres.env` | Postgres env, 0600 |
 | `/var/data/config/skflow-<env>/postgres-backup.env` | Dump sidecar env, 0600 |
+| `/var/data/config/skflow-<env>/secrets/` | Swarm secret sources, 0700 (only with `DB_SECRETS`) |
 | `/var/data/skflow-<env>/deploy` | Deploy script (`/var/data/deploy_skflow-<env>` symlinks to it) |
 
 ## Verification

@@ -39,13 +39,32 @@ networks:
   skflow-{{ env }}:
     external: true
 
+{% if sf_db_secrets %}
+# skflow.DB_SECRETS: the names carry a content hash (Swarm secrets are immutable).
+secrets:
+  db_url:
+    file: /var/data/config/skflow-{{ env }}/secrets/db_url
+    name: {{ sf_db_url_secret }}
+{% if own_db %}
+  db_password:
+    file: /var/data/config/skflow-{{ env }}/secrets/db_password
+    name: {{ sf_db_password_secret }}
+{% endif %}
+
+{% endif %}
 services:
   server:
     # Default = sf_default_image in the playbook (a test keeps them equal).
     image: {{ skflow.WINDMILL_IMAGE | default('ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8', true) }}
+{% if sf_db_secrets %}
+    secrets: [db_url]
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=server
+{% if sf_db_secrets %}
+      - DATABASE_URL_FILE=/run/secrets/db_url
+{% endif %}
 {% if skflow.SERVER_DATABASE_CONNECTIONS | default('', true) %}
       - DATABASE_CONNECTIONS={{ skflow.SERVER_DATABASE_CONNECTIONS | int }}
 {% endif %}
@@ -159,9 +178,15 @@ services:
 {% if skflow.WORKER_STOP_GRACE_PERIOD | default('', true) %}
     stop_grace_period: {{ skflow.WORKER_STOP_GRACE_PERIOD }}
 {% endif %}
+{% if sf_db_secrets %}
+    secrets: [db_url]
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=worker
+{% if sf_db_secrets %}
+      - DATABASE_URL_FILE=/run/secrets/db_url
+{% endif %}
       - WORKER_GROUP={{ skflow.WORKER_GROUP | default('default', true) }}
 {% if skflow.WORKER_DATABASE_CONNECTIONS | default('', true) %}
       - DATABASE_CONNECTIONS={{ skflow.WORKER_DATABASE_CONNECTIONS | int }}
@@ -203,9 +228,15 @@ services:
 {% if skflow.WORKER_STOP_GRACE_PERIOD | default('', true) %}
     stop_grace_period: {{ skflow.WORKER_STOP_GRACE_PERIOD }}
 {% endif %}
+{% if sf_db_secrets %}
+    secrets: [db_url]
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=worker
+{% if sf_db_secrets %}
+      - DATABASE_URL_FILE=/run/secrets/db_url
+{% endif %}
       - WORKER_GROUP=native
       - NATIVE_MODE=true
 {% if skflow.WORKER_DATABASE_CONNECTIONS | default('', true) %}
@@ -248,9 +279,15 @@ services:
 {% if skflow.WORKER_STOP_GRACE_PERIOD | default('', true) %}
     stop_grace_period: {{ skflow.WORKER_STOP_GRACE_PERIOD }}
 {% endif %}
+{% if sf_db_secrets %}
+    secrets: [db_url]
+{% endif %}
     env_file: /var/data/config/skflow-{{ env }}/skflow.env
     environment:
       - MODE=worker
+{% if sf_db_secrets %}
+      - DATABASE_URL_FILE=/run/secrets/db_url
+{% endif %}
       - WORKER_GROUP={{ tw.group | default('default', true) }}
       - WORKER_TAGS={{ tw.tags }}
 {% if skflow.WORKER_DATABASE_CONNECTIONS | default('', true) %}
@@ -296,6 +333,10 @@ services:
     env_file: /var/data/config/skflow-{{ env }}/postgres.env
     environment:
       - PGTEMP=/var/lib/postgresql/data/tmp
+{% if sf_db_secrets %}
+      - POSTGRES_PASSWORD_FILE=/run/secrets/db_password
+    secrets: [db_password]
+{% endif %}
     volumes:
       - {{ sf_pg_path }}:{{ _pg_data_mount }}
     networks:
@@ -337,6 +378,9 @@ services:
     env_file: /var/data/config/skflow-{{ env }}/postgres-backup.env
     environment:
       - PGTEMP=/dump/tmp
+{% if sf_db_secrets %}
+    secrets: [db_password]
+{% endif %}
     volumes:
       - {{ sf_dump_path }}:/dump
     networks:
@@ -351,6 +395,10 @@ services:
       - -c
       - |
         set -o pipefail
+{% if sf_db_secrets %}
+        # This entrypoint replaces the image's, so no *_FILE handling: read it here.
+        export PGPASSWORD="$$(cat /run/secrets/db_password)"
+{% endif %}
         trap 'exit 0' HUP INT TERM
         rm -f /dump/.dump_*.tmp
         sleep 2m & wait $$!

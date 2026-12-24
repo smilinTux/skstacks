@@ -109,6 +109,39 @@
         quiet: true
       tags: [config]
 
+    - name: Refuse database credentials in EXTRA_ENV with DB_SECRETS
+      assert:
+        that:
+          - (skflow.EXTRA_ENV | default({}, true)).keys() | intersect(['DATABASE_URL', 'DATABASE_URL_FILE', 'PGPASSWORD', 'POSTGRES_PASSWORD']) | length == 0
+        fail_msg: >-
+          ERROR: with skflow.DB_SECRETS on, EXTRA_ENV must not carry
+          DATABASE_URL, DATABASE_URL_FILE, PGPASSWORD or POSTGRES_PASSWORD:
+          the credentials come from the Swarm secrets.
+        quiet: true
+      when: skflow.DB_SECRETS | default(false) | bool
+      tags: [config]
+
+    - name: Resolve the database URL
+      # The stack's own Postgres with the URL-encoded password, or the external one.
+      set_fact:
+        sf_db_url: >-
+          {{ skflow.DATABASE_URL if sf_external_db | bool else
+          'postgres://windmill:' ~ (skflow.DB_PASSWORD | default('', true) | string | urlencode | replace('/', '%2F'))
+          ~ '@postgres:5432/windmill?sslmode=disable' }}
+      no_log: true
+      tags: [config]
+
+    - name: Name the database Swarm secrets (skflow.DB_SECRETS)
+      # Swarm secrets are immutable, so each name carries a hash of its content:
+      # a new password is a new secret and `docker stack deploy` rolls the
+      # services onto it.
+      set_fact:
+        sf_db_secrets: "{{ skflow.DB_SECRETS | default(false) | bool }}"
+        sf_db_url_secret: "skflow-{{ env }}_db_url_{{ (sf_db_url | hash('sha256'))[:12] }}"
+        sf_db_password_secret: "skflow-{{ env }}_db_password_{{ (skflow.DB_PASSWORD | default('', true) | string | hash('sha256'))[:12] }}"
+      no_log: true
+      tags: [config]
+
     - name: Validate the image pins, the public host and the SSO knobs
       assert:
         that:
@@ -260,6 +293,35 @@
       # whenever this task actually runs).
       delegate_to: "{{ skflow.DATA_NODE | default(inventory_hostname, true) }}"
 
+    - name: Create the {{ app }} secrets directory (root only; skflow.DB_SECRETS)
+      file:
+        path: /var/data/config/{{ app }}-{{ env }}/secrets
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: sf_db_secrets | bool
+      tags: [templates]
+
+    - name: Write the {{ app }} database secret files (Swarm secret sources, root only; skflow.DB_SECRETS)
+      copy:
+        content: "{{ sf_db_url if item == 'db_url' else skflow.DB_PASSWORD }}"
+        dest: "/var/data/config/{{ app }}-{{ env }}/secrets/{{ item }}"
+        owner: root
+        group: root
+        mode: '0600'
+      loop: "{{ ['db_url'] if sf_external_db | bool else ['db_url', 'db_password'] }}"
+      no_log: true
+      when: sf_db_secrets | bool
+      tags: [templates]
+
+    - name: Remove the {{ app }} database secret files when DB_SECRETS is off
+      file:
+        path: /var/data/config/{{ app }}-{{ env }}/secrets
+        state: absent
+      when: not (sf_db_secrets | bool)
+      tags: [templates]
+
     - name: Process {{ app }} environment templates (root only, they carry the database password)
       template:
         src: "{{ playbook_dir }}/src/config/{{ app }}/{{ item.src }}"
@@ -339,6 +401,15 @@
 
     - name: Show deploy output
       debug: var=deploy_output.stdout_lines
+      tags: [deploy]
+
+    - name: Show the current database secret names (for services outside this stack)
+      # Names only, never values.
+      debug:
+        msg: >-
+          skflow database secrets: URL {{ sf_db_url_secret }}{{ '' if sf_external_db | bool
+          else ', password ' ~ sf_db_password_secret }}
+      when: sf_db_secrets | bool
       tags: [deploy]
 
     - name: Windmill Authentik login and workspace admins (skflow.SSO_CLIENT_SECRET)

@@ -24,6 +24,18 @@ docker stack deploy \
     --with-registry-auth \
     "${STACK_NAME}"
 
+{% if sf_db_secrets %}
+# Remove older database secrets. Docker refuses to remove one that any service
+# (also one outside this stack) still references; that one is kept.
+for s in $(docker secret ls --filter "name=${STACK_NAME}_db_" --format '{% raw %}{{.Name}}{% endraw %}'); do
+    case "$s" in
+        {{ sf_db_url_secret }}|{{ sf_db_password_secret }}) ;;
+        "${STACK_NAME}"_db_url_*|"${STACK_NAME}"_db_password_*)
+            docker secret rm "$s" >/dev/null 2>&1 && echo "Removed old secret $s" || echo "Kept $s (still in use)" ;;
+    esac
+done
+
+{% endif %}
 # First boot runs Windmill's database migrations before the API answers, so
 # the poll budget is generous (HEALTH_WAIT_SECONDS, default 600) and the
 # result is a warning, never a failed deploy.

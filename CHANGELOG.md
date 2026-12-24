@@ -5,6 +5,16 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skflow: database credentials as Swarm secrets (opt-in)
+
+- New knob `skflow.DB_SECRETS` (default `false`, which renders as before). When on, Windmill services read
+  `DATABASE_URL_FILE`, Postgres reads `POSTGRES_PASSWORD_FILE` and the dump sidecar reads the password secret,
+  so no credential is left in a service's env. Secret names carry a content hash, so a password change rolls
+  the services; the play prints the current names for services outside the stack.
+- **Instance action**: none unless you turn it on. Turning it on restarts every skflow service (Postgres
+  included), so plan a window and drain the workers first. Rotation order and external workers: skflow README,
+  "Database credentials as secrets".
+
 ### skhub: keep the hub's own overlay trusted (notify_push self-test)
 
 - skstacks-v2.26.50 narrowed the default proxy trust to the edge overlays. The push server calls
