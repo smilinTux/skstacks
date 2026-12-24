@@ -469,6 +469,14 @@
               tags:
                 - config
 
+            - name: Check which of the app's volume directories already exist
+              stat:
+                path: "/var/data/skapp-{{ env }}/{{ skapp_def.name }}/{{ item }}"
+              register: skapp_volume_dirs
+              loop: &skapp_volume_dirs_items "{{ skapp_def.volumes | default([]) | map('split', ':') | map('first') | unique | list }}"
+              tags:
+                - config
+
             - name: Ensure the app's volume directories exist
               file:
                 path: "/var/data/skapp-{{ env }}/{{ skapp_def.name }}/{{ item }}"
@@ -476,9 +484,12 @@
                 owner: root
                 group: root
                 mode: '0755'
-              loop: "{{ skapp_def.volumes | default([]) | map('split', ':') | map('first') | unique | list }}"
+              loop: *skapp_volume_dirs_items
+              loop_control:
+                index_var: skapp_volume_dirs_i
               tags:
                 - config
+              when: not ((skapp_volume_dirs.results[skapp_volume_dirs_i].stat | default({})).exists | default(false))
 
             - name: Write the app's secret files (root only, never logged)
               no_log: true

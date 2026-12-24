@@ -206,6 +206,15 @@
         - /var/data/runtime/{{ app }}-{{ env }}/worker-cache
         - /var/data/runtime/{{ app }}-{{ env }}/logs
 
+    - name: Check whether the {{ app }} shared Postgres directories already exist
+      stat:
+        path: "{{ item.path }}"
+      register: skflow_pg_shared_dirs
+      loop: &skflow_pg_shared_dirs_items
+        - { path: "{{ sf_pg_path }}", owner: "70" }  # postgres uid in the alpine image
+        - { path: "{{ sf_dump_path }}", owner: "root" }
+      when: not (sf_external_db | bool) and item.path.startswith('/var/data/')
+
     - name: Create the {{ app }} Postgres data and dump directories on shared storage (not recursive)
       # 999 is the postgres user of the official image.
       file:
@@ -214,10 +223,22 @@
         owner: "{{ item.owner }}"
         group: "{{ item.owner }}"
         mode: '0700'
-      loop:
+      loop: *skflow_pg_shared_dirs_items
+      loop_control:
+        index_var: skflow_pg_shared_dirs_i
+      when:
+        - not (sf_external_db | bool) and item.path.startswith('/var/data/')
+        - not ((skflow_pg_shared_dirs.results[skflow_pg_shared_dirs_i].stat | default({})).exists | default(false))
+
+    - name: Check whether the {{ app }} local Postgres directories already exist
+      stat:
+        path: "{{ item.path }}"
+      register: skflow_pg_local_dirs
+      loop: &skflow_pg_local_dirs_items
         - { path: "{{ sf_pg_path }}", owner: "70" }  # postgres uid in the alpine image
         - { path: "{{ sf_dump_path }}", owner: "root" }
-      when: not (sf_external_db | bool) and item.path.startswith('/var/data/')
+      when: not (sf_external_db | bool) and not item.path.startswith('/var/data/')
+      delegate_to: "{{ skflow.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local Postgres data and dump directories on the data node (not recursive)
       file:
@@ -226,10 +247,12 @@
         owner: "{{ item.owner }}"
         group: "{{ item.owner }}"
         mode: '0700'
-      loop:
-        - { path: "{{ sf_pg_path }}", owner: "70" }  # postgres uid in the alpine image
-        - { path: "{{ sf_dump_path }}", owner: "root" }
-      when: not (sf_external_db | bool) and not item.path.startswith('/var/data/')
+      loop: *skflow_pg_local_dirs_items
+      loop_control:
+        index_var: skflow_pg_local_dirs_i
+      when:
+        - not (sf_external_db | bool) and not item.path.startswith('/var/data/')
+        - not ((skflow_pg_local_dirs.results[skflow_pg_local_dirs_i].stat | default({})).exists | default(false))
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).

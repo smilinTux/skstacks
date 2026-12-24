@@ -90,8 +90,23 @@
       loop:
         - /var/data/{{ app }}-{{ env }}
         - /var/data/{{ app }}-{{ env }}/config
-        - /var/data/{{ app }}-{{ env }}/tmp
         - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Check whether the {{ app }} data directories already exist
+      stat:
+        path: "/var/data/{{ app }}-{{ env }}/tmp"
+      register: skdash_data_dirs
+
+    - name: Create the {{ app }} data directories when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "/var/data/{{ app }}-{{ env }}/tmp"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      when: not (skdash_data_dirs.stat.exists | default(false))
 
     - name: Process {{ app }} environment templates
       template:

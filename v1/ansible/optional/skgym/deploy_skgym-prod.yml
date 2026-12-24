@@ -197,6 +197,15 @@
         - /var/data/{{ app }}-{{ env }}/bin
         - /var/data/config/{{ app }}-{{ env }}
 
+    - name: Check whether the {{ app }} shared data and backup directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skgym_shared_dirs
+      loop: &skgym_shared_dirs_items
+        - "{{ skg_data_path }}"
+        - "{{ skg_backup_path }}"
+      when: item.startswith('/var/data/')
+
     - name: Create the {{ app }} data and backup directories on shared storage (not recursive, root only)
       # The data dir holds passkey credentials and the session secret; the
       # api runs as root in its image. 0700 keeps other accounts on the NFS
@@ -207,10 +216,22 @@
         owner: root
         group: root
         mode: '0700'
-      loop:
+      loop: *skgym_shared_dirs_items
+      loop_control:
+        index_var: skgym_shared_dirs_i
+      when:
+        - item.startswith('/var/data/')
+        - not ((skgym_shared_dirs.results[skgym_shared_dirs_i].stat | default({})).exists | default(false))
+
+    - name: Check whether the {{ app }} local data and backup directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skgym_local_dirs
+      loop: &skgym_local_dirs_items
         - "{{ skg_data_path }}"
         - "{{ skg_backup_path }}"
-      when: item.startswith('/var/data/')
+      when: not item.startswith('/var/data/')
+      delegate_to: "{{ skgym.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local data and backup directories on the data node (not recursive, root only)
       file:
@@ -219,10 +240,12 @@
         owner: root
         group: root
         mode: '0700'
-      loop:
-        - "{{ skg_data_path }}"
-        - "{{ skg_backup_path }}"
-      when: not item.startswith('/var/data/')
+      loop: *skgym_local_dirs_items
+      loop_control:
+        index_var: skgym_local_dirs_i
+      when:
+        - not item.startswith('/var/data/')
+        - not ((skgym_local_dirs.results[skgym_local_dirs_i].stat | default({})).exists | default(false))
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).

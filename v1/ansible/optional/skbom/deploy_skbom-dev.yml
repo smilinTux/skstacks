@@ -301,9 +301,32 @@
         mode: '0700'
       loop:
         - { path: "{{ skb_apiserver_data_path }}", owner: "1000" }
-        - { path: "{{ skb_pg_path }}", owner: "70" }
         - { path: "{{ skb_dump_path }}", owner: "root" }
       when: item.path.startswith('/var/data/')
+
+    - name: Check whether the {{ app }} shared Postgres directory already exists
+      stat:
+        path: "{{ item.path }}"
+      register: skbom_pg_shared_dir
+      loop: &skbom_pg_shared_dir_items
+        - { path: "{{ skb_pg_path }}", owner: "70" }
+      when: item.path.startswith('/var/data/')
+
+    - name: Create the {{ app }} Postgres data directory on shared storage when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: '0700'
+      loop: *skbom_pg_shared_dir_items
+      loop_control:
+        index_var: skbom_pg_shared_dir_i
+      when:
+        - item.path.startswith('/var/data/')
+        - not ((skbom_pg_shared_dir.results[skbom_pg_shared_dir_i].stat | default({})).exists | default(false))
 
     - name: Create the {{ app }} local apiserver data, Postgres data and dump directories on the data node (not recursive)
       file:
@@ -314,12 +337,37 @@
         mode: '0700'
       loop:
         - { path: "{{ skb_apiserver_data_path }}", owner: "1000" }
-        - { path: "{{ skb_pg_path }}", owner: "70" }
         - { path: "{{ skb_dump_path }}", owner: "root" }
       when: not item.path.startswith('/var/data/')
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).
+      delegate_to: "{{ skbom.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Check whether the {{ app }} local Postgres directory already exists
+      stat:
+        path: "{{ item.path }}"
+      register: skbom_pg_local_dir
+      loop: &skbom_pg_local_dir_items
+        - { path: "{{ skb_pg_path }}", owner: "70" }
+      when: not item.path.startswith('/var/data/')
+      delegate_to: "{{ skbom.DATA_NODE | default(inventory_hostname, true) }}"
+
+    - name: Create the {{ app }} local Postgres data directory when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: '0700'
+      loop: *skbom_pg_local_dir_items
+      loop_control:
+        index_var: skbom_pg_local_dir_i
+      when:
+        - not item.path.startswith('/var/data/')
+        - not ((skbom_pg_local_dir.results[skbom_pg_local_dir_i].stat | default({})).exists | default(false))
       delegate_to: "{{ skbom.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Process {{ app }} environment templates (root only, they carry the database password)

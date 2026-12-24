@@ -109,12 +109,32 @@
         group: root
         mode: 0755
       loop:
+        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Check whether the {{ app }} data directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skpdf_data_dirs
+      loop: &skpdf_data_dirs_items
         - /var/data/{{ app }}-{{ env }}/trainingData
         - /var/data/{{ app }}-{{ env }}/extraConfigs
         - /var/data/{{ app }}-{{ env }}/logs
         - /var/data/{{ app }}-{{ env }}/customFiles
         - /var/data/{{ app }}-{{ env }}/pipeline
-        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} data directories when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: 0755
+      loop: *skpdf_data_dirs_items
+      loop_control:
+        index_var: skpdf_data_dirs_i
+      when: not ((skpdf_data_dirs.results[skpdf_data_dirs_i].stat | default({})).exists | default(false))
 
     - name: Check if {{ app }}.sh.env already exists on target
       stat:

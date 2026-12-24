@@ -288,6 +288,12 @@
         # Traefik access log dir (read-only in the crowdsec container)
         - /var/data/logs/{{ traefik_service_name | default('skfence') }}-{{ env }}/traefik
 
+    - name: Check whether the {{ app }} shared LAPI db directory already exists
+      stat:
+        path: "{{ sksec_crowdsec_db_path }}"
+      register: sksec_db_shared_dir
+      when: (sksec_crowdsec_db_path | string).startswith('/var/data/')
+
     - name: Create the {{ app }} LAPI db directory on shared storage
       # Only when it is still the legacy NFS path; a local path is created
       # on DATA_NODE below, and an old NFS dir is left alone once it moved
@@ -298,7 +304,16 @@
         owner: root
         group: root
         mode: 0755
-      when: (sksec_crowdsec_db_path | string).startswith('/var/data/')
+      when:
+        - (sksec_crowdsec_db_path | string).startswith('/var/data/')
+        - not (sksec_db_shared_dir.stat.exists | default(false))
+
+    - name: Check whether the {{ app }} local LAPI db directory already exists
+      stat:
+        path: "{{ sksec_crowdsec_db_path }}"
+      register: sksec_db_local_dir
+      when: not (sksec_crowdsec_db_path | string).startswith('/var/data/')
+      delegate_to: "{{ sksec.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local LAPI db directory on the data node (not recursive)
       file:
@@ -307,7 +322,9 @@
         owner: root
         group: root
         mode: 0750
-      when: not (sksec_crowdsec_db_path | string).startswith('/var/data/')
+      when:
+        - not (sksec_crowdsec_db_path | string).startswith('/var/data/')
+        - not (sksec_db_local_dir.stat.exists | default(false))
       # Ansible templates delegate_to for every task before it evaluates
       # when, so this must render with DATA_NODE unset too (the assert
       # above already requires DATA_NODE whenever this task actually runs).
