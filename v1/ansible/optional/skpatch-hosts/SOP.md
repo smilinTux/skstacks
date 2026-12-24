@@ -365,7 +365,7 @@ wrappers, `/usr/local/sbin/skpatch-apt-only-upgrade` and
 every argument against a strict regex and execs one fixed command. **Known
 limitation:** the pinned dashboard's "upgrade selected packages" still calls
 `apt-get`/`snap` directly (`server/services/script-service.ts`,
-`builtinUpgradeSelectedCommand`, lines 1134 and 1147 of 2026.10.9, not re-audited for 2026.11.6) and has no
+`builtinUpgradeSelectedCommand`, lines 1134 and 1147 of 2026.10.9, not re-audited for 2026.12.17) and has no
 env or config knob for it; point it at the wrappers once per system with a
 custom script override. Recipe, regexes and caveats: README "Selected-package
 upgrades". Applied with `provision_skpatch_hosts_nodes.yml`; do not apply it

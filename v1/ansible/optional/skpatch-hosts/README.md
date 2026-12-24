@@ -341,7 +341,7 @@ secrets masked, so they cannot be compared). A system whose package manager
 is not detected yet (registered this run, first check pending) gets its
 upgrade mode on the next run.
 
-**What the app (read from the 2026.10.9 sources; not re-audited for 2026.11.6) actually does, which the schedule design
+**What the app (read from the 2026.10.9 sources; not re-audited for 2026.12.17) actually does, which the schedule design
 has to respect** (read from `server/services/scheduler.ts`):
 
 - An **update** schedule refreshes its systems in parallel, then runs
