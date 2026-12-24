@@ -320,7 +320,8 @@ own configuration, so a redeploy or a fresh `dashboard.db` reproduces it:
 | `SCHEDULES` | vault, or `skpatch_hosts_schedules` (e.g. `-e @<file>.yml`, which wins) | Refresh / update / autoremove / reboot / notification_digest schedules. `systems` is a list of dashboard system **names**, or absent for all. |
 | `NOTIFICATIONS` | vault (channel configs carry SMTP passwords, tokens) | Notification channels; a digest channel is one a `notification_digest` schedule lists in `notifications`. |
 | `TALK` | vault (carries an app password) | One more channel: a webhook that posts the dashboard's immediate events to a Nextcloud Talk room (README "Alert routing"). A `NOTIFICATIONS` entry of the same name wins. |
-| `UPGRADE_MODE` / `skpatch_hosts_upgrade_mode` | vault / host var | APT default upgrade mode of each registered system. |
+| `UPGRADE_MODE` / `skpatch_hosts_upgrade_mode` | vault / host var | APT default upgrade mode of every apt/dnf system in the dashboard, not only the run's: a host added by hand gets it on the next provisioning run of any host. A host var overrides it for that system, read from the whole inventory. The run ends with an `upgrade mode check:` line naming any apt/dnf system still on the app's implicit default. |
+| `UPGRADE_MODE_SCOPE` | vault | `all` (default) or `run` (only this run's systems, the old behaviour). |
 | `SYNC_CREDENTIAL` | vault | Rewrites the estate credential's key from `SSH_PRIVATE_KEY` (key rotation, SOP §5). |
 | `skpatch_hosts_dashboard_address` / `_port` | host var | The address the dashboard container dials, when the controller's (an ssh alias, a tailnet name) does not resolve there. |
 

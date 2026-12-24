@@ -212,7 +212,12 @@ async function main() {
 // schedule or channel is created, one that differs is updated, and one this
 // input does not name is reported and left alone, never deleted.
 //   upgrade_mode    "upgrade" | "full-upgrade": APT default upgrade mode for
-//                   this run's systems (per system: systems[].upgrade_mode).
+//                   every apt/dnf system in the dashboard (per system:
+//                   systems[].upgrade_mode, or upgrade_mode_overrides
+//                   {name: mode} for systems outside this run).
+//                   upgrade_mode_scope "run" limits it to this run's systems.
+//                   Ends with a check line naming any apt/dnf system that
+//                   still has no explicit mode.
 //                   Uses the narrow PUT /api/systems/:id/upgrade-mode, never
 //                   the whole-config PUT. A system whose package manager has
 //                   not been detected yet (first check still pending) is
@@ -264,6 +269,14 @@ function aptMode(system) {
   return (configs && configs.apt && configs.apt.defaultUpgradeMode) || "upgrade";
 }
 
+function hasMode(system) {
+  let configs = system.pkgManagerConfigs;
+  if (typeof configs === "string") {
+    try { configs = JSON.parse(configs); } catch { configs = null; }
+  }
+  return Boolean(configs && configs.apt && configs.apt.defaultUpgradeMode);
+}
+
 // The Talk webhook channel the `talk` input stands for. The body is a form
 // (Talk's chat endpoint takes message=...), so no JSON escaping of the
 // rendered text is needed.
@@ -299,7 +312,8 @@ function talkChannel(t) {
 }
 
 async function configure(call, cfg) {
-  const wantsModes = cfg.upgrade_mode || cfg.systems.some((w) => w.upgrade_mode);
+  const wantsModes = cfg.upgrade_mode || cfg.systems.some((w) => w.upgrade_mode)
+    || Object.keys(cfg.upgrade_mode_overrides || {}).length > 0;
   const notifs = Array.isArray(cfg.notifications) ? [...cfg.notifications] : [];
   if (cfg.talk && typeof cfg.talk === "object" && Object.keys(cfg.talk).length) {
     const ch = talkChannel(cfg.talk);
@@ -360,33 +374,63 @@ async function configure(call, cfg) {
   const idByName = new Map(all.map((s) => [s.name, s.id]));
 
   if (wantsModes) {
+    // Every apt/dnf system in the dashboard gets a mode, not only this run's:
+    // a host added by hand, or registered by another run, would otherwise keep
+    // the app's default (`apt-get upgrade`, which holds back new kernels).
+    // Precedence: this run's per-system upgrade_mode, then
+    // upgrade_mode_overrides[name] (skpatch_hosts_upgrade_mode from the whole
+    // inventory), then the instance-wide upgrade_mode. upgrade_mode_scope
+    // "run" keeps the old behaviour (this run's systems only).
+    const overrides = cfg.upgrade_mode_overrides && typeof cfg.upgrade_mode_overrides === "object"
+      ? cfg.upgrade_mode_overrides : {};
+    const scope = cfg.upgrade_mode_scope || "all";
+    if (scope !== "all" && scope !== "run") fail("upgrade_mode_scope must be all or run");
+    const runBySystem = new Map();
     for (const w of cfg.systems) {
-      const want = w.upgrade_mode || cfg.upgrade_mode;
+      // Matched by address first; by name when the run reaches the host under
+      // another address than the one the dashboard dials (an ssh alias).
+      const s = byKey.get(`${w.hostname}:${Number(w.port || 22)}`) || all.find((x) => x.name === w.name);
+      if (s) runBySystem.set(s.id, w);
+    }
+    const isAptLike = (s) => {
+      const managers = [s.pkgManager, ...(Array.isArray(s.detectedPkgManagers) ? s.detectedPkgManagers : [])];
+      return managers.includes("apt") || managers.includes("dnf");
+    };
+    const setNow = new Set();
+    for (const s of all) {
+      const w = runBySystem.get(s.id);
+      if (!w && scope === "run") continue;
+      const want = (w && w.upgrade_mode) || overrides[s.name] || cfg.upgrade_mode;
       if (!want) continue;
-      if (want !== "upgrade" && want !== "full-upgrade") fail(`${w.name}: upgrade_mode must be upgrade or full-upgrade`);
-      const s = byKey.get(`${w.hostname}:${Number(w.port || 22)}`);
-      if (!s) continue;
+      if (want !== "upgrade" && want !== "full-upgrade") fail(`${s.name}: upgrade_mode must be upgrade or full-upgrade`);
       const detected = s.pkgManager || (Array.isArray(s.detectedPkgManagers) && s.detectedPkgManagers.length);
       if (!detected) {
         console.log(`${s.name}: upgrade mode pending (package manager not detected yet, next run sets it)`);
         continue;
       }
-      const managers = [s.pkgManager, ...(Array.isArray(s.detectedPkgManagers) ? s.detectedPkgManagers : [])];
-      if (!managers.includes("apt") && !managers.includes("dnf")) {
+      if (!isAptLike(s)) {
         console.log(`${s.name}: upgrade mode n/a (${s.pkgManager || "unknown"} has none)`);
         continue;
       }
-      if (aptMode(s) === want) {
+      if (hasMode(s) && aptMode(s) === want) {
         console.log(`${s.name}: upgrade mode ${want} unchanged`);
         continue;
       }
       try {
         await call("PUT", `/systems/${s.id}/upgrade-mode`, { fullUpgrade: want === "full-upgrade" });
+        setNow.add(s.id);
         console.log(`${s.name}: upgrade mode set to ${want}`);
       } catch (err) {
         console.log(`${s.name}: upgrade mode not set (${err.message.slice(0, 160)})`);
       }
     }
+    // The check: name every apt/dnf system still running on the app's
+    // implicit default, so a gap shows in the run log, not in a kernel that
+    // never installs.
+    const without = all.filter((s) => isAptLike(s) && !hasMode(s) && !setNow.has(s.id)).map((s) => s.name);
+    console.log(without.length
+      ? `upgrade mode check: ${without.length} apt/dnf system(s) without a set mode: ${without.join(", ")}`
+      : "upgrade mode check: every apt/dnf system has a set mode");
   }
 
   const notifIdByName = new Map();

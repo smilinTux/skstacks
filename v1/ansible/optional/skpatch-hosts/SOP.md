@@ -328,6 +328,7 @@ skpatch_hosts:
   # Dashboard configuration as code (README "Schedules and notifications as code"); all optional
   SYNC_CREDENTIAL: false                    # true: rewrite the credential's key from SSH_PRIVATE_KEY (key rotation)
   UPGRADE_MODE: ""                          # upgrade | full-upgrade: APT default for registered systems; "" leaves it
+  UPGRADE_MODE_SCOPE: all                   # all: every apt/dnf system in the dashboard; run: only this run's systems
   NOTIFICATIONS: []                         # [{name, type, enabled, notify_on, systems, config}], secrets allowed
   SCHEDULES: []                             # [{name, type, cron, enabled, systems, only_if_required, cache_hours, notifications}]
 ```
