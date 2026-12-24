@@ -15,6 +15,18 @@ Each entry says what an instance must do, if anything.
   included), so plan a window and drain the workers first. Rotation (a second login role, `skflow.DB_USER`) and external workers: skflow README,
   "Database credentials as secrets".
 
+### skpatch-hosts: upgrade mode for every apt system, plus a check
+
+- The registrar set `UPGRADE_MODE` only on the systems of the run in progress, matched by address. A host
+  added by hand, registered by another run, or reached under another address (an ssh alias) kept the
+  app's default `apt-get upgrade`, which holds back every new kernel ABI. It now applies the mode to every
+  apt/dnf system in the dashboard: this run's per-system mode first, then `skpatch_hosts_upgrade_mode`
+  from the whole inventory, then `UPGRADE_MODE`. A run's system that does not match by address matches by
+  name. New `UPGRADE_MODE_SCOPE: run` keeps the old behaviour.
+- The run ends with `upgrade mode check:`, naming any apt/dnf system still without an explicit mode.
+- **Instance action**: none. With `UPGRADE_MODE` set, the next provisioning run converges every apt
+  system; a host that must stay on `upgrade` needs `skpatch_hosts_upgrade_mode: upgrade` in the inventory.
+
 ### skhub: keep the hub's own overlay trusted (notify_push self-test)
 
 - skstacks-v2.26.50 narrowed the default proxy trust to the edge overlays. The push server calls
