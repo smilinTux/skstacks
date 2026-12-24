@@ -77,7 +77,22 @@
         - /var/data/config/{{ app }}-{{ env }}
         - /var/data/{{ app }}-{{ env }}/etc
         - /var/data/{{ app }}-{{ env }}/img
-        - /var/data/runtime/{{ app }}-{{ env }}/redis
+
+    - name: Check whether the {{ app }} redis directory already exists
+      stat:
+        path: "/var/data/runtime/{{ app }}-{{ env }}/redis"
+      register: skpeek_redis_dir
+
+    - name: Create the {{ app }} redis directory when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "/var/data/runtime/{{ app }}-{{ env }}/redis"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      when: not (skpeek_redis_dir.stat.exists | default(false))
 
     - name: Process {{ app }} environment templates
       ansible.builtin.template:

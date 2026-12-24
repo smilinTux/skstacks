@@ -58,3 +58,10 @@ docker push smilintux/skseek-runtime:1.12.1-$(date +%Y%m%d)
 Pin the pushed manifest digest (`docker push` prints it) as the default in `src/config/skseek/skseek.yml.j2`. An
 instance that wants its own build sets `skseek.IMAGE` instead. Refresh the digest-pinned `node` base in
 `image/Dockerfile` in the same commit.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

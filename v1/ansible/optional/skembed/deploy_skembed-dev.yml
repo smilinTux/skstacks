@@ -158,6 +158,12 @@
         - "/var/data/{{ app }}-{{ env }}"
         - "/var/data/config/{{ app }}-{{ env }}"
 
+    - name: Check whether the {{ app }} model cache directory already exists
+      stat:
+        path: "{{ ske_cache_path }}"
+      register: skembed_cache_dir
+      when: ske_cache_path.startswith('/var/data/')
+
     - name: Create the {{ app }} model cache directory (shared storage)
       file:
         path: "{{ ske_cache_path }}"
@@ -165,7 +171,9 @@
         owner: root
         group: root
         mode: '0755'
-      when: ske_cache_path.startswith('/var/data/')
+      when:
+        - ske_cache_path.startswith('/var/data/')
+        - not (skembed_cache_dir.stat.exists | default(false))
 
     - name: Process {{ app }} secrets env (root only)
       template:

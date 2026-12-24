@@ -107,8 +107,6 @@
         - /var/data/{{ app }}-{{ env }}/upload/backups
         - /var/data/{{ app }}-{{ env }}/thumbs
         - /var/data/{{ app }}-{{ env }}/profile
-        - /var/data/{{ app }}-{{ env }}/db-data
-        - /var/data/{{ app }}-{{ env }}/redis-data
         - /var/data/{{ app }}-{{ env }}/model-cache
         - /var/data/{{ app }}-{{ env }}/database-dump
 
@@ -126,6 +124,11 @@
         - /var/data/{{ app }}-{{ env }}/profile
         - /var/data/{{ app }}-{{ env }}/model-cache
 
+    - name: Check whether the {{ app }} database directory already exists
+      stat:
+        path: /var/data/{{ app }}-{{ env }}/db-data
+      register: skgallery_db_dir
+
     - name: Set database directory ownership (for PostgreSQL user)
       file:
         path: /var/data/{{ app }}-{{ env }}/db-data
@@ -133,6 +136,12 @@
         owner: "999"
         group: "999"
         mode: '0700'
+      when: not (skgallery_db_dir.stat.exists | default(false))
+
+    - name: Check whether the {{ app }} redis directory already exists
+      stat:
+        path: /var/data/{{ app }}-{{ env }}/redis-data
+      register: skgallery_redis_dir
 
     - name: Set Redis directory ownership
       file:
@@ -141,6 +150,17 @@
         owner: "999"
         group: "999"
         mode: '0755'
+      when: not (skgallery_redis_dir.stat.exists | default(false))
+
+    - name: Check whether the {{ app }} local database directories already exist
+      stat:
+        path: "{{ item.path }}"
+      register: skgallery_local_dirs
+      loop: &skgallery_local_dirs_items
+        - { path: "{{ skgallery.DB_DATA_PATH | default('/var/data/', true) }}", mode: '0700' }
+        - { path: "{{ skgallery.REDIS_DATA_PATH | default('/var/data/', true) }}", mode: '0755' }
+      when: not (item.path | string).startswith('/var/data/')
+      delegate_to: "{{ skgallery.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local database directories on the data node (not recursive)
       # Only for paths off /var/data. The NFS dirs above stay: they are the
@@ -152,10 +172,12 @@
         owner: "999"
         group: "999"
         mode: "{{ item.mode }}"
-      loop:
-        - { path: "{{ skgallery.DB_DATA_PATH | default('/var/data/', true) }}", mode: '0700' }
-        - { path: "{{ skgallery.REDIS_DATA_PATH | default('/var/data/', true) }}", mode: '0755' }
-      when: not (item.path | string).startswith('/var/data/')
+      loop: *skgallery_local_dirs_items
+      loop_control:
+        index_var: skgallery_local_dirs_i
+      when:
+        - not (item.path | string).startswith('/var/data/')
+        - not ((skgallery_local_dirs.results[skgallery_local_dirs_i].stat | default({})).exists | default(false))
       delegate_to: "{{ skgallery.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Set PostgreSQL backup directory ownership

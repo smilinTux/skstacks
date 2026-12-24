@@ -286,7 +286,39 @@
         - "/var/data/{{ app }}-{{ env }}"
         - "/var/data/{{ app }}-{{ env }}/provision"
         - "/var/data/config/{{ app }}-{{ env }}"
+      when: item.startswith('/var/data/')
+
+    - name: Check whether the {{ app }} app data directory already exists
+      stat:
+        path: "{{ item }}"
+      register: skai_data_dir
+      loop: &skai_data_dir_items
         - "{{ ska_data_path }}"
+      when: item.startswith('/var/data/')
+
+    - name: Create the {{ app }} app data directory when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop: *skai_data_dir_items
+      loop_control:
+        index_var: skai_data_dir_i
+      when:
+        - item.startswith('/var/data/')
+        - not ((skai_data_dir.results[skai_data_dir_i].stat | default({})).exists | default(false))
+
+    - name: Check whether the {{ app }} database directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skai_db_dirs
+      loop: &skai_db_dirs_items
+        - "{{ ska_db_path }}"
+        - "{{ ska_dump_path }}"
       when: item.startswith('/var/data/')
 
     - name: Create the {{ app }} database directories (postgres uid 999, not recursive)
@@ -296,10 +328,12 @@
         owner: '999'
         group: '999'
         mode: '0700'
-      loop:
-        - "{{ ska_db_path }}"
-        - "{{ ska_dump_path }}"
-      when: item.startswith('/var/data/')
+      loop: *skai_db_dirs_items
+      loop_control:
+        index_var: skai_db_dirs_i
+      when:
+        - item.startswith('/var/data/')
+        - not ((skai_db_dirs.results[skai_db_dirs_i].stat | default({})).exists | default(false))
 
     - name: Create the {{ app }} voice model cache (speaches runs as uid 1000)
       file:

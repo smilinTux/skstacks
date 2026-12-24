@@ -219,6 +219,15 @@
         - /var/data/{{ app }}-{{ env }}/bin
         - /var/data/config/{{ app }}-{{ env }}
 
+    - name: Check whether the {{ app }} shared data and backup directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skhome_shared_dirs
+      loop: &skhome_shared_dirs_items
+        - "{{ skh_data_path }}"
+        - "{{ skh_backup_path }}"
+      when: item.startswith('/var/data/')
+
     - name: Create the {{ app }} data and backup directories on shared storage (not recursive, root only)
       # HomeCenter's own entrypoint chowns /data to uid 1001 on its first
       # start (bind mount ownership comes from the host); creating it root
@@ -229,10 +238,22 @@
         owner: root
         group: root
         mode: '0700'
-      loop:
+      loop: *skhome_shared_dirs_items
+      loop_control:
+        index_var: skhome_shared_dirs_i
+      when:
+        - item.startswith('/var/data/')
+        - not ((skhome_shared_dirs.results[skhome_shared_dirs_i].stat | default({})).exists | default(false))
+
+    - name: Check whether the {{ app }} local data and backup directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skhome_local_dirs
+      loop: &skhome_local_dirs_items
         - "{{ skh_data_path }}"
         - "{{ skh_backup_path }}"
-      when: item.startswith('/var/data/')
+      when: not item.startswith('/var/data/')
+      delegate_to: "{{ skhome.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local data and backup directories on the data node (not recursive, root only)
       file:
@@ -241,10 +262,12 @@
         owner: root
         group: root
         mode: '0700'
-      loop:
-        - "{{ skh_data_path }}"
-        - "{{ skh_backup_path }}"
-      when: not item.startswith('/var/data/')
+      loop: *skhome_local_dirs_items
+      loop_control:
+        index_var: skhome_local_dirs_i
+      when:
+        - not item.startswith('/var/data/')
+        - not ((skhome_local_dirs.results[skhome_local_dirs_i].stat | default({})).exists | default(false))
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).

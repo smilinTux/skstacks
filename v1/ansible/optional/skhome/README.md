@@ -356,3 +356,10 @@ checks: unauthenticated → Authentik redirect (sso mode), the app reachable
 after login, data persisting across an `app` service restart, a backup
 producing a restorable file, and the contradictory-config guard refusing a
 bad vault.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

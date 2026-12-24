@@ -49,11 +49,17 @@ def test_every_mounted_var_data_dir_is_created():
         for k, v in (play.get("vars") or {}).items():
             ctx[k] = jenv.from_string(str(v)).render(**ctx)
         for task in play.get("tasks") or []:
-            if "file" not in task or not isinstance(task.get("loop"), list) or task.get("delegate_to"):
+            if "file" not in task or task.get("delegate_to"):
+                continue
+            if "loop" not in task:  # a single directory task, e.g. the media dir
+                created.add(jenv.from_string(str(task["file"].get("path", ""))).render(**ctx))
+            if not isinstance(task.get("loop"), list):
                 continue
             for item in task["loop"]:
                 path = jenv.from_string(str(item)).render(**ctx)
                 when = task.get("when")
+                if isinstance(when, list):
+                    when = when[0]  # the rest only skips a directory that already exists
                 if when is not None and not jenv.compile_expression(str(when))(item=path, **ctx):
                     continue
                 created.add(path)

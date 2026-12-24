@@ -87,11 +87,31 @@
         mode: 0755
       loop:
         - /var/data/{{ app }}-{{ env }}
+        - /var/data/{{ app }}-{{ env }}/scripts
+        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Check whether the {{ app }} data directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skform_data_dirs
+      loop: &skform_data_dirs_items
         - /var/data/{{ app }}-{{ env }}/state
         - /var/data/{{ app }}-{{ env }}/workspaces
         - /var/data/{{ app }}-{{ env }}/plugins
-        - /var/data/{{ app }}-{{ env }}/scripts
-        - /var/data/config/{{ app }}-{{ env }}
+
+    - name: Create the {{ app }} data directories when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: 0755
+      loop: *skform_data_dirs_items
+      loop_control:
+        index_var: skform_data_dirs_i
+      when: not ((skform_data_dirs.results[skform_data_dirs_i].stat | default({})).exists | default(false))
 
     - name: Ensure overlay networks exist from app_networks variable
       include_tasks: ../../shared/tasks/create_networks.yml

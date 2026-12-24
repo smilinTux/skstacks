@@ -59,3 +59,10 @@ not on shared storage: back it up with the node.
 
 Rollback: scale to 0, rename the `.STALE-...` dir back (after copying any
 newer local data into it), clear the two keys and redeploy.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

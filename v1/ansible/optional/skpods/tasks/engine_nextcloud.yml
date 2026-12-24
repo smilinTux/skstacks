@@ -69,6 +69,18 @@
   tags:
     - always
 
+- name: Check whether the {{ app }} Postgres and Redis directories already exist
+  stat:
+    path: "{{ item.path }}"
+  register: skpods_db_dirs
+  loop: &skpods_db_dirs_items
+    - { path: "{{ skp_pg_path }}", owner: "70" }
+    - { path: "{{ skp_redis_path }}", owner: "999" }
+    - { path: "{{ skp_dump_path }}", owner: "70" }
+  delegate_to: "{{ skp_data_node if skp_data_node else inventory_hostname }}"
+  tags:
+    - always
+
 - name: Ensure the Postgres and Redis data directories exist (0700)
   file:
     path: "{{ item.path }}"
@@ -76,13 +88,13 @@
     owner: "{{ item.owner }}"
     group: "{{ item.owner }}"
     mode: '0700'
-  loop:
-    - { path: "{{ skp_pg_path }}", owner: "70" }
-    - { path: "{{ skp_redis_path }}", owner: "999" }
-    - { path: "{{ skp_dump_path }}", owner: "70" }
+  loop: *skpods_db_dirs_items
+  loop_control:
+    index_var: skpods_db_dirs_i
   delegate_to: "{{ skp_data_node if skp_data_node else inventory_hostname }}"
   tags:
     - always
+  when: not ((skpods_db_dirs.results[skpods_db_dirs_i].stat | default({})).exists | default(false))
 
 - name: Create the database TLS directory (root only)
   file:

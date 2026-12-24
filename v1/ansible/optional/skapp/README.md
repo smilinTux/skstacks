@@ -294,3 +294,10 @@ holding the app files), `skapp_state` (`present`, the default, or `absent`).
 `v1/tests/test_skapp_render.py` (both kinds, every visibility, secrets),
 `v1/tests/test_skapp_edge_only.py` (network modes and the byte-identical defaults) and the render gate
 (`python v1/tests/render/render_playbooks.py --service skapp`).
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.
