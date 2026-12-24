@@ -27,6 +27,13 @@
       echo "The db user cannot write its datadir ({{ skhub_db_data_path }} on $(hostname)). Make it owned by the database uid again (MariaDB image: chown 999:999) and rerun the deploy." >&2
       exit 1
     }
-  delegate_to: "{{ skhub_db_node.stdout | trim }}"
+  register: skhub_db_write
+  # The db task can restart between the node lookup and docker ps (rolling update).
+  until: skhub_db_write.rc == 0
+  retries: 6
+  delay: 10
+  # delegate_to is templated before `when`, so in check mode (lookup skipped,
+  # no stdout) it must still resolve.
+  delegate_to: "{{ skhub_db_node.stdout | default(inventory_hostname) | trim }}"
   changed_when: false
   when: not ansible_check_mode

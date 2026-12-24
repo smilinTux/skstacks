@@ -99,6 +99,9 @@
       file:
         path: "/var/data/runtime/{{ app }}-{{ env }}/db"
         state: directory
+        owner: root
+        group: root
+        mode: '0755'
       when: not (skbook_db_dir.stat.exists | default(false))
     - name: Create the BookStack config directories owned by PUID/PGID
       # Not recursive. bookstack/config is the linuxserver image's /config
