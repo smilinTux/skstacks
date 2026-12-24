@@ -57,6 +57,9 @@ NOT_SECRET = {
     "skpulse.METRICS_BYPASS_SSO": "a boolean toggle for the opt-in /metrics router, not a secret ('bypass' contains 'pass')",
     "skp_bypass_middlewares": "the resolved value of BYPASS_TRAEFIK_MIDDLEWARES above, not a secret",
     "skp_metrics_bypass": "the resolved value of METRICS_BYPASS_SSO above, not a secret",
+    "sf_db_url_secret": "skflow's Swarm secret NAME (skflow-<env>_db_url_<hash12>), visible in docker secret ls; the value lives only in the 0600 secret source",
+    "sf_db_password_secret": "skflow's Swarm secret NAME (skflow-<env>_db_password_<hash12>); the value lives only in the 0600 secret source",
+    "sf_db_secrets": "skflow's DB_SECRETS on/off boolean, not a secret",
     "ske_max_batch_tokens": "skembed's MAX_BATCH_TOKENS, a batch size in model tokens, not a secret ('tokens' contains 'token')",
 }
 
