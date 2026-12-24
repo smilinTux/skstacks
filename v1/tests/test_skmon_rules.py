@@ -202,6 +202,9 @@ def test_loki_log_rules():
 
 def test_loki_rules_labels():
     rs = {r["alert"]: r for r in loki_rules()}
+    pg = rs.pop("SkflowPostgresTooManyClients")
+    assert 'service=~"skflow(-[a-z]+)?_postgres"' in pg["expr"] and '|~ "(?i)too many clients already"' in pg["expr"]
+    assert pg["labels"] == {"severity": "warning", "class": "database", "estate": "example"}
     assert set(rs) == {"NfsServerNotResponding", "ZfsPoolSuspendedLog"}
     for r in rs.values():
         assert r["expr"].startswith('count_over_time({job="journal"} |~ ') and r["expr"].endswith("[1m]) > 0")
@@ -268,6 +271,8 @@ def test_loki_patterns_match_real_kernel_lines():
     assert re.search(nfs, NFS_LINE) and not re.search(nfs, ZFS_LINE) and not re.search(nfs, OTHER_LINE)
     assert re.search(zfs, ZFS_LINE) and not re.search(zfs, NFS_LINE) and not re.search(zfs, OTHER_LINE)
     assert re.search(zfs, "pool 'tank' is suspended")
+    pg = rs["SkflowPostgresTooManyClients"]
+    assert re.search(pg, "FATAL:  sorry, too many clients already") and not re.search(pg, NFS_LINE)
 
 
 def test_disk_filling_skips_read_only_and_pseudo_filesystems():
