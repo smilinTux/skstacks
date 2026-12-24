@@ -19,6 +19,11 @@
       sksso.api_token (registered once with src/sksso/ensure-api-token.sh).
     quiet: true
 
+- name: Check whether the {{ app }} CapAuth state directory already exists
+  stat:
+    path: /var/data/{{ app }}-{{ env }}/capauth
+  register: sksso_capauth_dir
+
 - name: Create the CapAuth state dir (key registry, OIDC state, signing key)
   file:
     path: /var/data/{{ app }}-{{ env }}/capauth
@@ -26,6 +31,7 @@
     owner: root
     group: root
     mode: '0700'
+  when: not (sksso_capauth_dir.stat.exists | default(false))
 
 - name: Render the CapAuth env file and OIDC client registry
   template:

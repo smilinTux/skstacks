@@ -377,12 +377,20 @@
         - /var/data/{{ app }}-{{ env }}
         - /var/data/config/{{ app }}-{{ env }}
         - /var/data/runtime/{{ app }}-{{ env }}
-        - /var/data/{{ app }}-{{ env }}/media
         - /var/data/{{ app }}-{{ env }}/certs
         - /var/data/{{ app }}-{{ env }}/custom-templates
         - /var/data/{{ app }}-{{ env }}/database-dump
         - /var/data/config/{{ app }}-{{ env }}/custom
         - /var/data/config/{{ app }}-{{ env }}/blueprints
+
+    - name: Check whether the {{ app }} shared database directories already exist
+      stat:
+        path: "{{ item }}"
+      register: sksso_db_shared_dirs
+      loop: &sksso_db_shared_dirs_items
+        - "{{ sksso_postgres_data_path }}"
+        - "{{ sksso_redis_data_path }}"
+      when: item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
 
     - name: Create the {{ app }} database directories on shared storage
       # Only the paths that live under /var/data; a local path is created on
@@ -393,12 +401,24 @@
         owner: root
         group: root
         mode: '0755'
-      loop:
-        - "{{ sksso_postgres_data_path }}"
-        - "{{ sksso_redis_data_path }}"
+      loop: *sksso_db_shared_dirs_items
+      loop_control:
+        index_var: sksso_db_shared_dirs_i
       # no Redis from Authentik 2025.10 (sksso_authentik_series): its dir is not created, and an
       # existing one is left alone
-      when: item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
+      when:
+        - item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
+        - not ((sksso_db_shared_dirs.results[sksso_db_shared_dirs_i].stat | default({})).exists | default(false))
+
+    - name: Check whether the {{ app }} local database directories already exist
+      stat:
+        path: "{{ item }}"
+      register: sksso_db_local_dirs
+      loop: &sksso_db_local_dirs_items
+        - "{{ sksso_postgres_data_path }}"
+        - "{{ sksso_redis_data_path }}"
+      when: not item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
+      delegate_to: "{{ sksso.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local database directories on the data node (not recursive)
       # postgres and redis both run as uid 999 in their images.
@@ -408,10 +428,12 @@
         owner: '999'
         group: '999'
         mode: '0700'
-      loop:
-        - "{{ sksso_postgres_data_path }}"
-        - "{{ sksso_redis_data_path }}"
-      when: not item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
+      loop: *sksso_db_local_dirs_items
+      loop_control:
+        index_var: sksso_db_local_dirs_i
+      when:
+        - not item.startswith('/var/data/') and (item != sksso_redis_data_path or (sksso_authentik_series | default(0, true) | int) < 202510)
+        - not ((sksso_db_local_dirs.results[sksso_db_local_dirs_i].stat | default({})).exists | default(false))
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).

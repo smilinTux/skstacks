@@ -110,13 +110,6 @@
         mode: 0755
       loop:
         - /var/data/{{ app }}-{{ env }}
-        - /var/data/{{ app }}-{{ env }}/n8n_data
-        - /var/data/{{ app }}-{{ env }}/local-files
-        - /var/data/{{ app }}-{{ env }}/postgres-init
-        - /var/data/{{ app }}-{{ env }}/database-backup
-        - /var/data/{{ app }}-{{ env }}/gpg-keys
-        - /var/data/runtime/{{ app }}-{{ env }}/postgres
-        - /var/data/runtime/{{ app }}-{{ env }}/redis
         - /var/data/config/{{ app }}-{{ env }}
 
     - name: Set n8n_data directory ownership
@@ -162,7 +155,27 @@
       loop:
         - /var/data/{{ app }}-{{ env }}/postgres-init
         - /var/data/{{ app }}-{{ env }}/database-backup
-        - /var/data/runtime/{{ app }}-{{ env }}/postgres
+
+    - name: Check whether the {{ app }} Postgres data directory already exists
+      stat:
+        path: "/var/data/runtime/{{ app }}-{{ env }}/postgres"
+      register: skorch_pg_dir
+
+    - name: Create the {{ app }} Postgres data directory when missing
+      # Created only when missing: the container owns this directory after its first
+      # start, so a deploy never changes the owner or mode of an existing one.
+      file:
+        path: "/var/data/runtime/{{ app }}-{{ env }}/postgres"
+        state: directory
+        owner: "999"
+        group: "999"
+        mode: 0755
+      when: not (skorch_pg_dir.stat.exists | default(false))
+
+    - name: Check whether the {{ app }} redis directory already exists
+      stat:
+        path: /var/data/runtime/{{ app }}-{{ env }}/redis
+      register: skorch_redis_dir
 
     - name: Set redis directory ownership
       file:
@@ -171,6 +184,7 @@
         owner: "999"
         group: "999"
         mode: 0755
+      when: not (skorch_redis_dir.stat.exists | default(false))
 
     - name: Check if {{ app }}.sh.env already exists on target
       stat:

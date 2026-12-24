@@ -527,3 +527,10 @@ move `/var/data/runtime/skmesh-<env>/postgres.pg16` back to `/var/data/runtime/s
 
 Order matters: if the deploy runs before step 2 the guard stops it with the message that names this
 section. That is the intended behaviour, not a fault.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

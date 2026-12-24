@@ -205,6 +205,16 @@
         - /var/data/{{ app }}-{{ env }}/bin
         - /var/data/config/{{ app }}-{{ env }}
 
+    - name: Check whether the {{ app }} shared data/files/backup directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skrac_shared_dirs
+      loop: &skrac_shared_dirs_items
+        - "{{ skr_data_path }}"
+        - "{{ skr_files_path }}"
+        - "{{ skr_backup_path }}"
+      when: item.startswith('/var/data/')
+
     - name: Create the {{ app }} data/files/backup directories on shared storage (not recursive, root only)
       # The data dir holds the agent root certificate, every device record
       # and (in oidc mode) the config.json carrying the OIDC client secret.
@@ -215,11 +225,23 @@
         owner: root
         group: root
         mode: '0700'
-      loop:
+      loop: *skrac_shared_dirs_items
+      loop_control:
+        index_var: skrac_shared_dirs_i
+      when:
+        - item.startswith('/var/data/')
+        - not ((skrac_shared_dirs.results[skrac_shared_dirs_i].stat | default({})).exists | default(false))
+
+    - name: Check whether the {{ app }} local data/files/backup directories already exist
+      stat:
+        path: "{{ item }}"
+      register: skrac_local_dirs
+      loop: &skrac_local_dirs_items
         - "{{ skr_data_path }}"
         - "{{ skr_files_path }}"
         - "{{ skr_backup_path }}"
-      when: item.startswith('/var/data/')
+      when: not item.startswith('/var/data/')
+      delegate_to: "{{ skrac.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local data/files/backup directories on the data node (not recursive, root only)
       file:
@@ -228,11 +250,12 @@
         owner: root
         group: root
         mode: '0700'
-      loop:
-        - "{{ skr_data_path }}"
-        - "{{ skr_files_path }}"
-        - "{{ skr_backup_path }}"
-      when: not item.startswith('/var/data/')
+      loop: *skrac_local_dirs_items
+      loop_control:
+        index_var: skrac_local_dirs_i
+      when:
+        - not item.startswith('/var/data/')
+        - not ((skrac_local_dirs.results[skrac_local_dirs_i].stat | default({})).exists | default(false))
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).

@@ -658,3 +658,10 @@ ansible-playbook -i envs/prod/inventory.ini \
 `src/sksec/crowdsec_commands` (and the templated `crowdsec_commands.j2`)
 list common `cscli` invocations for installing collections, updating the
 hub, and adding/removing IP decisions.
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

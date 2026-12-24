@@ -108,3 +108,10 @@ curl -s http://skembed-<env>_skembed:8080/v1/embeddings -H 'Content-Type: applic
 
 Tests: `v1/tests/test_skembed_render.py` (the deploy through real Ansible:
 digest pin, model source rules, placement guard, env file mode).
+
+## Data directories
+
+A deploy creates this role's data directories only when they are missing. It
+never changes the owner, group or mode of an existing one, because the service
+that writes it owns it after the first start. If a directory has the wrong
+owner, fix it by hand once.

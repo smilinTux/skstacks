@@ -94,6 +94,12 @@
         - /var/data/{{ app }}-{{ env }}
         - /var/data/config/{{ app }}-{{ env }}
 
+    - name: Check whether the {{ app }} shared data directory already exists
+      stat:
+        path: "{{ skgraph_data_path }}"
+      register: skgraph_shared_dir
+      when: skgraph_data_path.startswith('/var/data/')
+
     - name: Set data directory ownership
       # Only when DATA_PATH stays on /var/data; a local path is created on
       # DATA_NODE below, and the old shared-storage path is left alone once
@@ -104,7 +110,16 @@
         owner: root
         group: root
         mode: '0755'
-      when: skgraph_data_path.startswith('/var/data/')
+      when:
+        - skgraph_data_path.startswith('/var/data/')
+        - not (skgraph_shared_dir.stat.exists | default(false))
+
+    - name: Check whether the {{ app }} local data directory already exists
+      stat:
+        path: "{{ skgraph_data_path }}"
+      register: skgraph_local_dir
+      when: not skgraph_data_path.startswith('/var/data/')
+      delegate_to: "{{ skgraph.DATA_NODE | default(inventory_hostname, true) }}"
 
     - name: Create the {{ app }} local data directory on the data node (not recursive)
       # falkordb/falkordb runs as root (uid 0): same owner/mode as the
@@ -115,7 +130,9 @@
         owner: root
         group: root
         mode: '0755'
-      when: not skgraph_data_path.startswith('/var/data/')
+      when:
+        - not skgraph_data_path.startswith('/var/data/')
+        - not (skgraph_local_dir.stat.exists | default(false))
       # Ansible templates delegate_to before it evaluates when, so it must
       # render with DATA_NODE unset too (the guard above requires DATA_NODE
       # whenever this task actually runs).
