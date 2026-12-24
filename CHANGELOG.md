@@ -5,6 +5,14 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skpatch-hosts: linux-update-dashboard 2026.12.17
+
+- Fixes the dashboard exiting when one target's SSH handshake times out (upstream #380): a hung host
+  restarted the whole dashboard every check cycle, losing checks and runs in flight.
+- The image now chowns `/data` to `1000:1000` and runs the app as that uid. Docker and Podman inventory is
+  new upstream; the role grants it nothing (no sudo, no docker group), so it stays off.
+- **Instance action**: `DATA_PATH` must allow root to chown (local disk, or NFS without `root_squash`).
+
 ### skpatch-hosts: upgrade mode for every apt system, plus a check
 
 - The registrar set `UPGRADE_MODE` only on the systems of the run in progress, matched by address. A host
