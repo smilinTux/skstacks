@@ -157,3 +157,14 @@ def test_templates_use_the_play_default_when_the_vault_is_silent():
     # an explicit vault list still wins
     assert env_value(render(ENV, top=dflt, notify_push_trusted_proxies=["172.16.9.0/24"]),
                      "TRUSTED_PROXIES") == "172.16.9.0/24"
+
+
+def test_notify_push_self_test_is_a_failing_post_deploy_verify():
+    for play in PLAYBOOKS:
+        tasks = [t for pl in yaml.safe_load(play.read_text())
+                 for t in (pl.get("pre_tasks") or []) + (pl.get("tasks") or [])]
+        t = next(t for t in tasks if "notify_push:self-test" in str(t.get("shell", "")))
+        assert "|| true" not in t["shell"], play.name
+        assert t.get("failed_when") == "notify_push_selftest.rc != 0", play.name
+        assert "post-deploy" in t.get("tags", []), play.name
+        assert "not ansible_check_mode" in t.get("when", ""), play.name

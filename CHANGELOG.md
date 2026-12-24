@@ -12,6 +12,8 @@ Each entry says what an instance must do, if anything.
   instance without its own list the push server was no longer trusted and `occ notify_push:self-test`
   failed with "can't connect to the Nextcloud server" (404). The default now adds that overlay's subnet
   (from `skhub.networks`). Only the hub's own services sit on it.
+- New post-deploy verify: `occ notify_push:self-test` must pass (12 tries, 10 s apart) or the play fails.
+  `notify_push:setup` ran the test before but ignored a failure, so a broken push server deployed green.
 - **Instance action**: an instance that sets `notify_push_trusted_proxies` (or `trusted_proxies`) to the edge
   only must add its `skhub-<env>` subnet; check with `occ notify_push:self-test`.
 
