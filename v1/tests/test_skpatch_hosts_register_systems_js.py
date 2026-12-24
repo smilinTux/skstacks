@@ -318,10 +318,57 @@ def test_upgrade_mode_waits_for_detection_then_converges(dash):
                                       {"name": "mgr-1", "hostname": "10.0.0.11", "port": 22, "upgrade_mode": "upgrade"}]))
     assert second.returncode == 0, second.stderr
     assert "wkr-1: upgrade mode set to full-upgrade" in second.stdout
-    assert "mgr-1: upgrade mode upgrade unchanged" in second.stdout
-    third = _run(dash, _cfg(upgrade_mode="full-upgrade"))
+    # the app's implicit default is written explicitly, so the check sees it
+    assert "mgr-1: upgrade mode set to upgrade" in second.stdout
+    third = _run(dash, _cfg(upgrade_mode="full-upgrade",
+                            systems=[{"name": "wkr-1", "hostname": "10.0.0.21", "port": 22},
+                                     {"name": "mgr-1", "hostname": "10.0.0.11", "port": 22, "upgrade_mode": "upgrade"}]))
     assert "wkr-1: upgrade mode full-upgrade unchanged" in third.stdout
+    assert "mgr-1: upgrade mode upgrade unchanged" in third.stdout
 
+
+
+def test_upgrade_mode_reaches_systems_outside_this_run_and_reports_gaps(dash):
+    assert _run(dash, _cfg()).returncode == 0
+    # added by hand in the dashboard, never in a run
+    dash.systems.append({"id": 3, "name": "hand-1", "hostname": "10.0.0.31", "port": 22})
+    dash.systems.append({"id": 4, "name": "keep-1", "hostname": "10.0.0.32", "port": 22})
+    dash.systems.append({"id": 5, "name": "arch-1", "hostname": "10.0.0.33", "port": 22, "pkgManager": "pacman"})
+    _detected(dash)
+    dash.systems[4]["pkgManager"] = "pacman"
+    out = _run(dash, _cfg(upgrade_mode="full-upgrade", upgrade_mode_overrides={"keep-1": "upgrade"},
+                          systems=[{"name": "wkr-1", "hostname": "10.0.0.21", "port": 22}]))
+    assert out.returncode == 0, out.stderr
+    assert "wkr-1: upgrade mode set to full-upgrade" in out.stdout
+    assert "mgr-1: upgrade mode set to full-upgrade" in out.stdout
+    assert "hand-1: upgrade mode set to full-upgrade" in out.stdout
+    assert "keep-1: upgrade mode set to upgrade" in out.stdout
+    assert "arch-1: upgrade mode n/a (pacman has none)" in out.stdout
+    assert "upgrade mode check: every apt/dnf system has a set mode" in out.stdout
+    modes = {s["name"]: s.get("pkgManagerConfigs") for s in dash.systems}
+    assert modes["keep-1"] == {"apt": {"defaultUpgradeMode": "upgrade"}}
+    again = _run(dash, _cfg(upgrade_mode="full-upgrade", upgrade_mode_overrides={"keep-1": "upgrade"}))
+    assert "set to" not in again.stdout and "keep-1: upgrade mode upgrade unchanged" in again.stdout
+
+
+def test_upgrade_mode_scope_run_and_the_gap_report(dash):
+    assert _run(dash, _cfg()).returncode == 0
+    dash.systems.append({"id": 3, "name": "hand-1", "hostname": "10.0.0.31", "port": 22})
+    _detected(dash)
+    out = _run(dash, _cfg(upgrade_mode="full-upgrade", upgrade_mode_scope="run"))
+    assert out.returncode == 0, out.stderr
+    assert "hand-1" not in out.stdout.split("upgrade mode check:")[0]
+    assert "upgrade mode check: 1 apt/dnf system(s) without a set mode: hand-1" in out.stdout
+
+
+def test_upgrade_mode_matches_a_run_system_by_name_when_the_address_differs(dash):
+    assert _run(dash, _cfg()).returncode == 0
+    _detected(dash)
+    # the run reaches wkr-1 through an alias, the dashboard dials an address
+    out = _run(dash, _cfg(upgrade_mode="full-upgrade", upgrade_mode_scope="run",
+                          systems=[{"name": "wkr-1", "hostname": "wkr-1", "port": 1713, "upgrade_mode": "upgrade"}]))
+    assert out.returncode == 0, out.stderr
+    assert "wkr-1: upgrade mode set to upgrade" in out.stdout
 
 SCHEDULES = [
     {"name": "Default refresh", "type": "refresh", "cron": "0 */6 * * *", "cache_hours": 6},
