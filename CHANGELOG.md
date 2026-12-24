@@ -3,6 +3,23 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
+## Unreleased
+
+### skflow: Postgres connection knobs and a connection budget check
+
+- Windmill's default pools (50 per server, 5 per worker, 12 per native worker) can ask for more connections
+  than the Postgres default of `max_connections=100`, which shows as `sorry, too many clients already`.
+- New `skflow.` knobs: `POSTGRES_MAX_CONNECTIONS`, `SERVER_DATABASE_CONNECTIONS`,
+  `WORKER_DATABASE_CONNECTIONS`, `EXTERNAL_WORKERS`, `EXTERNAL_WORKER_DATABASE_CONNECTIONS`
+  (`POSTGRES_MEMORY_LIMIT` already existed). Unset knobs render as before.
+- The skflow play now computes the budget with a 30 percent reserve and refuses a configuration that does not
+  fit, before anything changes on the host.
+- skmon: new Loki rule `SkflowPostgresTooManyClients`.
+- **Instance action**: compute your budget (skflow README, "Postgres connection budget"). An instance with many
+  workers must set `POSTGRES_MAX_CONNECTIONS` (and usually `SERVER_DATABASE_CONNECTIONS`) before the next
+  skflow deploy, or the play now refuses to run. Raising `max_connections` restarts Postgres, so plan a window
+  and drain the workers first. Redeploy skmon to get the new alert.
+
 ## skstacks-v2.26.50 - 2026-12-23
 
 ### skpages: route the Authentik outpost paths to sksso (sign-out works)

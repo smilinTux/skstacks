@@ -31,3 +31,20 @@ groups:
           summary: "ZFS on {{ $labels.node }} logs a suspended pool or an uncorrectable I/O failure."
 {% endraw %}
           runbook: "Run zpool status on that host and check the failing device before clearing the pool."
+
+  # Database refusals seen in container logs (same file: the ruler reads one Swarm
+  # config). Silent on a cluster without skflow.
+  - name: skmon-database-logs
+    rules:
+      - alert: SkflowPostgresTooManyClients
+        expr: 'sum by (service, node) (count_over_time({job="docker", service=~"skflow(-[a-z]+)?_postgres"} |~ "(?i)too many clients already" [5m])) > 0'
+        for: 0s
+        labels:
+          severity: warning
+          class: database
+          estate: "{{ skmon.ESTATE }}"
+        annotations:
+{% raw %}
+          summary: "Postgres of {{ $labels.service }} refused connections: too many clients already."
+{% endraw %}
+          runbook: "Compare select count(*) from pg_stat_activity with show max_connections, then redo the connection budget in the skflow README."
