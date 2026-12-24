@@ -7,6 +7,7 @@ to sksso), the data path / data node guard, and loud failures for a missing
 or short password, an unpinned image and a bad SSO_EXEMPT_PREFIXES."""
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -455,7 +456,7 @@ def test_deploy_refuses_an_over_budget_configuration(tmp_path):
 # --- DB_SECRETS: database credentials as Swarm secrets ------------------------
 
 WINDMILL = ("server", "worker", "worker-native", "worker-slow")
-POOLS = {"NATIVE_WORKER_REPLICAS": 1, "TAGGED_WORKERS": [{"name": "slow", "tags": "slow"}]}
+POOLS = {"NATIVE_WORKER_REPLICAS": 1, "POSTGRES_MAX_CONNECTIONS": 200, "TAGGED_WORKERS": [{"name": "slow", "tags": "slow"}]}
 
 
 def secret_file(out, name, env="prod"):
@@ -510,6 +511,7 @@ def test_db_secret_files_hold_the_url_and_password(secrets_out):
     deploy = (secrets_out / "var/data/skflow-prod/deploy").read_text()
     for secret in compose(secrets_out)["secrets"].values():
         assert secret["name"] in deploy  # the cleanup loop keeps the current ones
+    subprocess.run(["bash", "-n"], input=deploy, text=True, check=True)
 
 
 def test_db_secret_names_follow_the_password(tmp_path, secrets_out):
