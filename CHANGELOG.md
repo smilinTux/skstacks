@@ -11,6 +11,10 @@ Each entry says what an instance must do, if anything.
   first install failed with "no push server configured". The endpoint is now set first. The self-test also
   needs the Nextcloud container to reach `https://<public host>/push`; where the public name resolves to a
   node without Traefik, set `skhub.INTERNAL_INGRESS_IP`.
+- notify_push now calls Nextcloud by its stack-qualified name (`skhub-<env>_nextcloud`, `skhub-<env>_web` in
+  FPM mode). It sits on cloud-public, where a bare `nextcloud` also resolved to another stack's service of that
+  name (for example skpods), so the push server reached the wrong Nextcloud, failed its self-test with a 404 and
+  sent clients no live updates. The redeploy restarts notify_push only.
 - New knob `skhub.notify_push_selftest_fatal` (default `true`). `false` keeps the deploy going on a failed
   self-test and prints a warning instead.
 - **Instance action**: before the first deploy on this release, check the self-test passes on the live hub

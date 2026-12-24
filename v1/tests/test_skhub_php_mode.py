@@ -372,7 +372,7 @@ services:
     entrypoint: /var/www/html/custom_apps/notify_push/bin/x86_64/notify_push /var/www/html/config/config.php
     env_file: /var/data/config/skhub-prod/notify_push.env
     environment:
-      - NEXTCLOUD_URL=http://nextcloud
+      - NEXTCLOUD_URL=http://skhub-prod_nextcloud
     networks:
       - skhub-prod
       - cloud-public-prod
@@ -539,7 +539,7 @@ def test_fpm_memory_and_internal_http_consumers_follow_the_frontend():
     assert services["nextcloud"]["deploy"]["resources"]["limits"]["memory"] == "2048M"
     assert services["nextcloud"]["healthcheck"]["test"] == ["CMD-SHELL", "php-fpm -t"]
     assert services["web"]["healthcheck"]["start_period"] == "1800s"
-    assert "NEXTCLOUD_URL=http://web" in services["notify_push"]["environment"]
+    assert "NEXTCLOUD_URL=http://skhub-prod_web" in services["notify_push"]["environment"]
     for name in ("nextcloud", "cron", "webhook-worker", "notify_push"):
         assert services[name]["image"] == FPM_DEFAULT
 
