@@ -4,4 +4,4 @@ collections:
   - name: community.docker
     version: 4.8.11
   - name: community.general
-    version: 11.4.10
+    version: 14.1.0
