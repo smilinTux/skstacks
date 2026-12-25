@@ -11,7 +11,7 @@
 # skp_default_image and in src/config/skpayment/skpayment.yml.j2:
 #   docker build -t smilintux/skpayment-runtime:py3.11-<yyyymmdd> image/
 #   docker push smilintux/skpayment-runtime:py3.11-<yyyymmdd>
-FROM python:3.11-slim-bookworm@sha256:a83ba18aef0f865b1a4a611c2cf460fe446f2795673bbb9fe43be570439e3b39
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017
 RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --no-deps -r /tmp/requirements.txt && pip check && rm /tmp/requirements.txt \
