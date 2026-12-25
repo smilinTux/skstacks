@@ -3,6 +3,20 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
+## Unreleased
+
+### sksec: CrowdSec healthcheck defaults no longer restart-loop on a slow db
+
+- Defaults are now timeout `30s`, retries `5`, start period `5m` (were `5s`, `3`, `10s`), in the compose
+  template, the README example and the values `sk-estate` writes for a new estate. After a node reboot,
+  `cscli metrics` took 33s on an NFS-backed db, so every check was killed and swarm restarted CrowdSec in a loop.
+- A CrowdSec that is really down is replaced later than before: up to about 5 minutes while running, longer
+  during startup.
+- **Instance action**: a vault that sets `HEALTH_CHECK_TIMEOUT`, `HEALTH_CHECK_RETRIES` or
+  `HEALTH_CHECK_START_PERIOD` keeps its own values. If they are the old ones and the db is on NFS, raise them,
+  or move the db to local disk (`sksec.DATA_NODE`). A starter estate (`sk-estate`) gets the new values on its
+  next `up`, unless `overrides.sksec` sets them. A deploy with changed values restarts CrowdSec once.
+
 ## skstacks-v2.26.51 - 2026-12-24
 
 ### skhub: notify_push endpoint set before the self-test

@@ -140,9 +140,9 @@ services:
     healthcheck:
       test: ["CMD", "cscli", "metrics", "--output", "json"]
       interval: {{ sksec.HEALTH_CHECK_INTERVAL | default('30s') }}
-      timeout: {{ sksec.HEALTH_CHECK_TIMEOUT | default('5s') }}
-      retries: {{ sksec.HEALTH_CHECK_RETRIES | default('3') }}
-      start_period: {{ sksec.HEALTH_CHECK_START_PERIOD | default('10s') }}
+      timeout: {{ sksec.HEALTH_CHECK_TIMEOUT | default('30s') }}
+      retries: {{ sksec.HEALTH_CHECK_RETRIES | default('5') }}
+      start_period: {{ sksec.HEALTH_CHECK_START_PERIOD | default('5m') }}
 
 {% if (sksec.BOUNCER_MODE | default('plugin', true)) == 'forwardauth' %}
 {# sksec.BOUNCER_MODE: forwardauth (the pre-v2.26.39 fallback, kept for one

@@ -277,3 +277,28 @@ def test_images_default_pinned_and_overridable():
     ))["services"]
     assert svc["crowdsec"]["image"].endswith("a" * 64)
     assert svc["bouncer-traefik"]["image"].endswith("b" * 64)
+
+
+# On an NFS-backed db `cscli metrics` took 33s after a node reboot. At 5s/3/10s every check was
+# killed, so swarm restarted the task in a loop. The template default and the README example
+# (what an instance copies) must both leave room for that.
+HEALTH_DEFAULTS = {"HEALTH_CHECK_TIMEOUT": "30s", "HEALTH_CHECK_RETRIES": "5", "HEALTH_CHECK_START_PERIOD": "5m"}
+
+
+def test_crowdsec_healthcheck_defaults_survive_a_cold_nfs_db(monkeypatch):
+    for key in HEALTH_DEFAULTS:
+        monkeypatch.delitem(BASE, key)
+    hc = _crowdsec("skfenceha")["healthcheck"]
+    assert (hc["timeout"], str(hc["retries"]), hc["start_period"]) == tuple(HEALTH_DEFAULTS.values())
+
+
+def test_crowdsec_healthcheck_instance_values_still_win():
+    hc = _crowdsec("skfenceha", HEALTH_CHECK_TIMEOUT="7s", HEALTH_CHECK_RETRIES="4",
+                   HEALTH_CHECK_START_PERIOD="42s")["healthcheck"]
+    assert (hc["timeout"], str(hc["retries"]), hc["start_period"]) == ("7s", "4", "42s")
+
+
+def test_readme_documents_the_crowdsec_healthcheck_defaults():
+    readme = (SVC / "README.md").read_text().splitlines()
+    for key, value in HEALTH_DEFAULTS.items():
+        assert [ln.split("#")[0].strip() for ln in readme if ln.startswith(f"  {key}:")] == [f'{key}: "{value}"']

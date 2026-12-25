@@ -38,8 +38,8 @@ REQUIRED = {
     "CROWDSEC_CPU_RESERVATION": "0.1", "CROWDSEC_MEMORY_RESERVATION": "128M",
     "BOUNCER_CPU_LIMIT": "0.25", "BOUNCER_MEMORY_LIMIT": "256M",
     "BOUNCER_CPU_RESERVATION": "0.05", "BOUNCER_MEMORY_RESERVATION": "64M",
-    "HEALTH_CHECK_INTERVAL": "30s", "HEALTH_CHECK_TIMEOUT": "5s",
-    "HEALTH_CHECK_RETRIES": "3", "HEALTH_CHECK_START_PERIOD": "10s",
+    "HEALTH_CHECK_INTERVAL": "30s", "HEALTH_CHECK_TIMEOUT": "30s",
+    "HEALTH_CHECK_RETRIES": "5", "HEALTH_CHECK_START_PERIOD": "5m",
     "LOG_MAX_SIZE": "10m", "LOG_MAX_FILES": "3",
 }
 
@@ -84,7 +84,7 @@ def test_starter_sksec_vault_renders_every_template_strictly(env, profile):
     assert len(rendered) >= 6, sorted(rendered)  # not vacuous: the whole template set was found and rendered
     text = rendered["config/sksec/sksec.env.j2"]
     for line in ("APP_ENV=prod", "GID=1000", "LOG_LEVEL=info", "LOG_FORMAT=json", "LOG_MAX_SIZE=10m",
-                 "LOG_MAX_FILES=3", "CROWDSEC_MEMORY_LIMIT=512M", "HEALTH_CHECK_START_PERIOD=10s",
+                 "LOG_MAX_FILES=3", "CROWDSEC_MEMORY_LIMIT=512M", "HEALTH_CHECK_START_PERIOD=5m",
                  "COLLECTIONS=crowdsecurity/linux crowdsecurity/traefik"):
         assert line in text.splitlines(), line
     compose = yaml.safe_load(rendered["config/sksec/sksec.yml.j2"])
