@@ -22,7 +22,7 @@
 
 ARG UPSTREAM=itzcrazykns1337/perplexica@sha256:343d2a02858cc3c15bb35bf94b3249923f4eb5de16eb80d266eddfef6d84951d
 
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS builder
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS builder
 # v1.12.1 (2025-12-31): the version the pinned upstream image was built from.
 ARG PERPLEXICA_COMMIT=3b8d8be6761949cf9034d6b3d9ec82a78115cb81
 ARG NEXT_VERSION=16.4.6
