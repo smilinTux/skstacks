@@ -6,7 +6,7 @@
 ---
 services:
   traefik:
-    image: traefik:v3.6
+    image: traefik:v3.8
     command:
       - "--log.level={{ config.LOG_LEVEL | default('INFO') }}"
       - "--api.dashboard=true"
