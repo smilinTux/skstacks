@@ -76,7 +76,7 @@ services:
       start_period: 30s
 
   postgres-db-backup:
-    image: {{ skmesh.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1') }}
+    image: {{ skmesh.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0') }}
     env_file: /var/data/config/skmesh-{{ env }}/postgres-backup.env
     environment:
       - PGTEMP=/dump/tmp
@@ -125,7 +125,7 @@ services:
     logging: *logging
 
   management:
-    image: {{ skmesh.MANAGEMENT_IMAGE | default('netbirdio/management:0.85.2@sha256:92955dfa85719fe2b27ca714a1c1c41b383b043ee07ee178aa9806ac243208f2') }}
+    image: {{ skmesh.MANAGEMENT_IMAGE | default('netbirdio/management:0.86.0@sha256:a80d8204c3cf7ce627898724e7acee6afff9a420a45fd335e1399d90f0c5d987') }}
     container_name: skmesh-management
     env_file: /var/data/config/skmesh-{{ env }}/skmesh.env
 {% if _mode == 'authentik' %}
@@ -196,7 +196,7 @@ services:
       - postgres
 
   signal:
-    image: {{ skmesh.SIGNAL_IMAGE | default('netbirdio/signal:0.85.2@sha256:96d6c82ef08e81304a741bceae9e6fbe6d15d4f0b42bbbfa1ab6864e03318a9b') }}
+    image: {{ skmesh.SIGNAL_IMAGE | default('netbirdio/signal:0.86.0@sha256:9c405b7b9b13f150da2835a16460f6fc4ee84654a242e330f46e3afa2862eaa9') }}
     container_name: skmesh-signal
     env_file: /var/data/config/skmesh-{{ env }}/skmesh.env
     networks:
@@ -226,7 +226,7 @@ services:
       - management
 
   relay:
-    image: {{ skmesh.RELAY_IMAGE | default('netbirdio/relay:0.85.2@sha256:c10728680e58e79ca57bfb3d9f30dd1995221c5d18c23e787813b7f9959eba29') }}
+    image: {{ skmesh.RELAY_IMAGE | default('netbirdio/relay:0.86.0@sha256:cf8a3c4a1ea4a83b98385cfccd4fc1cbbc814cb2580e8efbcc95cadf1067578b') }}
     env_file: /var/data/config/skmesh-{{ env }}/skmesh.env
     # Peers dial wss://<NB_EXPOSED_ADDRESS host>/relay; Traefik terminates
     # TLS on :443 and forwards the WebSocket here in plain HTTP.
@@ -262,7 +262,7 @@ services:
     # depends on (that image is not published here - see README). Default:
     # the upstream dashboard release paired with the management version
     # (dashboard v2.102.1 for NetBird 0.85), tag plus digest.
-    image: {{ skmesh.DASHBOARD_IMAGE | default('netbirdio/dashboard:v2.102.1@sha256:23d194ab330009269f4448fe910e9984fbb7c1f3d4d868abd882a55f4bb9761a') }}
+    image: {{ skmesh.DASHBOARD_IMAGE | default('netbirdio/dashboard:v2.104.0@sha256:45b05550f40e9c77843fd5c9d17f33a64274f0e89072296a078b9ebb6655b26c') }}
     container_name: skmesh-dashboard
     env_file: /var/data/config/skmesh-{{ env }}/skmesh.env
     networks:
