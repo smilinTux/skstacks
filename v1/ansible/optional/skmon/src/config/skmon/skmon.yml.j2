@@ -45,7 +45,7 @@ name: "skmon_{{ env }}_{{ key }}_{{ (skmon_secrets[key] | hash('sha256'))[:12] }
 
 services:
   victoriametrics:
-    image: {{ skmon.VICTORIAMETRICS_IMAGE | default('victoriametrics/victoria-metrics:v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20') }}
+    image: {{ skmon.VICTORIAMETRICS_IMAGE | default('victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af') }}
     command:
       - '-storageDataPath=/storage'
       - '-retentionPeriod={{ skmon.METRICS_RETENTION | default("90d") }}'
@@ -92,7 +92,7 @@ services:
       start_period: 30s
 
   grafana:
-    image: {{ skmon.GRAFANA_IMAGE | default('grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101') }}
+    image: {{ skmon.GRAFANA_IMAGE | default('grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2') }}
     env_file:
       - /var/data/config/skmon-{{ env }}/skmon.env
     secrets:
@@ -183,7 +183,7 @@ services:
   # Evaluates the curated rules (spec 8) against VictoriaMetrics and sends to Alertmanager.
   # Internal only: no router, no published port, no volume (rules are Swarm configs).
   vmalert:
-    image: {{ skmon.VMALERT_IMAGE | default('victoriametrics/vmalert:v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd') }}
+    image: {{ skmon.VMALERT_IMAGE | default('victoriametrics/vmalert:v1.158.0@sha256:1c6ba1e3f3e627f8220f5e694ee15882958c0369b14bf2affc0d5058479950f1') }}
     command:
       - '-evaluationInterval=15s'
       - '-datasource.url=http://skmon-{{ env }}_victoriametrics:8428'
