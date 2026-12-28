@@ -42,7 +42,7 @@ survive a redeploy.
 
 ```yaml
 skboard:
-  VIKUNJA_VERSION: "2.8.0"         # default: 2.8.0 - see "Upgrading Vikunja" below
+  VIKUNJA_VERSION: "2.9.1"         # default: 2.9.1 - see "Upgrading Vikunja" below
   INSTANCE: "primary"               # default: primary
   FILES_MAXSIZE: "20MB"             # default: 20MB
   LOG_LEVEL: "INFO"                 # default: INFO
@@ -93,7 +93,7 @@ delete them.
 ## Upgrading Vikunja
 
 `skboard.VIKUNJA_VERSION` pins the exact image tag; the framework default
-(`2.8.0`) is only what a brand-new instance gets if it never sets this key,
+(`2.9.1`) is only what a brand-new instance gets if it never sets this key,
 not a signal that a running instance should move to it. Vikunja has shipped
 newer releases; this role does not track them automatically. Before bumping
 `VIKUNJA_VERSION`, check the currently running image (`docker service inspect
