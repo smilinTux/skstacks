@@ -116,7 +116,7 @@ services:
       start_period: 40s
 
   postgres-db-backup:
-    image: {{ sksso.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1') }}
+    image: {{ sksso.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0') }}
     env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}-backup.env
     environment:
       - PGTEMP=/dump/tmp
@@ -180,7 +180,7 @@ services:
 
 {% if _ak < 202510 %}
   redis:
-    image: {{ sksso.REDIS_IMAGE | default('docker.io/library/redis:8.12.1@sha256:0bcd6f821eb9c2f05eb90b2442f3dde12785a76d006f57b1c524a2ced486ff96') }}
+    image: {{ sksso.REDIS_IMAGE | default('docker.io/library/redis:8.12.2@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71') }}
 {% if not _sec_swarm %}
     env_file: /var/data/config/{{ app }}-{{ env }}/{{ app }}.env
 {% endif %}
