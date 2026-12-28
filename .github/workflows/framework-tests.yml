@@ -4,7 +4,9 @@
 name: framework tests
 on:
   push:
-    branches: ['**', '!gh-readonly-queue/**']
+    # renovate/** is excluded: those branches always have a PR, so the
+    # pull_request run already covers them and a push run only doubles the load.
+    branches: ['**', '!gh-readonly-queue/**', '!renovate/**']
     paths: ['v1/**', 'v2/platform/**', 'v2/infra/tofu/**', 'tools/**', '.github/workflows/framework-tests.yml', '.github/pytest/**']
   # No paths filter on PRs: `framework tests` (the gate job at the bottom) is a
   # required check, and a required check whose workflow never starts blocks the
