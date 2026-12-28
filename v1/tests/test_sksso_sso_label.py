@@ -32,11 +32,12 @@ def render(name, env="prod", **over):
 
 # sha256 of each template rendered with no SSO_LABEL, taken from the templates on origin/main BEFORE
 # SSO_LABEL existed (same context as render() above). The unset render must still hash the same.
-# The yml digests were re-taken when the default Redis image moved to 8.12.1 (the only line that changed).
+# The yml digests were re-taken when the default Redis image moved to 8.12.1, and again when Postgres moved
+# to 18.7, the dump sidecar digest changed and Redis moved to 8.12.2 (the only lines that changed).
 GOLDEN_MAIN = {
-    ("yml", "dev"): "823b4c7200bd57204e7edf5f8cf6490f33db56744ed35f38bdb9a0ae3b135e1b",
-    ("yml", "staging"): "27ac918ce5982d5b3da3b45e3a57b28b59732d5eb3fdfe2ea42fd9135b7f99aa",
-    ("yml", "prod"): "a8fe0a3ac0024df0d17f394948d22769c47ae52c25bda5d6bdc5d640cb3babb2",
+    ("yml", "dev"): "ddfd69aa8a0442b837db161fb6d79993137ba66c584f364dee90d538b27c526d",
+    ("yml", "staging"): "7b5828e8ef00f1e7d5b5cfa1ad78ab6e8bd7955f09a248daf901289983198a96",
+    ("yml", "prod"): "da38edb3377ea3ad6f29d2ee42cb344c26175b3da40be0afd978f2ab4f406b20",
     ("env", "dev"): "63552531a3a0ef0ce755b7f0180c0e2c55c9dde3e4ac59d70f25861334194b9d",
     ("env", "staging"): "29222b1d7a53d0d1fecac34ba982000a9d909de9bf5d9254c4fe4ea7980f556d",
     ("env", "prod"): "e522c0b49ffb066d1752eaf45015cb5092a224b5a728d041c77c0d3ece65220e",

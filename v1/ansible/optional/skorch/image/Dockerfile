@@ -17,13 +17,13 @@
 # See the README "Image" section for the pinned digests and the publish steps.
 
 # The server image the client tools come from. Pin by digest; default is major 16.
-ARG PG_BASE=postgres:16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+ARG PG_BASE=postgres:16-trixie@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
 
 # go-cron (the scheduler) and gosu (shipped by the postgres base image for its
 # own entrypoint, which this image does not use) are built from pinned source
 # with a current Go toolchain. Prebuilt Go binaries carry the standard library
 # findings of the toolchain they were built with, and both prebuilt ones do.
-FROM golang:1.26-trixie@sha256:f9e99477a80ccd7adfb69780510b22c7249ce9169885f18aa762cd886e75e018 AS gobins
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS gobins
 ARG GOCRONVER=v0.0.11
 ARG GOSUVER=1.20
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath

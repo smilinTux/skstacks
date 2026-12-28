@@ -1090,7 +1090,7 @@ Swarm, and the role changes needed before the default can move are in
 
 ## Upgrading Postgres to 18
 
-Framework default: `postgres:18.6` for the server and `postgres:18.7-bookworm` for the dump sidecar (both pinned `tag@sha256:digest`). Earlier releases ran Postgres 16.
+Framework default: `postgres:18.7` for the server and `postgres:18.7-bookworm` for the dump sidecar (both pinned `tag@sha256:digest`). Earlier releases ran Postgres 16.
 **Postgres 18 cannot open a Postgres 16 data directory, and an upgrade is never automatic.**
 
 What the framework does for you:
