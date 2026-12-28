@@ -198,7 +198,7 @@ services:
       start_period: 30s
 
   db-backup:
-    image: {{ skgit.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:194e55feb2597b1465dbee81cc9fd8d204566cd2eb42c8d22fd6c931a38781b1') }}
+    image: {{ skgit.POSTGRES_BACKUP_IMAGE | default('postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0') }}
     env_file: /var/data/config/skgit-{{ env }}/postgres-backup.env
     environment:
       - PGTEMP=/dump/tmp
