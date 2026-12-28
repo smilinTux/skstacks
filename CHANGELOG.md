@@ -20,7 +20,7 @@ Each entry says what an instance must do, if anything.
 ### Weekly dependency train: every open non-major Renovate update in one batch (security fixes; no vault change needed)
 
 - Postgres 18.6 to 18.7 in sksso and skgit (security release, many CVE fixes), the 18.7 backup image digest in
-  sksso, skgit and skmesh, and skmem-pg Postgres 17.11 to 17.12. A dump/restore is not needed. 18.7 fixes bugs
+  sksso, skgit and skmesh, and the skmem-pg dump sidecar Postgres 17.11 to 17.12. A dump/restore is not needed. 18.7 fixes bugs
   that could corrupt GIN indexes, btree indexes on `bpchar` and `pg_trgm` GiST indexes; upstream advises a
   `REINDEX` of indexes that may be affected and a fresh full backup for anyone using incremental backups.
 - Redis: skhub 8.10.3 to 8.12.2 (alpine), sksso 8.12.1 to 8.12.2 (security fixes: Lua debugger, ACL, Sentinel
@@ -30,7 +30,7 @@ Each entry says what an instance must do, if anything.
   warned about), Grafana 13.3.2 to 13.4.0. `pins.yml` follows, each release at least 14 days old.
 - skmesh NetBird dashboard v2.102.1 to v2.103.1 (ca-certificates CVE fix). skboard Vikunja 2.8.0 to 2.9.1 (26
   security fixes). skdash Dashy 4.10.4 to 4.10.10. skorch n8n 2.50.16 to 2.50.18. skorch image: Go 1.27 build
-  stage, Postgres 16 base digest refresh. skseek node base image digest.
+  stage, Postgres 16 base digest refresh (takes effect on the next manual image rebuild and repin). skseek node base image digest.
 - v2 tree: skfence Traefik v3.6 to v3.8, OpenTofu proxmox provider ~> 0.127. CI: softprops/action-gh-release
   pinned by digest.
 - Held for their own migration step (majors): community.general 14, community.docker 5, node 26 (skseek image),
@@ -42,6 +42,10 @@ Each entry says what an instance must do, if anything.
   `/var/data/skboard-<env>/data` first (Vikunja migrations are one-way). sksso and skgit: after the Postgres
   18.7 redeploy, consider `REINDEX` in a quiet window (see above). An instance that held VictoriaMetrics and
   vmalert on v1.155.0 for its own recording rules can drop that pin.
+- **Rollback notes**: skhub Redis 8.12 writes a newer on-disk format that 8.10 cannot read; rolling skhub back
+  to 8.10.3 means emptying `/var/data/runtime/skhub-<env>/redis` first (cache, locks and sessions only; users
+  are logged out). VictoriaMetrics v1.158.0 writes only the per-day index: after a downgrade, data ingested by
+  v1.158.0 is not searchable. Grafana does not support a downgrade after 13.4 has migrated its database.
 
 ## skstacks-v2.26.51 - 2026-12-24
 

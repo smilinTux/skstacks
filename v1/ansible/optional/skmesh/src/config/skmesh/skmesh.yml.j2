@@ -261,7 +261,7 @@ services:
     # of the framework default, e.g. a private branded fork it already
     # depends on (that image is not published here - see README). Default:
     # the upstream dashboard release paired with the management version
-    # (dashboard v2.102.1 for NetBird 0.85), tag plus digest.
+    # (dashboard v2.103.1 for NetBird 0.85), tag plus digest.
     image: {{ skmesh.DASHBOARD_IMAGE | default('netbirdio/dashboard:v2.103.1@sha256:ce099074c41c54e79bb60f46f34f711c588cabf42f8b56b3e10b5e8f38826319') }}
     container_name: skmesh-dashboard
     env_file: /var/data/config/skmesh-{{ env }}/skmesh.env
