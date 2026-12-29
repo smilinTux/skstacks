@@ -453,6 +453,19 @@ Any S3-compatible target (a self-hosted object store on ANOTHER site, Wasabi,
 S3) works the same way; a same-site object store protects against deletion,
 not against losing the site.
 
+## Client pattern: Windows laptop with WSL
+
+The tiers above protect a storage host. Laptops and workstations hold data
+that is on no server at all. [`clients/windows-wsl/`](./clients/windows-wsl/README.md)
+is a tested client pattern for a Windows laptop together with its WSL distro:
+restic from Task Scheduler (the Windows profiles as SYSTEM from a VSS
+snapshot, the WSL home as the logged-on user, host `<computer>-wsl`) to one
+bucket per laptop with a key scoped to that bucket, a 30-day lifecycle so a
+compromised laptop cannot erase its own history, `forget` on the laptop and
+`prune` monthly from a trusted server, a server-side staleness alert at 36 h,
+and a hash-compared restore test. It is not deployed by the playbook; its
+README has the install steps and the fixes a real install needed.
+
 ## White-labelling
 
 `skbackup.branding` follows the framework's vanity-layer pattern
@@ -564,6 +577,9 @@ stack is needed.
   restore, parent reuse, restore test pass and mismatch, repository checks,
   staleness, notifier.
 - `v1/tests/test_skbackup_shellcheck.py`: `bash -n` and shellcheck.
+- `v1/tests/test_skbackup_windows_wsl_client.py`: the Windows/WSL client
+  pattern: its install fixes pinned in the PowerShell, and `wsl-backup.sh`
+  and `laptop-backup-check` run against a real local restic repository.
 - The render gate renders `vars/skbackup.example.yml` (default brand) and
   `vars/skbackup.set.yml` (every tier, white-label brand).
 - skstack06 has a `skbackup` stage that deploys it on a test node with
