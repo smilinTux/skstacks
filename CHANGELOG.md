@@ -3,7 +3,7 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
-## Unreleased
+## skstacks-v2.26.52 - 2026-12-29
 
 ### sksec: CrowdSec healthcheck defaults no longer restart-loop on a slow db
 
@@ -31,7 +31,7 @@ Each entry says what an instance must do, if anything.
 - skmesh NetBird dashboard v2.102.1 to v2.103.1 (ca-certificates CVE fix). skboard Vikunja 2.8.0 to 2.9.1 (26
   security fixes). skdash Dashy 4.10.4 to 4.10.10. skorch n8n 2.50.16 to 2.50.18. skorch image: Go 1.27 build
   stage, Postgres 16 base digest refresh (takes effect on the next manual image rebuild and repin). skseek node base image digest.
-- v2 tree: skfence Traefik v3.6 to v3.8, OpenTofu proxmox provider ~> 0.127. CI: softprops/action-gh-release
+- v2 tree: skfence Traefik v3.6 to v3.8, skmon Grafana 13.4.0 to 13.4.1, OpenTofu proxmox provider ~> 0.127. CI: softprops/action-gh-release
   pinned by digest.
 - Held for their own migration step (majors): community.general 14, community.docker 5, node 26 (skseek image),
   the ubuntu 26.04 CI runner, n8n 3. Also held: the skpayment and skcorpus images (Python 3.15 and FastAPI
