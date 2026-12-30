@@ -240,11 +240,16 @@ async function main() {
 //                   `notifications` wins. The daily summary and the other
 //                   immediate classes come from tools/skpatch_watch.py.
 //   schedules       [{name, type, enabled, cron, systems, only_if_required,
-//                     cache_hours, notifications}]
+//                     cache_hours, notifications, parallel}]
 // `systems` is a list of dashboard system NAMES (any system in the dashboard,
 // not only this run's), or null/absent for all systems. Names it cannot find
 // are reported; a schedule left with no system at all is skipped, never
 // widened to "all".
+//   An enabled update schedule is a serial chain in the order of its
+//   `systems`. The app does not order by that list: it upgrades by each
+//   system's upgrade priority, and EQUAL PRIORITIES RUN IN PARALLEL (all start
+//   at 1). So the chains are written as priorities here, on every run.
+//   `parallel: true` on a schedule leaves its systems' priorities alone.
 // ---------------------------------------------------------------------------
 const sortedJson = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x)
   ? Object.keys(x).sort().reduce((o, key) => ((o[key] = x[key]), o), {}) : x));
@@ -259,6 +264,23 @@ function resolveNames(label, names, idByName) {
     else missing.push(n);
   }
   return { ids, missing };
+}
+
+// Smallest priorities (from 1) that keep every serial chain in order.
+function chainPriorities(chains) {
+  const prio = new Map();
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const c of chains) {
+      c.ids.forEach((id, i) => {
+        const want = Math.max(prio.get(id) || 1, i ? prio.get(c.ids[i - 1]) + 1 : 1);
+        // The app allows 0 to 99; a contradiction (A before B, B before A) climbs until it gets here.
+        if (want > 99) fail(`schedule ${c.name}: no serial order fits, update schedules contradict each other on the order of their systems (or a chain has over 99); fix the order or set parallel: true`);
+        if (prio.get(id) !== want) { prio.set(id, want); moved = true; }
+      });
+    }
+  }
+  return prio;
 }
 
 function aptMode(system) {
@@ -472,6 +494,25 @@ async function configure(call, cfg) {
     if (!notifIdByName.size && scheds.some((x) => x.type === "notification_digest")) {
       for (const n of (await call("GET", "/notifications")).notifications || []) notifIdByName.set(n.name, n.id);
     }
+    const byId = new Map(all.map((s) => [s.id, s]));
+    const chains = scheds
+      .filter((d) => d.type === "update" && d.enabled !== false && d.parallel !== true && Array.isArray(d.systems))
+      .map((d) => ({ name: d.name, ids: [...new Set(resolveNames(`schedule ${d.name}`, d.systems, idByName).ids)] }))
+      .filter((c) => c.ids.length > 1);
+    for (const c of chains) {
+      if (new Set(c.ids.map((id) => byId.get(id).dashboardGroupId || null)).size > 1) {
+        fail(`schedule ${c.name}: its systems are in more than one dashboard group, and groups upgrade in parallel; move them into one group or set parallel: true`);
+      }
+    }
+    // Before the schedules: a chain must never exist without its order.
+    for (const [id, want] of chainPriorities(chains)) {
+      const s = byId.get(id);
+      const cur = s.updatePriority ?? 1;
+      if (cur === want) continue;
+      await call("PUT", `/systems/${id}/update-priority`, { updatePriority: want });
+      console.log(`${s.name}: upgrade priority ${cur} -> ${want} (schedule ${chains.find((c) => c.ids.includes(id)).name})`);
+    }
+
     const have = (await call("GET", "/schedules")).schedules || [];
     const haveByName = new Map(have.map((x) => [x.name, x]));
     for (const d of scheds) {

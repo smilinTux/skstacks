@@ -130,6 +130,11 @@ def _handler(dash: Dashboard):
                 assert body["name"] == c["name"] and body["payload"]["privateKey"]
                 c["payload"] = body["payload"]
                 return self._send(200, {"ok": True})
+            if method == "PUT" and self.path.endswith("/update-priority"):
+                sid = int(self.path.split("/")[3])
+                assert type(body["updatePriority"]) is int and 0 <= body["updatePriority"] <= 99
+                next(s for s in dash.systems if s["id"] == sid)["updatePriority"] = body["updatePriority"]
+                return self._send(200, {"status": "ok"})
             if method == "PUT" and self.path.endswith("/upgrade-mode"):
                 sid = int(self.path.split("/")[3])
                 s = next(s for s in dash.systems if s["id"] == sid)
@@ -408,6 +413,52 @@ def test_schedules_and_notifications_converge_by_name_and_never_delete(dash):
     assert "schedule Nightly workers: unchanged" in second.stdout
     assert "notification Digest mail: synced (id 1)" in second.stdout
     assert len(dash.notifications) == 1 and not any(m == "DELETE" for m, _ in dash.calls)
+
+
+def _chain(name, systems, **kw):
+    return {"name": name, "type": "update", "cron": "50 2 * * *", "systems": systems, **kw}
+
+
+def test_an_update_schedule_sets_priorities_in_its_order(dash):
+    """The app upgrades equal priorities (default 1) in PARALLEL, whatever the
+    order of the schedule's systems: the declared chain has to become priorities."""
+    systems = [{"name": f"mgr-{i}", "hostname": f"10.0.0.1{i}", "port": 22} for i in (1, 2, 3)]
+    systems.append({"name": "wkr-1", "hostname": "10.0.0.21", "port": 22})
+    cfg = _cfg(systems=systems, schedules=[_chain("Managers", ["mgr-3", "mgr-1", "mgr-2"]), _chain("Worker", ["wkr-1"])])
+    first = _run(dash, cfg)
+    assert first.returncode == 0, first.stderr
+    prio = {s["name"]: s.get("updatePriority", 1) for s in dash.systems}
+    assert prio == {"mgr-3": 1, "mgr-1": 2, "mgr-2": 3, "wkr-1": 1}
+    assert "mgr-1: upgrade priority 1 -> 2 (schedule Managers)" in first.stdout
+    # drift made in the dashboard is converged back; an unchanged run writes nothing
+    dash.systems[0]["updatePriority"] = 1
+    dash.calls.clear()
+    assert "mgr-1: upgrade priority 1 -> 2" in _run(dash, cfg).stdout
+    dash.calls.clear()
+    assert "upgrade priority" not in _run(dash, cfg).stdout
+    assert not any(p.endswith("/update-priority") for _, p in dash.calls)
+
+
+def test_priorities_ignore_parallel_and_disabled_schedules(dash):
+    cfg = _cfg(schedules=[_chain("Guests", ["wkr-1", "mgr-1"], parallel=True),
+                          _chain("Off", ["wkr-1", "mgr-1"], enabled=False)])
+    assert _run(dash, cfg).returncode == 0
+    assert all(s.get("updatePriority", 1) == 1 for s in dash.systems)
+
+
+def test_two_chains_that_disagree_on_a_system_fail_before_any_write(dash):
+    cfg = _cfg(schedules=[_chain("A", ["wkr-1", "mgr-1"]), _chain("B", ["mgr-1", "wkr-1"])])
+    out = _run(dash, cfg)
+    assert out.returncode != 0 and "contradict" in out.stderr
+    assert not dash.schedules
+
+
+def test_a_chain_split_over_dashboard_groups_fails(dash):
+    """Priorities only order systems within one dashboard group."""
+    assert _run(dash, _cfg()).returncode == 0
+    dash.systems[0]["dashboardGroupId"] = 7
+    out = _run(dash, _cfg(schedules=[_chain("A", ["wkr-1", "mgr-1"])]))
+    assert out.returncode != 0 and "dashboard group" in out.stderr
 
 
 def test_a_digest_naming_an_unknown_channel_fails(dash):
