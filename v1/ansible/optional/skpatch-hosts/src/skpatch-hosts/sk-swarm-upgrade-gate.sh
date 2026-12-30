@@ -5,8 +5,8 @@
 #   DPkg::Pre-Install-Pkgs { "/usr/local/sbin/sk-swarm-upgrade-gate pre"; };
 #   DPkg::Post-Invoke      { "/usr/local/sbin/sk-swarm-upgrade-gate post"; };
 #
-# Why: the skpatch-hosts dashboard runs a schedule's upgrades one host after
-# another, but it only waits for apt to exit. A docker-ce or containerd.io
+# Why: the skpatch-hosts dashboard runs a serial schedule's upgrades one host
+# after another, but it only waits for apt to exit. A docker-ce or containerd.io
 # upgrade restarts dockerd, and the swarm needs minutes to reschedule that
 # node's tasks, so three managers in one schedule restarted dockerd within
 # about 90 seconds of each other. And on a worker, a restart once left a stale
@@ -40,7 +40,10 @@
 #     3. wait (at most PRE_TIMEOUT_S) while another manager carries a fresh
 #        sk.skpatch.docker-upgrading label (overlapping schedules, a manual
 #        run); it is set when an upgrade is let through and removed by post,
-#        and ignored once older than BUSY_STALE_S (3600)
+#        and ignored once older than BUSY_STALE_S (3600). After 5 it claims
+#        its turn with that label, waits CLAIM_S and looks again: of managers
+#        that started in the same second only the earliest claim goes on, the
+#        others withdraw and start over at 2
 #     4. wait (same bound) until every manager is Ready and Leader/Reachable
 #        and this node is Ready/Active; refuse on timeout
 #     5. record which services are already short of their desired replicas
@@ -66,6 +69,7 @@
 #
 # Knobs (/etc/default/sk-swarm-upgrade-gate, written by the role):
 #   GAP_S=600 PRE_TIMEOUT_S=900 POST_TIMEOUT_S=900 MIN_SETTLE_S=60 POLL_S=15
+#   CLAIM_S=10
 #   SHARED_DIR=/var/data/skpatch-swarm-gate
 #   SINGLE_MANAGER_ENGINE=hold (default) | allow
 # Bypass for one manual run (logged): SK_SWARM_GATE_SKIP=1 apt-get ...
@@ -85,6 +89,7 @@ PRE_TIMEOUT_S=${PRE_TIMEOUT_S:-900}
 POST_TIMEOUT_S=${POST_TIMEOUT_S:-900}
 MIN_SETTLE_S=${MIN_SETTLE_S:-60}
 POLL_S=${POLL_S:-15}
+CLAIM_S=${CLAIM_S:-10}
 SINGLE_MANAGER_ENGINE=${SINGLE_MANAGER_ENGINE:-hold}
 STATE_DIR=${STATE_DIR:-/run/sk-swarm-upgrade-gate}
 SHARED_DIR=${SHARED_DIR:-/var/data/skpatch-swarm-gate}
@@ -249,6 +254,78 @@ EOT
 
 clear_busy() { $DOCKER node update --label-rm "$LABEL_BUSY" "$(self_id)" >/dev/null 2>&1 || true; }
 
+# "<node> <epoch>" of every OTHER manager with a fresh upgrading label.
+busy_managers() {
+    label_values "$LABEL_BUSY" | awk -v me="$1" -v t="$(now)" -v stale="$BUSY_STALE_S" \
+        '$1 != me && $2 ~ /^[0-9]+$/ && t - $2 < stale'
+}
+
+# A manager's turn: the gap, nobody else upgrading, a healthy swarm, then the
+# claim. Returns with this node's LABEL_BUSY set, or exits. Sets $base.
+wait_for_turn() {
+    me=$(self_id)
+    while :; do
+        last=$(label_values "$LABEL_DONE" | awk '$2 ~ /^[0-9]+$/ {print $2}' | sort -n | tail -n 1)
+        if [ -n "$last" ]; then
+            since=$(( $(now) - last ))
+            if [ "$since" -lt "$GAP_S" ]; then
+                wait_s=$(( GAP_S - since ))
+                log "last manager docker upgrade finished ${since}s ago: waiting ${wait_s}s for the ${GAP_S}s gap"
+                pause "$wait_s"
+            fi
+        fi
+
+        deadline=$(( $(now) + PRE_TIMEOUT_S ))
+        waited=0
+        while :; do
+            busy=$(busy_managers "$me" | awk '{print $1}')
+            [ -z "$busy" ] && break
+            if [ "$DRY" = 1 ] || [ "$(now)" -ge "$deadline" ]; then
+                log "REFUSED docker engine upgrade ($engine): another manager is still upgrading ($LABEL_BUSY on: $(echo "$busy" | tr '\n' ' '))"
+                exit 1
+            fi
+            waited=1
+            pause "$POLL_S"
+        done
+        # It has just finished (or failed): its hold and its gap count for us.
+        if [ "$waited" = 1 ]; then
+            refuse_if_held manager
+            continue
+        fi
+
+        while :; do
+            problem=$(nodes_problem)
+            [ -z "$problem" ] && break
+            if [ "$DRY" = 1 ] || [ "$(now)" -ge "$deadline" ]; then
+                log "REFUSED docker engine upgrade ($engine): swarm not healthy after ${PRE_TIMEOUT_S}s: $(echo "$problem" | tr '\n' ';')"
+                exit 1
+            fi
+            pause "$POLL_S"
+        done
+        base=$(unconverged)
+        [ "$DRY" = 1 ] && return
+
+        claim=$(now)
+        if ! $DOCKER node update --label-add "$LABEL_BUSY=$claim" "$me" >/dev/null 2>&1; then
+            log "REFUSED docker engine upgrade ($engine): could not set $LABEL_BUSY on this node, so other managers would not wait for it"
+            exit 1
+        fi
+        pause "$CLAIM_S"
+        first=$(busy_managers "$me" | awk -v me="$me" -v c="$claim" \
+            '$2 < c || ($2 == c && $1 "" < me "") {print $1}')
+        [ -z "$first" ] && return
+        clear_busy
+        log "another manager claimed first ($(echo "$first" | tr '\n' ' ')): waiting for it"
+    done
+}
+
+refuse_if_held() {
+    held=$(hold_reason "$1")
+    [ -n "$held" ] || return 0
+    log "REFUSED docker engine upgrade ($engine): swarm is held ($(echo "$held" | tr '\n' ';')). Clear it once the swarm is healthy: sk-swarm-upgrade-gate clear-hold (on a manager)"
+    exit 1
+}
+
 pre() {
     debs=$(cat)
     if [ "${SK_SWARM_GATE_SKIP:-0}" = 1 ]; then
@@ -270,48 +347,11 @@ pre() {
         log "single-manager swarm: engine window open until $until_s"
     fi
 
-    held=$(hold_reason "$role")
-    if [ -n "$held" ]; then
-        log "REFUSED docker engine upgrade ($engine): swarm is held ($(echo "$held" | tr '\n' ';')). Clear it once the swarm is healthy: sk-swarm-upgrade-gate clear-hold (on a manager)"
-        exit 1
-    fi
+    refuse_if_held "$role"
 
     base=""
     if [ "$role" = manager ]; then
-        last=$(label_values "$LABEL_DONE" | awk '$2 ~ /^[0-9]+$/ {print $2}' | sort -n | tail -n 1)
-        if [ -n "$last" ]; then
-            since=$(( $(now) - last ))
-            if [ "$since" -lt "$GAP_S" ]; then
-                wait_s=$(( GAP_S - since ))
-                log "last manager docker upgrade finished ${since}s ago: waiting ${wait_s}s for the ${GAP_S}s gap"
-                pause "$wait_s"
-            fi
-        fi
-
-        deadline=$(( $(now) + PRE_TIMEOUT_S ))
-        me=$(self_id)
-        while :; do
-            busy=$(label_values "$LABEL_BUSY" | awk -v me="$me" -v t="$(now)" -v stale="$BUSY_STALE_S" \
-                '$1 != me && $2 ~ /^[0-9]+$/ && t - $2 < stale {print $1}')
-            [ -z "$busy" ] && break
-            if [ "$DRY" = 1 ] || [ "$(now)" -ge "$deadline" ]; then
-                log "REFUSED docker engine upgrade ($engine): another manager is still upgrading ($LABEL_BUSY on: $(echo "$busy" | tr '\n' ' '))"
-                exit 1
-            fi
-            pause "$POLL_S"
-        done
-
-        while :; do
-            problem=$(nodes_problem)
-            [ -z "$problem" ] && break
-            if [ "$DRY" = 1 ] || [ "$(now)" -ge "$deadline" ]; then
-                log "REFUSED docker engine upgrade ($engine): swarm not healthy after ${PRE_TIMEOUT_S}s: $(echo "$problem" | tr '\n' ';')"
-                exit 1
-            fi
-            pause "$POLL_S"
-        done
-
-        base=$(unconverged)
+        wait_for_turn
         [ -n "$base" ] && log "services already below desired replicas before the upgrade (not blamed on it): $(echo "$base" | tr '\n' ' ')"
     fi
     if [ "$DRY" = 1 ]; then
@@ -321,10 +361,6 @@ pre() {
     mkdir -p "$STATE_DIR"
     echo "$base" > "$STATE_DIR/baseline"
     echo "$(now) $role" > "$STATE_DIR/pending"
-    if [ "$role" = manager ]; then
-        $DOCKER node update --label-add "$LABEL_BUSY=$(now)" "$me" >/dev/null 2>&1 \
-            || log "could not set $LABEL_BUSY on this node"
-    fi
     log "letting the docker engine upgrade through ($engine, $role); post will wait for the swarm"
     exit 0
 }

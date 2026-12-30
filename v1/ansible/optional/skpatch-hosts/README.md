@@ -344,10 +344,17 @@ upgrade mode on the next run.
 **What the app (read from the 2026.10.9 sources; not re-audited for 2026.12.17) actually does, which the schedule design
 has to respect** (read from `server/services/scheduler.ts`):
 
-- An **update** schedule refreshes its systems in parallel, then runs
-  upgrade-all on them **one at a time, in the order of `systems`**. One
-  schedule is therefore a strict serial chain; two schedules whose windows
-  overlap run in parallel.
+- An **update** schedule refreshes its systems in parallel, then upgrades
+  them as a batch ordered by each system's **upgrade priority** (read from the
+  2026.12.17 sources). **Equal priorities run in parallel**, and every system
+  starts at 1. Up to 2026.10.9 the app ran them one at a time in the order of
+  `systems`; it no longer looks at that order. The registrar keeps the old
+  contract: every enabled update schedule with more than one system is a
+  serial chain, and its order is written to the dashboard as priorities on
+  each run (a priority changed by hand is converged back). `parallel: true` on
+  a schedule opts it out. The systems of a chain must be in one dashboard
+  group, and two chains must not contradict each other; the run fails
+  otherwise. Two schedules whose windows overlap still run in parallel.
 - Upgrade-all uses each system's APT mode. There is no "full-upgrade"
   schedule type, and plain `apt-get upgrade` keeps back anything that needs
   a new package, which on Ubuntu includes every new kernel ABI. Set
@@ -445,6 +452,16 @@ contains `docker-ce` or `containerd.io`; every other upgrade passes through.
   unattended update schedule. (Production outage 2026-11-17: an update
   schedule ran right after registration and upgraded the engine on a
   one-node swarm; every service was down 7 to 12 minutes.)
+- Managers that start in the same second cannot both pass: each claims its
+  turn with `sk.skpatch.docker-upgrading`, waits `CLAIM_S` (10 s) and looks
+  again. Only the earliest claim goes on; the others withdraw and wait for it,
+  then for the gap.
+- **A hold set by hand for maintenance** (an OS release upgrade, say) stays
+  until someone clears it, and so does `/etc/skpatch-hosts.paused`. While the
+  hold is set, a node with a pending engine package installs NOTHING, security
+  fixes included, because apt runs the batch as a whole. End every such window
+  with `sk-swarm-upgrade-gate clear-hold` on a manager, the pause files removed
+  and a provisioning run.
 - Opt out per host with `skpatch_hosts_swarm_gate: false`, or estate-wide
   with `skpatch_hosts.SWARM_GATE: false`; the next provision run removes it.
 

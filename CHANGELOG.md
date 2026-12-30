@@ -3,6 +3,24 @@
 All notable changes to the SKStacks framework. Tags: `skstacks-vMAJOR.MINOR.PATCH`.
 Each entry says what an instance must do, if anything.
 
+## Unreleased
+
+### skpatch-hosts: update schedules are serial again; two managers can never upgrade Docker at once
+
+- **Fix.** linux-update-dashboard (2026.12.17) no longer upgrades a schedule's systems one at a time: it orders
+  them by each system's upgrade priority, equal priorities run in parallel, and every system starts at 1. A
+  "serial" chain of swarm managers therefore started on all of them in the same second. The registrar now
+  writes the order of every enabled update schedule with more than one system to the dashboard as priorities,
+  on each run. New schedule key `parallel: true` opts a schedule out.
+- **Fix.** `sk-swarm-upgrade-gate` checked for another upgrading manager and set its own label later, so
+  managers started together could all pass. It now claims its turn, waits `CLAIM_S` (10 s), looks again, and
+  only the earliest claim goes on. A manager that waited for another one now also respects the gap after it,
+  and one that cannot write its claim refuses.
+- **Instance action**: rerun `provision_skpatch_hosts_nodes.yml` for every swarm node (the dashboard's node in
+  `-l`). The run fails if a chain's systems are in different dashboard groups or two update schedules order the
+  same systems differently: fix the order, or set `parallel: true`. Check that no maintenance hold or pause file
+  is left over: `docker node inspect` for `sk.skpatch.hold`, and `/etc/skpatch-hosts.paused` on each host.
+
 ## skstacks-v2.26.52 - 2026-12-29
 
 ### sksec: CrowdSec healthcheck defaults no longer restart-loop on a slow db

@@ -73,9 +73,14 @@ if a[:2] == ["node", "ls"]:
 if a[:2] == ["node", "inspect"]:
     key = a[3].split('"')[1]
     v = st.get("labels", {}).get(a[4], {}).get(key)
+    # another manager's labels changing at a virtual time: [{"at", "node", "key", "value" (None = removed)}]
+    t = int(open(os.environ["GATE_CLOCK"]).read())
+    for step in st.get("label_timeline", []):
+        if t >= step["at"] and (step["node"], step["key"]) == (a[4], key): v = step["value"]
     print("<no value>" if v is None else v)
     sys.exit(0)
 if a[:2] == ["node", "update"]:
+    if st.get("node_update_fails"): sys.exit(1)
     node = a[-1]
     lab = st.setdefault("labels", {}).setdefault(node, {})
     args = a[2:-1]
@@ -200,7 +205,8 @@ class Gate:
         self.env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", GATE_STATE=str(self.state),
                         GATE_CLOCK=str(self.clock), GATE_SLEEPS=str(self.sleeps),
                         SK_SWARM_GATE_CONF=str(conf), STATE_DIR=str(tmp / "run"),
-                        SHARED_DIR=str(tmp / "shared"), NETNS_DIR=str(tmp / "netns"))
+                        SHARED_DIR=str(tmp / "shared"), NETNS_DIR=str(tmp / "netns"),
+                        CLAIM_S="0")  # the race tests below turn it on
 
     def run(self, mode, stdin="", *extra, **env):
         e = dict(self.env, **env)
@@ -427,6 +433,46 @@ def test_other_manager_mid_upgrade_is_waited_for_then_refused(tmp_path):
     assert r.returncode == 1 and "still upgrading" in r.stderr
     assert 900 <= g.slept() <= 915
     assert "sk.skpatch.docker-upgrading" not in g.st["labels"].get("m2", {})
+
+
+BUSY = "sk.skpatch.docker-upgrading"
+DONE = "sk.skpatch.docker-upgraded-at"
+
+
+def test_simultaneous_managers_the_earlier_claim_wins(tmp_path):
+    """Three managers started in the same second (nor, 2026-12-30: the dashboard
+    no longer ran a schedule serially). Both saw no busy label; the one that
+    claimed first upgrades, the other withdraws, then waits for it AND the gap."""
+    g = Gate(tmp_path, label_timeline=[
+        {"at": T0 + 3, "node": "m1", "key": BUSY, "value": str(T0 - 1)},
+        {"at": T0 + 200, "node": "m1", "key": BUSY, "value": None},
+        {"at": T0 + 200, "node": "m1", "key": DONE, "value": str(T0 + 200)}])
+    r = g.run("pre", ENGINE, CLAIM_S="10")
+    assert r.returncode == 0, r.stderr
+    assert "claimed first" in r.stderr
+    assert int(g.st["labels"]["m2"][BUSY]) >= T0 + 200 + 600
+
+
+def test_simultaneous_managers_the_later_claim_does_not_stop_the_winner(tmp_path):
+    g = Gate(tmp_path, label_timeline=[{"at": T0 + 3, "node": "m1", "key": BUSY, "value": str(T0 + 2)}])
+    r = g.run("pre", ENGINE, CLAIM_S="10")
+    assert r.returncode == 0, r.stderr
+    assert g.slept() == 10 and g.st["labels"]["m2"][BUSY] == str(T0)
+
+
+def test_same_second_claims_are_decided_by_node_id(tmp_path):
+    g = Gate(tmp_path, label_timeline=[{"at": T0, "node": "m3", "key": BUSY, "value": None},
+                                       {"at": T0 + 3, "node": "m3", "key": BUSY, "value": str(T0)}])
+    assert g.run("pre", ENGINE, CLAIM_S="10").returncode == 0  # m2 < m3
+    assert g.slept() == 10
+
+
+def test_a_claim_that_cannot_be_written_refuses(tmp_path):
+    """Without its label the other managers cannot see this one: never go on blind."""
+    g = Gate(tmp_path, node_update_fails=True)
+    r = g.run("pre", ENGINE)
+    assert r.returncode == 1 and "REFUSED" in r.stderr
+    assert not (tmp_path / "run/pending").exists()
 
 
 def test_stale_busy_label_is_ignored(tmp_path):
