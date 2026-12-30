@@ -57,7 +57,7 @@ skpatch_patched_images:
     # critical/high fixable: 0/20 upstream, 0/0 patched
   "ghcr.io/flaresolverr/flaresolverr@sha256:c80ae007ce2ccdcd217a12426e4f039ef763ff90738c808d38810c3e59323767":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.flaresolverr.flaresolverr-latest-skpe513b42446bf@sha256:dbdf26e96e760f19cd1268d8fd81d4db8f0be1fef4b696b194fdda6e23903448"
-    # critical/high fixable: 42/3310 upstream, 2/7 patched
+    # critical/high fixable: 42/3307 upstream, 2/7 patched
   "ghcr.io/goauthentik/server:2024.4.2":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.goauthentik.server-2024.4.2-skp6bd919ee917b@sha256:c2886fd83ffad4367a9d3527d5ebc29980ec6b3c99426379b23ea3c05aa52eb6"
     # critical/high fixable: 22/308 upstream, 8/145 patched
@@ -84,7 +84,7 @@ skpatch_patched_images:
     # critical/high fixable: 2/46 upstream, 1/34 patched
   "ghcr.io/open-webui/open-webui:v0.13.4@sha256:d5168bfbc28609eff5bea1b438dd864cf64d185cf6582c02244865e18385b901":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.open-webui.open-webui-v0.13.4-skpa0e3d3948c17@sha256:2638c56be86cf8b203f4c5fa25de12f3faa4573b27c9087d15d3b4740a6cb6f5"
-    # critical/high fixable: 21/846 upstream, 4/27 patched
+    # critical/high fixable: 22/847 upstream, 5/27 patched
   "ghcr.io/opentofu/opentofu:1.13.12":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.opentofu.opentofu-1.13.12-skpbaf37a0aa8bb@sha256:07b1b9f3206b1b2ed7bcb115c028bf725fe536641c909ca6e6f906e41dbf73eb"
     # critical/high fixable: 0/10 upstream, 0/8 patched
@@ -93,31 +93,40 @@ skpatch_patched_images:
     # critical/high fixable: 8/82 upstream, 8/68 patched
   "ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.windmill-labs.windmill-1.882.0-skp58dcf39a3081@sha256:02113a93c9b6a0a4e51613151b980d5cac4698ad3e06bc69620c73f1a63da8fa"
-    # critical/high fixable: 1/408 upstream, 0/100 patched
+    # critical/high fixable: 1/409 upstream, 0/100 patched
   "ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.yatzin.homecenter-3.3.0-skp6ece18ea7db8@sha256:e19edc888361638c09066426c9b13ffa61c61ca5658ecedf703a7755a0b86305"
     # critical/high fixable: 2/57 upstream, 2/39 patched
   "ghcr.io/ylianst/meshcentral:1.3.2@sha256:a2eb6d93a415dac0d1e69f1d6f20dd4ace46b99de75d584559ed9cf223d51113":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.ylianst.meshcentral-1.3.2-skp59c0d1788952@sha256:47526f4981d0732c81d5ef4158a7354feae2127451e70e94aa0746638b8bb3b6"
-    # critical/high fixable: 1/54 upstream, 1/39 patched
+    # critical/high fixable: 1/61 upstream, 1/46 patched
   "grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2":
     image: "ghcr.io/smilintux/skpatched:grafana.grafana-13.4.0-skp87854dd53db3@sha256:5ccc7594b94776155d61bfefdcfbf5fd3df8d6b491fd9e61fa18746ad575d899"
     # critical/high fixable: 0/111 upstream, 0/98 patched
   "kometateam/kometa:v2.5.5@sha256:864cec57d099c71a26a5a5ce2784d34d9b53874c91269c3a12df3949eab96562":
     image: "ghcr.io/smilintux/skpatched:kometateam.kometa-v2.5.5-skpfb6dbc51f0f4@sha256:52998e54575c73293747d1196b4e5536158a9306cda799a52bc8a08f8229c56a"
-    # critical/high fixable: 2/376 upstream, 0/5 patched
+    # critical/high fixable: 2/377 upstream, 0/5 patched
   "ldez/traefik-certs-dumper:v2.11.4@sha256:a34b27edf8e5e96a215035a6bfba00d769d2638f8444a5dd6dc27299d75f43c5":
     image: "ghcr.io/smilintux/skpatched:ldez.traefik-certs-dumper-v2.11.4-skp0bf9db93a89a@sha256:5a0fd3242a52c0b2ff81f6ee8ffce2734c98a01020a6f43a7ad54770a658a697"
     # critical/high fixable: 2/79 upstream, 1/27 patched
   "louislam/uptime-kuma:2.5.13":
     image: "ghcr.io/smilintux/skpatched:louislam.uptime-kuma-2.5.13-skp3720c6c949a5@sha256:62caade7ff6428b571f066f4ef47950f333e7b6ac55b4f1e25932fd51d2dd05d"
-    # critical/high fixable: 15/1140 upstream, 9/131 patched
+    # critical/high fixable: 15/1138 upstream, 9/131 patched
+  "lscr.io/linuxserver/bookstack:v26.09-ls285":
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.bookstack-v26.09-ls285-skpf52eaefb0907@sha256:8497721cd1bd28ad459922e0ab55b84475ae7e20b50c7f66c7f2ef3e65e42a90"
+    # critical/high fixable: 129/213 upstream, 0/2 patched
   "lscr.io/linuxserver/lidarr@sha256:d5707cfe084da21a3864c7ef0edd9c0543b5e26c79c551f84dad5ef8683af8c7":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.lidarr-latest-skp2567ae98f3ee@sha256:2d20da22960127f5911c596a70ea92eec4ee68e1cb8404c74a54206e4c0041d3"
     # critical/high fixable: 16/278 upstream, 10/165 patched
+  "lscr.io/linuxserver/prowlarr@sha256:1aa1afd6c10534389d0659d61108d9a5a983dff0e7e03e39c93b53a64c2df0e0":
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.prowlarr-latest-skpad05123a028a@sha256:961120694181dcd4e7577d5f837338308adabbb90351d2d8d192b3615bcfa63b"
+    # critical/high fixable: 0/67 upstream, 0/61 patched
   "lscr.io/linuxserver/qbittorrent@sha256:05c1454f9a32967affc1f34f67f8cc0cc57dd805dca45489fe797095a6286556":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.qbittorrent-latest-skpfa1f1702fe90@sha256:473da54f5e21e93f6230d7743ef33c067048f1ba2b765748c110c2757aca4e6c"
     # critical/high fixable: 0/21 upstream, 0/0 patched
+  "lscr.io/linuxserver/radarr@sha256:07d984c203ea7f124d7382cf8155b3a84737f2d7877447259c9d20b69702d994":
+    image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.radarr-latest-skpbadc228873eb@sha256:b19cf8d045147e24fdf65a5ad6cc6cca5819804e557a5b1e61e659680a4ca302"
+    # critical/high fixable: 0/92 upstream, 0/83 patched
   "lscr.io/linuxserver/sonarr@sha256:673dc4609a5672bc8e46069c86ffcea283a86b48d34a6c93d8da8c24a1b87571":
     image: "ghcr.io/smilintux/skpatched:lscr.io.linuxserver.sonarr-latest-skpa7c50b7aebd4@sha256:ce9c4dbdd7511ade7748a8fcc66618aa27e71d3166eeab8ab9f3984f5e33f71f"
     # critical/high fixable: 0/82 upstream, 0/37 patched
@@ -126,7 +135,7 @@ skpatch_patched_images:
     # critical/high fixable: 1/31 upstream, 1/29 patched
   "mrusse08/soularr@sha256:61ee506de5fb1447f3abd4a5a47e2537fad152ddf8c7e0392a36ef00b4f1c3d9":
     image: "ghcr.io/smilintux/skpatched:mrusse08.soularr-latest-skpbc6b55c09e05@sha256:af7b58343c57ee20a51bbed516e28dcdb6b3fe6795194f5954ba703f9da61fad"
-    # critical/high fixable: 17/906 upstream, 0/2 patched
+    # critical/high fixable: 17/907 upstream, 0/2 patched
   "netbirdio/dashboard:v2.103.1@sha256:ce099074c41c54e79bb60f46f34f711c588cabf42f8b56b3e10b5e8f38826319":
     image: "ghcr.io/smilintux/skpatched:netbirdio.dashboard-v2.103.1-skp52da52ace560@sha256:54d946a9a93c653b810afffc9457eb87cf998eddf60142b1bf1ec1705cef0636"
     # critical/high fixable: 0/13 upstream, 0/0 patched
@@ -138,7 +147,7 @@ skpatch_patched_images:
     # critical/high fixable: 6/106 upstream, 1/30 patched
   "nextcloud:35.0.2@sha256:786c102155d2717ba0f53a62b3fdd7a1354edc48e800b94dbe32294d9a5752a2":
     image: "ghcr.io/smilintux/skpatched:nextcloud-35.0.2-skpaa3f0b66ece0@sha256:3e08997a1c03341d044bae298d2b010eac03bec3b80d703d7118d939afac588e"
-    # critical/high fixable: 12/429 upstream, 0/1 patched
+    # critical/high fixable: 12/430 upstream, 0/1 patched
   "nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8":
     image: "ghcr.io/smilintux/skpatched:nginx-1.31.11-alpine-skp8c8fccee28ea@sha256:d3da1fc6e587b7ba9109ecd1fc9784ec1139f0caa5f0e2b0d301b8a7e12f0026"
     # critical/high fixable: 0/9 upstream, 0/0 patched
@@ -168,7 +177,7 @@ skpatch_patched_images:
     # critical/high fixable: 0/22 upstream, 0/5 patched
   "python:3.13.18-bookworm@sha256:cc55e4ded9c95f6ce2133b3d096db43f214d280c2a8af65d83e246c8fa7d168c":
     image: "ghcr.io/smilintux/skpatched:python-3.13.18-bookworm-skp8843b0f2564f@sha256:90169a3ded2e60036b523f5037d9df0c380dc32952f52f917608d4f221c688c6"
-    # critical/high fixable: 3/550 upstream, 0/5 patched
+    # critical/high fixable: 3/551 upstream, 0/5 patched
   "python:3.13.18-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72":
     image: "ghcr.io/smilintux/skpatched:python-3.13.18-slim-bookworm-skp8e7b4b71e682@sha256:0f1212635d5c969198177e4c5e97b2c49830d7e5e5c3fbd17a922a9d5db82104"
     # critical/high fixable: 0/23 upstream, 0/5 patched
