@@ -8,10 +8,12 @@ an instance that never runs `deploy_skhome-<env>.yml`.
 
 ## Upstream, license and image
 
-- **License.** MIT (`github.com/yatzin/home-center`, website
-  `https://home-center.dazzos.com`). This role **references the upstream
-  image and vendors nothing**.
-- **Image.** `ghcr.io/yatzin/homecenter`, release `3.3.0`, multi-arch
+- **License.** PolyForm Noncommercial 1.0.0 since HomeCenter 3.0.0
+  (`github.com/yatzin/home-center`, website `https://home-center.dazzos.com`;
+  2.4.0 was the last MIT release): **noncommercial use only**. This role
+  references the upstream image; `image/` holds one optional patch to it
+  (OIDC sign-in), under the same license.
+- **Image.** `ghcr.io/yatzin/homecenter`, release `3.4.1`, multi-arch
   (amd64, arm64), pinned by the manifest-list digest; the play refuses an
   image without `@sha256:`.
 - **No phone-home from the server.** HomeCenter makes no network call by
@@ -83,7 +85,8 @@ engine.
 ### Sign-in and the first admin account
 
 HomeCenter has its **own accounts** (email/password, admin or standard
-user) and, per its own docs, **no OIDC/OAuth support** ("Private by
+user), optional Google sign-in since 3.4.0 and **no support for other
+OIDC providers** ("Private by
 design": local login only, no third-party sign-in). Authentik therefore
 cannot be its identity provider; it can only stand in front of it, same
 two-path pattern as skgym/skpulse/skmesh: `AUTH_MODE`:
@@ -129,6 +132,24 @@ include skfenceha's `error-pages` middleware, which replaces every 400 and
 own UI needs to read. On an instance running sksec, the chain's bouncer covers it
 (`CROWDSEC_ENABLED: true` on the edge; listing `crowdsec-bouncer@file` yourself is no longer needed).
 `TLS_OPTIONS` defaults to `none`, which omits the label (Traefik default options, identical to intermediate; skstacks #463).
+
+### One sign-in instead of two (optional OIDC image)
+
+`image/` builds HomeCenter with a small patch that signs people in through
+Authentik (or any OIDC provider), so the second login goes away. Forward auth
+stays in front. See [image/README.md](./image/README.md) for the settings and
+how accounts are matched. In the vault:
+
+```yaml
+skhome:
+  HOMECENTER_IMAGE: "ghcr.io/smilintux/homecenter-oidc:<tag>@sha256:<digest>"
+  extra_env:
+    OIDC_ISSUER: "https://sso.<base domain>/application/o/<slug>/"
+    OIDC_CLIENT_ID: "<client id>"
+    OIDC_CLIENT_SECRET: "<client secret>"
+    OIDC_NAME: "Authentik"
+    OIDC_AUTO_REDIRECT: "1"
+```
 
 ### Health checks
 
@@ -307,7 +328,7 @@ skhome:
   BACKUP_START_DELAY: 60                    # seconds before the first backup (ignored if backup_time is set)
 ```
 
-Default image: `ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040...`
+Default image: `ghcr.io/yatzin/homecenter:3.4.1@sha256:abc52fa3e74bdb50...`
 (full digest in the playbooks). Networks: override with the flat per-env
 `skhome_<env>_networks` list.
 

@@ -22,8 +22,8 @@ pytestmark = pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason
 ROLE = rp.ANSIBLE / "optional" / "skhome"
 BASE = yaml.safe_load((rp.VARS / "skhome.example.yml").read_text())["skhome"]
 SET = yaml.safe_load((rp.VARS / "skhome.set.yml").read_text())["skhome"]
-IMAGE = ("ghcr.io/yatzin/homecenter:3.3.0@sha256:"
-         "ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092")
+IMAGE = ("ghcr.io/yatzin/homecenter:3.4.1@sha256:"
+         "abc52fa3e74bdb50fbe9407a1acaf4c428f7f0c13c9084110fb35b1d0577431b")
 
 
 def render(tmp: Path, vault, env: str = "prod") -> tuple[dict, Path]:
