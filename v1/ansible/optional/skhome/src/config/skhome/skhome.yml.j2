@@ -22,7 +22,7 @@ networks:
 services:
   app:
     # Default = skh_default_image in the playbook (a test keeps them equal).
-    image: {{ skhome.HOMECENTER_IMAGE | default('ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092', true) }}
+    image: {{ skhome.HOMECENTER_IMAGE | default('ghcr.io/yatzin/homecenter:3.4.1@sha256:abc52fa3e74bdb50fbe9407a1acaf4c428f7f0c13c9084110fb35b1d0577431b', true) }}
     env_file:
       - /var/data/config/skhome-{{ env }}/skhome.env
     volumes:
@@ -89,7 +89,7 @@ services:
     # Same digest as app, no extra pull. A different entrypoint: it must
     # NEVER run the image's normal start-up (restore-apply / migrate deploy
     # / seed) concurrently with the app service against the same database.
-    image: {{ skhome.HOMECENTER_IMAGE | default('ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092', true) }}
+    image: {{ skhome.HOMECENTER_IMAGE | default('ghcr.io/yatzin/homecenter:3.4.1@sha256:abc52fa3e74bdb50fbe9407a1acaf4c428f7f0c13c9084110fb35b1d0577431b', true) }}
     entrypoint: ["/bin/bash", "/usr/local/bin/skhome-backup"]
     # Runs as root (the image's own default user; only its normal entrypoint
     # drops to nextjs via gosu, which this entrypoint override skips): avoids

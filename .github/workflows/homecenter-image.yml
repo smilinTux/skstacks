@@ -1,0 +1,86 @@
+# Builds HomeCenter (skhome) with the OIDC sign-in patch, from the upstream
+# commit pinned in v1/ansible/optional/skhome/image/source.env. The patch's
+# own tests run first: a broken sign-in never reaches the registry.
+name: homecenter image
+
+on:
+  push:
+    branches: [main]
+    paths: ['v1/ansible/optional/skhome/image/**', '.github/workflows/homecenter-image.yml']
+  pull_request:
+    paths: ['v1/ansible/optional/skhome/image/**', '.github/workflows/homecenter-image.yml']
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/smilintux/homecenter-oidc
+  DIR: v1/ansible/optional/skhome/image
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Get the pinned source and apply the patch
+        id: src
+        run: |
+          . "$DIR/source.env"
+          git init -q src
+          git -C src fetch -q --depth 1 https://github.com/yatzin/home-center "$HOMECENTER_COMMIT"
+          git -C src checkout -q FETCH_HEAD
+          test "$(jq -r .version src/package.json)" = "$HOMECENTER_VERSION"
+          git -C src apply --index "$PWD/$DIR/oidc.patch"
+          echo "tag=$HOMECENTER_VERSION-$(sha256sum "$DIR/oidc.patch" | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Type-check and test every way to sign in
+        working-directory: src
+        env: { ONNXRUNTIME_NODE_INSTALL: skip }
+        run: |
+          docker run --rm -e ONNXRUNTIME_NODE_INSTALL -v "$PWD:/app" -w /app node:22-bookworm-slim sh -ec '
+            apt-get update -qq && apt-get install -yqq openssl ca-certificates >/dev/null
+            npm ci --no-audit --no-fund && npx tsc --noEmit
+            npx vitest run lib/oidc lib/google lib/two-factor lib/auth-handlers.test.ts lib/auth-credentials.test.ts lib/auth-session.test.ts
+            rm -rf node_modules'
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (publish from main only)
+        env:
+          TAG: ${{ steps.src.outputs.tag }}
+        run: |
+          . "$DIR/source.env"
+          docker build -t "$IMAGE:$TAG" \
+            --label org.opencontainers.image.source=https://github.com/smilinTux/skstacks \
+            --label org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0 \
+            --label org.opencontainers.image.version="$TAG" \
+            --label org.opencontainers.image.revision="$HOMECENTER_COMMIT" src
+          docker run --rm --entrypoint test "$IMAGE:$TAG" -s /app/LICENSE
+          docker run -d --name hc -e AUTH_SECRET="$(openssl rand -hex 32)" -e DATABASE_URL=file:/data/homecenter.db \
+            -e AUTH_URL=https://home.example.test -e OIDC_AUTO_REDIRECT=1 -e OIDC_ISSUER=https://sso.example.test/ \
+            -e OIDC_CLIENT_ID=a -e OIDC_CLIENT_SECRET=b -p 3000:3000 "$IMAGE:$TAG"
+          for _ in $(seq 60); do curl -fsS localhost:3000/api/health && break; sleep 2; done
+          # A bare /login goes to the provider; with a message the password form stays.
+          curl -s localhost:3000/login | grep -q '/api/auth/sso' || curl -sI localhost:3000/login | grep -qi 'location: .*/api/auth/sso'
+          curl -s 'localhost:3000/login?message=local' | grep -q 'name="password"'
+          # An unreachable provider falls back to the form, not to an error page.
+          curl -sI localhost:3000/api/auth/sso | grep -qi 'location: /login?sso=failed'
+          docker rm -f hc
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            docker push "$IMAGE:$TAG"
+            echo "Published \`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG")\` as \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          fi

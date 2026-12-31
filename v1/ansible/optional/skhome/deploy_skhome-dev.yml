@@ -15,7 +15,7 @@
 
 ---
 # skhome: HomeCenter (self-hosted home/property/vehicle/health manager,
-# upstream github.com/yatzin/home-center, MIT) behind skfenceha. One
+# upstream github.com/yatzin/home-center, PolyForm Noncommercial) behind skfenceha. One
 # upstream image, digest-pinned: `app` (Next.js + Prisma/SQLite, exactly
 # ONE replica, everything under one /data volume). A `backup` sidecar (same
 # digest, no extra pull, a different entrypoint) runs HomeCenter's own
@@ -45,12 +45,12 @@
     env: dev
     service_name: skhome
     service_type: optional
-    # HomeCenter 3.3.0 (upstream release image, multi-arch amd64/arm64,
+    # HomeCenter 3.4.1 (upstream release image, multi-arch amd64/arm64,
     # pinned by the manifest-LIST digest so either architecture resolves
     # correctly). The compose template writes the same literal so
     # v1/scripts/list_images.py sees the pin; test_skhome_render.py keeps
     # the two equal.
-    skh_default_image: "ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092"
+    skh_default_image: "ghcr.io/yatzin/homecenter:3.4.1@sha256:abc52fa3e74bdb50fbe9407a1acaf4c428f7f0c13c9084110fb35b1d0577431b"
   pre_tasks:
     - name: Select vault file based on domain and cluster
       import_tasks: ../../shared/tasks/select_vault_file.yml
@@ -120,7 +120,7 @@
         # AUTH_MODE sso (default): Authentik forward auth (SSO_MIDDLEWARE,
         # default authentik@file) in front of the whole app. local:
         # HomeCenter's own login only, no SSO_MIDDLEWARE allowed. HomeCenter
-        # has no OIDC/OAuth support of its own either way (upstream README
+        # has no OIDC support of its own (image/ adds it) (upstream README
         # "Private by design": local login only).
         skh_auth_mode: "{{ skhome.AUTH_MODE | default('sso', true) | string | lower }}"
         skh_sso_middleware: "{{ (skhome.SSO_MIDDLEWARE | default('', true) | string) if (skhome.AUTH_MODE | default('sso', true) | string | lower) != 'sso' else (skhome.SSO_MIDDLEWARE | default('authentik@file', true) | string) }}"

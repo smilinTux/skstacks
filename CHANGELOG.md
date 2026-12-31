@@ -5,6 +5,16 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skhome: HomeCenter 3.4.1, and an optional image with one sign-in through Authentik
+
+- Default image HomeCenter 3.3.0 to 3.4.1 (two-factor and Google sign-in, both off until turned on).
+- **License correction.** The docs said MIT. HomeCenter has been PolyForm Noncommercial 1.0.0 since 3.0.0, so
+  this role is for noncommercial use only.
+- New `v1/ansible/optional/skhome/image/`: a patch that adds OIDC sign-in, published as
+  `ghcr.io/smilintux/homecenter-oidc`. Without it people still sign in twice (Authentik, then HomeCenter).
+- **Instance action**: none needed. To drop the second login, create an OIDC client and set `HOMECENTER_IMAGE`
+  and `extra_env` as in the skhome README.
+
 ### skpatch-hosts: update schedules are serial again; two managers can never upgrade Docker at once
 
 - **Fix.** linux-update-dashboard (2026.12.17) no longer upgrades a schedule's systems one at a time: it orders
