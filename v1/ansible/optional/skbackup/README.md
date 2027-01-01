@@ -26,6 +26,19 @@ the notifier and reports.
 
 `<short_name>` below is `skbackup` unless the brand says otherwise.
 
+## Machines other than the storage host
+
+This app protects the storage host and the data it serves. Servers, workstations and laptops with files of
+their own are backed up by the fleet server: a separate service with an agent per machine, one page that
+shows whether every backup is in time, and restore from the browser. It is our build of
+[Arkeep](https://github.com/arkeep-io/arkeep) and keeps its docs with its code:
+
+- [the features, with pictures](https://github.com/smilinTux/arkeep/blob/sk/release-8/docs/skbackup/features.md)
+- [setup: server, agents, destinations, schedules](https://github.com/smilinTux/arkeep/blob/sk/release-8/docs/skbackup/setup.md),
+  with a ready stack file
+
+Neither part needs the other. There is no Ansible role for the fleet server in this framework yet.
+
 ## Why it exists, and what replaced what
 
 The first skbackup (v2.19.0 to v2.22.0) was a Duplicati container on the
