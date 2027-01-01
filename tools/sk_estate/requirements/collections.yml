@@ -2,6 +2,6 @@
 #   ansible-galaxy collection install -r tools/sk_estate/requirements/collections.yml
 collections:
   - name: community.docker
-    version: 4.8.11
+    version: 5.4.2
   - name: community.general
     version: 11.4.10
