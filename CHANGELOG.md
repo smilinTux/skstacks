@@ -5,6 +5,11 @@ Each entry says what an instance must do, if anything.
 
 ## Unreleased
 
+### skbackup: the README points to the fleet backup server
+
+- Docs only. The storage host app is unchanged; the README now says where the backups of other machines live.
+- **Instance action**: none.
+
 ### skhome: HomeCenter 3.4.1, and an optional image with one sign-in through Authentik
 
 - Default image HomeCenter 3.3.0 to 3.4.1 (two-factor and Google sign-in, both off until turned on).
