@@ -64,15 +64,6 @@ skpatch_patched_images:
   "ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.huggingface.text-embeddings-inference-cpu-1.9.4-skp1ac7a81fbd58@sha256:7bb2e042a2195747c609b5f80bbd5d0ceb86e96d1d8c4d4c222a08e0e6d61cd6"
     # critical/high fixable: 4/31 upstream, 0/0 patched
-  "ghcr.io/immich-app/immich-machine-learning:v3.4.2":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-machine-learning-v3.4.2-skpd6066dffa38b@sha256:e6917c42d74abd0b35e722e25df93b4ae0d28c525309f7e6c921cdcb02e98389"
-    # critical/high fixable: 2/28 upstream, 2/14 patched
-  "ghcr.io/immich-app/immich-server:v3.4.2":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.immich-server-v3.4.2-skpecac0e16bceb@sha256:ccea533459bb24ade116c4d77f926f5b3f2a3c3df31fb930ef46589402ddd23e"
-    # critical/high fixable: 2/213 upstream, 0/97 patched
-  "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.immich-app.postgres-14-vectorchord0.4.3-pgvectors0.2.0-skpbccea8f0969b@sha256:0846299bdb5a9e812ecbbf002b723816beb82b5152716f0802eeb4ae3799afb4"
-    # critical/high fixable: 20/148 upstream, 4/60 patched
   "ghcr.io/nextcloud-releases/aio-talk-recording:20261218_164617@sha256:7b9337e9834e3c926bd476e39d2845a2e271cd6981c86b0ad00c983bafb6ff3d":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.nextcloud-releases.aio-talk-recording-20261218_164617-skpcd54711fc7ec@sha256:73ea5faed77b70a86c18b6d8f2ea5a716e1ef45262d692ab6d9a4e1e40af8c95"
     # critical/high fixable: 1/3 upstream, 0/1 patched
@@ -94,9 +85,6 @@ skpatch_patched_images:
   "ghcr.io/windmill-labs/windmill:1.882.0@sha256:c5d60c73d12ed2839a8598edfcbe29f13eb1062b8e2e7e8112b985b0fb24ebc8":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.windmill-labs.windmill-1.882.0-skpd9346b5f9d04@sha256:942144c201592d397658666191cd5d2b63fb492da0a09422ef4def18e4187c16"
     # critical/high fixable: 2/460 upstream, 0/104 patched
-  "ghcr.io/yatzin/homecenter:3.3.0@sha256:ddff09f855c5c040716e72a4f58da11fe346e2d4ef8f8e95eb27e9b4f700b092":
-    image: "ghcr.io/smilintux/skpatched:ghcr.io.yatzin.homecenter-3.3.0-skp6ece18ea7db8@sha256:e19edc888361638c09066426c9b13ffa61c61ca5658ecedf703a7755a0b86305"
-    # critical/high fixable: 2/61 upstream, 2/43 patched
   "ghcr.io/ylianst/meshcentral:1.3.2@sha256:a2eb6d93a415dac0d1e69f1d6f20dd4ace46b99de75d584559ed9cf223d51113":
     image: "ghcr.io/smilintux/skpatched:ghcr.io.ylianst.meshcentral-1.3.2-skp59c0d1788952@sha256:47526f4981d0732c81d5ef4158a7354feae2127451e70e94aa0746638b8bb3b6"
     # critical/high fixable: 1/69 upstream, 1/54 patched
