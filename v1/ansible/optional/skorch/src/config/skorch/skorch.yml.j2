@@ -2,7 +2,7 @@ version: '3.8'
 
 services:
   n8n:
-    image: "{{ skorch_cfg.N8N_VERSION | default('n8nio/n8n:2.50.18@sha256:8b7d7c8410d6473c196a18ee51e76e90262b1f5f44362d08ef3980552d75d969') }}"
+    image: "{{ skorch_cfg.N8N_VERSION | default('n8nio/n8n:3.8.4@sha256:ff3a584e02719880837c9f807ba43dd378ab663e2aaa74769a57f86ea0b78a28') }}"
     env_file: /var/data/config/skorch-{{ env }}/skorch.env
     logging:
       driver: json-file
